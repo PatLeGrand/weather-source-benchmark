@@ -1,0 +1,32 @@
+# Secrets — ne jamais committer de clés d'API fournisseurs
+.env
+.env.*
+!.env.example
+*.key
+secrets/
+
+# Données — l'archive brute est volumineuse et irremplaçable :
+# elle est sauvegardée hors git (voir docs/00-architecture.md §13.2)
+data/
+*.db
+*.sqlite3
+*.parquet
+*.csv.gz
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Outils / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
