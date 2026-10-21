@@ -30,3 +30,6 @@ htmlcov/
 Thumbs.db
 .idea/
 .vscode/
+
+# Captures de diagnostic de la station (contiennent des mesures brutes)
+capture-wu*.log

@@ -751,6 +751,18 @@ brut intégral, pour qu'aucun secret ne se retrouve dans l'archive.
 - présence et fiabilité de `dateutc` (contrôle de l'horloge console ; la référence reste
   l'heure de réception).
 
+**Vérifié le 2026-10-21** (console sur un point d'accès local, `tools/capture_wu.py`) :
+- hôte `rtupdate.wunderground.com`, **HTTP en clair**, GET
+  `/weatherstation/updateweatherstation.php` → l'interception fonctionne ;
+- une nouvelle mesure toutes les **~78 s**, chacune envoyée **3 fois à 6 s d'intervalle**
+  (même `dateutc`) → dédoublonner sur (`ID`, `dateutc`, contenu) ;
+- paramètres : `ID`, `PASSWORD`, `dateutc`, `baromin`, `tempf`, `humidity`, `dewptf`, `rainin`,
+  `dailyrainin`, `winddir`, `windspeedmph`, `windgustmph`, `UV`, `solarRadiation` (unités
+  impériales) ;
+- `dateutc` sans zéro de remplissage (`17:0:36`) et **en avance d'1 h** sur l'UTC réel lors
+  du test (heure d'été activée sur la console ?) → l'heure de réception reste la référence ;
+- la console se resynchronise via NTP sur `time.windows.com` (réglable).
+
 **Plan B** : récepteur SDR 915 MHz + `rtl_433` pour lire directement le capteur, si la console
 passe en HTTPS ou si l'interception échoue (décodage de ce capteur à confirmer).
 
@@ -811,7 +823,7 @@ quitter la conversation.
 
 ## Phase 0 — Cadrage (1–2 semaines) — *aucun code de pipeline*
 - ~~Choix et commande de la station~~ — fait : VEVOR YT60234 installée (§13.3).
-- Vérifier l'interception de l'envoi WU (hôte, HTTP, intervalle, paramètres).
+- ~~Vérifier l'interception de l'envoi WU~~ — fait le 2026-10-21 (§13.3).
 - Saisir les métadonnées de la station (§8.1).
 - Étude de 6–8 fournisseurs : variables, échéances, quotas, coûts, **conditions
   d'utilisation**, modèle sous-jacent. Sélection de 3–4 pour le MVP.
