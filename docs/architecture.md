@@ -27,7 +27,8 @@ Pas de conclusion sans assez de données.
 
 ## Stack
 Python · PostgreSQL · FastAPI · Grafana · Docker, sur une machine Linux allumée 24/7.
-Station avec API locale (ex. Ecowitt).
+Station **VEVOR YT60234** : ses données sont captées en interceptant localement son
+envoi vers Weather Underground.
 
 ## Étapes
 | Phase | Contenu |

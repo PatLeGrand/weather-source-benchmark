@@ -109,7 +109,8 @@ vous recalculez tout depuis L0. Si vous n'avez pas gardé le brut, vous avez per
 
 ## 2.3 Flux temporel
 
-- **Toutes les 1–5 min** : lecture de la station locale (API locale, pas le cloud).
+- **À chaque envoi de la console** (intervalle à mesurer) : réception de l'envoi Weather
+  Underground intercepté localement (§13.3), pas de lecture du cloud.
 - **Toutes les 1–6 h** : snapshot des prévisions de chaque fournisseur (un « run » d'émission).
 - **Toutes les heures** : normalisation + QC des nouvelles données.
 - **Une fois par jour** : appariement des observations désormais disponibles avec toutes les
@@ -124,7 +125,7 @@ vous recalculez tout depuis L0. Si vous n'avez pas gardé le brut, vous avez per
 
 | # | Composant | Nature | Rôle |
 |---|---|---|---|
-| C1 | `station-collector` | Service | Lit la station (API locale / MQTT / UDP), écrit le brut |
+| C1 | `station-collector` | Service | Reçoit l'envoi WU intercepté de la console (§13.3), écrit le brut |
 | C2 | `provider-collector` | Service + adaptateurs | Un adaptateur par fournisseur, interface commune, écrit le brut |
 | C3 | `raw-archive` | Stockage | Payloads JSON gzip, partitionnés par date/source, immuables, hash de contenu |
 | C4 | `normalizer` | Bibliothèque | Unités → SI, temps → UTC, mapping vers variables canoniques |
@@ -704,23 +705,54 @@ faussent les moyennes). Et tout l'outillage statistique/ML est en Python.
 - **Sauvegardes** : `pg_dump` quotidien + archive brute répliquée hors site. **Vos données
   sont irremplaçables** (§1.2-A) — la sauvegarde n'est pas optionnelle.
 
-## 13.3 Matériel — décision à prendre rapidement
+## 13.3 Matériel — station retenue : VEVOR YT60234
 
-Critère éliminatoire : **la station doit exposer une API locale**, pas seulement un cloud
-propriétaire (dépendance, latence, pannes, arrêt de service).
+Station installée : **VEVOR YT60234** — console Wi-Fi 2,4 GHz + capteur extérieur 7-en-1
+(température, humidité, vent moyen/rafale, direction sur 16 secteurs, pluie, UV, luminosité),
+liaison radio 915 MHz, une émission toutes les 20 s, alimentation solaire + NiMH.
 
-- **Ecowitt** (GW1100/GW2000) — API locale HTTP, très bon rapport qualité/prix, très répandu,
-  capteurs remplaçables individuellement.
-- **Davis Vantage Pro2 + WeatherLink Live** — référence de fiabilité, abri ventilé disponible
-  (élimine largement l'erreur d'ensoleillement), plus cher.
-- **WeatherFlow Tempest** — diffusion UDP locale, pas de pièces mobiles, mais pluviomètre
-  haptique moins précis.
+Elle **ne respecte pas** le critère initial « API locale » : la console n'exporte que vers
+Weather Underground et/ou Weathercloud. D'où le mode de collecte ci-dessous.
 
-Recommandation : **Ecowitt pour démarrer**, avec un abri ventilé si possible et, idéalement,
-un second capteur de température (§9.4).
+Précision constructeur (à reporter dans `sensors` ; base du `uncertainty_floor`, §9.1) :
 
-*(Ces caractéristiques matérielles sont à revérifier au moment de l'achat — c'est
-typiquement le premier travail du `research-agent`.)*
+| Variable | Précision |
+|---|---|
+| Température | ±1 °C (10–50 °C) · ±1,5 °C (−20–10 °C) · ±2 °C ailleurs |
+| Humidité | ±5 % (40–80 %) · ±8 % ailleurs |
+| Pression | ±5 hPa (700–1100 hPa) |
+| Vent | ±0,5 m/s sous 5 m/s · ±10 % au-delà |
+| Pluie | ±7 % |
+
+Conséquence : le plancher d'incertitude en température est d'**au moins ~1 °C** ; beaucoup
+d'écarts entre fournisseurs seront « ex æquo » (§12.4). Un second capteur de température
+dans un abri ventilé (§9.4) reste fortement recommandé.
+
+### Collecte : interception de l'envoi Weather Underground (décision)
+
+La console envoie ses mesures en HTTP GET selon le protocole PWS de Weather Underground
+(généralement `/weatherstation/updateweatherstation.php?ID=…&PASSWORD=…&tempf=…`).
+Une entrée DNS locale (routeur ou Pi-hole) fait pointer le nom d'hôte WU vers la machine du
+`station-collector`, qui :
+
+1. reçoit la requête (port 80) ;
+2. **archive la requête brute** en L0 avec l'heure de réception UTC (serveur synchronisé NTP) ;
+3. répond `success` à la console ;
+4. relaie éventuellement la requête vers le vrai WU (optionnel, désactivable).
+
+Le champ `PASSWORD` (clé de station WU) est **masqué avant archivage** — seule exception au
+brut intégral, pour qu'aucun secret ne se retrouve dans l'archive.
+
+À vérifier sur place avant d'écrire le collecteur (capture `tcpdump` ou journal DNS) :
+- nom d'hôte exact contacté et **HTTP en clair** (si HTTPS, l'interception ne marche pas) ;
+- intervalle réel d'envoi ;
+- liste des paramètres et unités (impériales dans le protocole WU → conversion SI dans le
+  `normalizer`) ;
+- présence et fiabilité de `dateutc` (contrôle de l'horloge console ; la référence reste
+  l'heure de réception).
+
+**Plan B** : récepteur SDR 915 MHz + `rtl_433` pour lire directement le capteur, si la console
+passe en HTTPS ou si l'interception échoue (décodage de ce capteur à confirmer).
 
 ---
 
@@ -768,6 +800,8 @@ quitter la conversation.
 | **Conditions d'utilisation** : droit de stocker ? de redistribuer ? usage commercial ? | À vérifier **avant** intégration (skill `weather-research`) — bloquant pour une API publique en phase 4 |
 | Fuseaux / heure d'été | UTC partout, tests dédiés sur les dates de changement d'heure |
 | Horloge de la station | NTP obligatoire ; contrôle de dérive |
+| **Interception station cassée** (firmware passé en HTTPS, changement d'hôte, DNS local perdu) | Monitoring de complétude ; plan B SDR + `rtl_433` (§13.3) |
+| Collecteur station en panne | La console ne réémet pas les envois manqués → perte définitive ; le collecteur doit être le service le plus disponible |
 | Perte de données | Sauvegardes + réplication hors site |
 | Complexité croissante | Adaptateurs derrière une interface unique ; toute logique spécifique confinée à l'adaptateur ; le cœur ne connaît que des variables canoniques |
 
@@ -776,7 +810,9 @@ quitter la conversation.
 # 16. Roadmap
 
 ## Phase 0 — Cadrage (1–2 semaines) — *aucun code de pipeline*
-- Choix et commande de la station ; repérage du site (contraintes de siting).
+- ~~Choix et commande de la station~~ — fait : VEVOR YT60234 installée (§13.3).
+- Vérifier l'interception de l'envoi WU (hôte, HTTP, intervalle, paramètres).
+- Saisir les métadonnées de la station (§8.1).
 - Étude de 6–8 fournisseurs : variables, échéances, quotas, coûts, **conditions
   d'utilisation**, modèle sous-jacent. Sélection de 3–4 pour le MVP.
 - Validation de ce document.
@@ -832,8 +868,8 @@ quitter la conversation.
 6. **3 skills**, pas 7. (§7)
 7. **1 agent runtime** (veille, offline, mensuel). (§6)
 8. **Priorité absolue de la phase 1 : la fiabilité de l'ingestion**, pas les fonctionnalités.
-9. Choix matériel : station à **API locale** (Ecowitt recommandé), redondance de température
-   si le budget le permet. (§13.3)
+9. Matériel : **VEVOR YT60234** installée, collectée par **interception locale de son envoi
+   Weather Underground** ; redondance de température si le budget le permet. (§13.3)
 10. Convention : **fenêtres d'accumulation étiquetées par l'heure de fin, en UTC.** (§11.2)
 
 ---
