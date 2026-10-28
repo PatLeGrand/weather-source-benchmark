@@ -1,0 +1,242 @@
+# Dictionnaire des variables canoniques — MVP (issue #29)
+#
+# Référence unique de la sémantique des variables : la normalisation (#56, #57), le QC (#58)
+# et l'appariement (#60) s'y conforment. Toute modification passe par une PR revue.
+#
+# Unités : °C, %, hPa, m/s, degrés, mm (SI ou dérivées admises ; 1 mm = 1 kg/m²).
+# Codes d'unité utilisés : degC degF K percent hPa inHg m/s km/h mph deg mm in
+#
+# Sections `fournisseurs` : PROVISOIRES. Elles seront déplacées dans config/providers.yaml
+# par #28, qui deviendra la seule source du mapping champ/unité/sémantique par fournisseur.
+# Ce fichier gardera la définition canonique, les règles station et le vocabulaire de
+# sémantique (bas de fichier).
+
+version: 1
+
+convention:
+  fuseau: UTC                       # sans exception, y compris les étiquettes de fenêtre
+  etiquette_fenetre: fin            # une fenêtre ]H−1h, H] est étiquetée H
+  intervalle: "]debut, fin]"        # ouvert au début, fermé à la fin
+  pas: 1h
+  horloge_station: received_at      # heure de réception UTC du collecteur (Pi sous NTP).
+                                    # `dateutc` de la console sert seulement de contrôle
+                                    # (1 h d'avance constatée le 2026-10-21).
+  appariement:                      # valeur du champ `appariement` de chaque variable
+    valid_time: >
+      Égalité sur valid_time = H. Pour les variables instantanées, et pour les moyennes
+      10 min station appariées à une valeur instantanée fournisseur (vent).
+    fenetre: >
+      Égalité sur (window_start, window_end). Une prévision tri-horaire n'est jamais
+      appariée à une observation horaire.
+
+# QC commun (implémenté par #58). Aucune donnée n'est supprimée : la valeur et ses flags
+# sont conservés, les flags marqués « exclu » retirent seulement la valeur des scores.
+qc_commun:
+  HORS_PLAGE:  {condition: "valeur hors plage_valide", consequence: exclu}
+  INCOMPLETE:  {condition: "min_echantillons non atteint, ou trou de données (règles ci-dessous)", consequence: exclu}
+  CALME:       {condition: "vitesse vectorielle moyenne < 0,5 m/s (direction du vent seulement)", consequence: exclu}
+
+# Règles d'agrégation des échantillons station (dédoublonnés, ~1 toutes les 78 s) vers H.
+regles_station:
+  plus_proche:
+    description: >
+      échantillon le plus proche de H dans [H−5 min, H+5 min] ; à égalité, le plus ancien.
+      Valeur instantanée (pas de fenêtre) : elle n'est figée qu'à H+5 min.
+    tolerance_min: 5
+  moyenne_10min:
+    description: moyenne des échantillons de ]H−10 min, H] (moyenne 10 min, convention OMM)
+    fenetre_min: 10
+    min_echantillons: 5             # ~7,7 attendus
+  moyenne_vectorielle_10min:
+    description: >
+      moyenne vectorielle (u, v) pondérée par la vitesse sur ]H−10 min, H] ; jamais de
+      moyenne arithmétique des angles. Si la vitesse vectorielle moyenne < 0,5 m/s :
+      direction NULL (jamais 0, qui est le nord) et flag CALME (exclu).
+    fenetre_min: 10
+    min_echantillons: 5
+    seuil_calme_ms: 0.5
+  max_1h:
+    description: maximum des échantillons de ]H−1h, H]
+    fenetre_min: 60
+    min_echantillons: 35            # ~75 % des ~46 attendus
+  cumul_journalier_differencie:
+    description: voir variable precipitation_1h (dérivation depuis dailyrainin)
+
+variables:
+
+  - code: temperature_2m
+    nom: Température de l'air
+    unite: degC
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: -50, max: 45}
+    station: {champ: tempf, unite_source: degF, regle: plus_proche}
+    fournisseurs:
+      # statut a_confirmer : sémantique attendue, à vérifier et sourcer dans la fiche
+      open-meteo:            {champ: temperature_2m, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: temp, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#25",
+                              note: "Kelvin par défaut ; demander units=metric"}
+      weatherapi:            {champ: temp_c, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: relative_humidity_2m
+    nom: Humidité relative
+    unite: percent
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: 1, max: 100}
+    station: {champ: humidity, unite_source: percent, regle: plus_proche}
+    fournisseurs:
+      open-meteo:            {champ: relative_humidity_2m, unite_source: percent, semantique: instant, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: humidity, unite_source: percent, semantique: instant, statut: a_confirmer, fiche: "#25"}
+      weatherapi:            {champ: humidity, unite_source: percent, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: dew_point_2m
+    nom: Point de rosée
+    unite: degC
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: -60, max: 35}
+    station: {champ: dewptf, unite_source: degF, regle: plus_proche}
+    note: calculé par la console à partir de T et HR — pas une mesure indépendante
+    fournisseurs:
+      open-meteo:            {champ: dew_point_2m, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: dew_point, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#25",
+                              note: "Kelvin par défaut ; demander units=metric"}
+      weatherapi:            {champ: dewpoint_c, unite_source: degC, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: pressure_msl
+    nom: Pression ramenée au niveau de la mer
+    unite: hPa
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: 870, max: 1085}
+    station: {champ: baromin, unite_source: inHg, regle: plus_proche}
+    note: >
+      baromin est la pression « relative » (REL) de la console, ramenée au niveau de la mer
+      par un décalage réglé à la main. Non réglé, REL = ABS → biais d'environ 1 hPa par 8 m
+      d'altitude. À vérifier et calibrer contre un METAR voisin (#23). La pression station
+      (ABS) n'est pas transmise par la console : hors MVP.
+    fournisseurs:
+      open-meteo:            {champ: pressure_msl, unite_source: hPa, semantique: instant, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: pressure, unite_source: hPa, semantique: instant, statut: a_confirmer, fiche: "#25"}
+      weatherapi:            {champ: pressure_mb, unite_source: hPa, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: wind_speed_10m
+    nom: Vitesse moyenne du vent
+    unite: m/s
+    aggregation_type: mean
+    fenetre: 10min
+    appariement: valid_time         # moyenne 10 min station ↔ valeur instantanée fournisseur
+    plage_valide: {min: 0, max: 75}
+    station: {champ: windspeedmph, unite_source: mph, regle: moyenne_10min}
+    note: >
+      Capteur probablement sous 10 m (hauteur dans #23) : sous-estimation systématique
+      attendue, non corrigée au MVP. La valeur instantanée d'un modèle représente une
+      moyenne : on l'apparie à la moyenne 10 min station se terminant à H.
+    fournisseurs:
+      open-meteo:            {champ: wind_speed_10m, unite_source: km/h, semantique: instant, statut: a_confirmer, fiche: "#24",
+                              note: "km/h par défaut ; demander wind_speed_unit=ms"}
+      openweathermap:        {champ: wind_speed, unite_source: m/s, semantique: instant, statut: a_confirmer, fiche: "#25",
+                              note: "avec units=metric"}
+      weatherapi:            {champ: wind_kph, unite_source: km/h, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: wind_direction_10m
+    nom: Direction du vent (provenance)
+    unite: deg
+    aggregation_type: mean
+    circulaire: true                 # moyenne vectorielle ; erreur ((f − o + 180) mod 360) − 180
+    fenetre: 10min
+    appariement: valid_time
+    plage_valide: {min: 0, max: 360} # 360 normalisé en 0
+    station: {champ: winddir, unite_source: deg, regle: moyenne_vectorielle_10min}
+    note: résolution capteur possiblement 22,5° (16 secteurs)
+    fournisseurs:
+      open-meteo:            {champ: wind_direction_10m, unite_source: deg, semantique: instant, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: wind_deg, unite_source: deg, semantique: instant, statut: a_confirmer, fiche: "#25"}
+      weatherapi:            {champ: wind_degree, unite_source: deg, semantique: instant, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: instant, statut: a_confirmer, fiche: "#27"}
+
+  - code: wind_gusts_10m
+    nom: Rafale maximale sur l'heure
+    unite: m/s
+    aggregation_type: max
+    fenetre: 1h
+    appariement: fenetre
+    plage_valide: {min: 0, max: 100}
+    station: {champ: windgustmph, unite_source: mph, regle: max_1h}
+    note: définition de la rafale console inconnue (pic sur l'intervalle capteur ~16–20 s ?)
+    fournisseurs:
+      open-meteo:            {champ: wind_gusts_10m, unite_source: km/h, semantique: max_heure_precedente, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: wind_gust, unite_source: m/s, semantique: inconnue, statut: a_confirmer, fiche: "#25"}
+      weatherapi:            {champ: gust_kph, unite_source: km/h, semantique: inconnue, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: inconnue, statut: a_confirmer, fiche: "#27"}
+
+  - code: precipitation_1h
+    nom: Précipitations totales (liquide + équivalent en eau de la neige)
+    unite: mm
+    aggregation_type: sum
+    fenetre: 1h
+    appariement: fenetre
+    plage_valide: {min: 0, max: 200}
+    station:
+      champ: dailyrainin
+      unite_source: in
+      regle: cumul_journalier_differencie
+      controle: rainin               # sémantique non confirmée (cumul 60 min glissant ou taux ?)
+      derivation: |
+        dailyrainin est un compteur remis à zéro à minuit LOCAL de la console (horloge
+        console non fiable). On ne cherche pas à connaître cette heure : on différencie.
+        1. Échantillons dédoublonnés triés par received_at ; d_i = dailyrainin (mm).
+           r = dernier compteur retenu (initialement le premier échantillon).
+        2. Pour chaque échantillon i :
+           - d_i ≥ r : Δ_i = d_i − r ; r ← d_i.
+           - d_i < r : baisse. C'est une remise à zéro seulement si l'échantillon suivant
+             la confirme (d_(i+1) < r). Alors Δ_i = d_i ; r ← d_i.
+             Sinon (le compteur revient à ≥ r) : creux transitoire, Δ_i = 0, r inchangé,
+             flag COMPTEUR_ANORMAL sur l'échantillon. Tant que l'échantillon suivant
+             n'est pas arrivé, l'heure n'est pas figée.
+           - Δ_i > 1 mm et intensité Δ_i / (received_at_i − received_at_(i−1)) > 200 mm/h
+             (≈ 4,3 mm en 78 s) : COMPTEUR_ANORMAL sur l'heure. Attrape aussi le retour
+             du compteur après deux creux consécutifs pris à tort pour une remise à zéro.
+        Faux négatif connu : veille presque sèche (r petit) et pluie qui dépasse r dès
+        l'échantillon suivant la remise à zéro → pris pour un creux, heure exclue
+        (COMPTEUR_ANORMAL), au plus r mm manquants. Exclu, jamais faux.
+        3. P(H) = Σ Δ_i des échantillons reçus dans ]H−1h, H]. Chaque incrément tombe dans
+           une seule heure : les cumuls horaires s'additionnent sans double compte.
+        Perte : la pluie tombée entre le dernier échantillon avant la remise à zéro et la
+        remise à zéro n'est pas comptée. Elle est bornée par l'écart entre ces deux
+        échantillons ; au-delà de 5 min, l'heure est INCOMPLETE (voir qc).
+      qc:
+        - {flag: INCOMPLETE, consequence: exclu, condition: "écart > 15 min entre deux échantillons touchant la fenêtre, ou remise à zéro entre deux échantillons espacés de > 5 min"}
+        - {flag: COMPTEUR_ANORMAL, consequence: exclu, condition: "creux transitoire du compteur ou intensité > 200 mm/h (étape 2)"}
+        - {flag: PRECIP_SOLIDE_POSSIBLE, consequence: exclu, condition: "T ≤ +2 °C à H, ou T ≤ 0 °C dans les 72 h précédentes : auget non chauffé, neige non mesurée puis comptée à la fonte"}
+        - {flag: PLUIE_INCOHERENTE, consequence: exclu, condition: "|rainin(H) − P(H)| > max(0,5 mm ; 20 %) — à recalibrer sur les premières pluies tant que la sémantique de rainin n'est pas confirmée"}
+        - {flag: RESET_INATTENDU, consequence: informatif, condition: "remise à zéro hors de 23:00–01:00 heure locale de la station (fuseau de config/stations/sta-01.yaml, #23) ; fenêtre large car l'horloge console dérive. À implémenter après #23"}
+      note: >
+        Résolution 0,01 in = 0,254 mm : le seuil catégoriel 0,2 mm (phase 2) vaut 1 incrément.
+        Au Québec, PRECIP_SOLIDE_POSSIBLE exclura la plupart des heures de novembre à mars :
+        la pluie station n'est en pratique comparable qu'à la saison chaude.
+    fournisseurs:
+      open-meteo:            {champ: precipitation, unite_source: mm, semantique: somme_heure_precedente, statut: a_confirmer, fiche: "#24"}
+      openweathermap:        {champ: ["rain.1h", "snow.1h"], unite_source: mm, semantique: inconnue, statut: a_confirmer, fiche: "#25",
+                              note: "pluie et neige séparées → les additionner ; champs absents = 0"}
+      weatherapi:            {champ: precip_mm, unite_source: mm, semantique: inconnue, statut: a_confirmer, fiche: "#26"}
+      environnement-canada:  {champ: null, semantique: cumul_depuis_debut_du_run, statut: a_confirmer, fiche: "#27",
+                              note: "GEM : cumul depuis le début du run → différencier deux échéances consécutives"}
+
+# Normalisation fournisseur → convention (#57), selon `semantique` :
+#   instant                    → valid_time = heure donnée
+#   somme_heure_precedente     → fenêtre ]t−1h, t] étiquetée t (déjà conforme)
+#   somme_heure_suivante       → fenêtre ]t, t+1h] étiquetée t+1h
+#   max_heure_precedente       → idem somme_heure_precedente
+#   cumul_depuis_debut_du_run  → P(t) = C(t) − C(t−1h)
+#   inconnue                   → variable NON normalisée (donc non comparée) tant que la
+#                                fiche ne l'a pas tranchée
+
+# Collectées en brut mais hors MVP (non comparées en phase 1) : UV, solarRadiation,
+# pression station (non transmise).
