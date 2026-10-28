@@ -19,7 +19,8 @@ est ramené à cette convention avant toute comparaison. L'heure de la station e
 
 ## Trois pièges
 - **Pluie** : le cumul du jour de la console repart à zéro à minuit *local*. On additionne
-  les hausses du compteur, sans avoir besoin de savoir quand a lieu la remise à zéro.
+  les hausses du compteur et on n'accepte une remise à zéro que vers minuit ; toute autre
+  baisse du compteur exclut l'heure au lieu de créer de la pluie.
 - **Neige** : le pluviomètre n'est pas chauffé, donc la pluie mesurée par temps froid est
   exclue. En pratique, on ne compare la pluie qu'à la saison chaude.
 - **Pression** : la console la ramène au niveau de la mer selon un réglage manuel, qu'il
