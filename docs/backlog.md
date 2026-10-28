@@ -3,7 +3,8 @@
 > Créé le 2026-10-28 : 21 épics + 50 stories, 5 milestones (un par phase), labels
 > `type:` / `comp:` / `size:`. **La référence vivante est GitHub** (issues, milestones,
 > kanban) ; ce fichier garde le raisonnement du découpage et la table de correspondance.
-> Tableau des 71 issues : https://github.com/PatLeGrand/weather-source-benchmark/issues
+> Issues : https://github.com/PatLeGrand/weather-source-benchmark/issues ·
+> Kanban : https://github.com/users/PatLeGrand/projects/1
 
 ## Hypothèses retenues (de la discussion du 2026-10-28)
 - Équipe : **devzr24** + **PatLeGrand** ; station et Raspberry Pi chez PatLeGrand.
@@ -450,16 +451,11 @@ peut être rejoué ; le brut manqué est perdu.
 
 ---
 
-# Procédure : créer le kanban (PatLeGrand, 2 minutes)
+# Kanban
 
-1. github.com → avatar → **Your projects** → **New project** → modèle **Board** →
-   nom `weather-source-benchmark`.
-2. Dans le projet : **⋯ → Settings → Manage access** → ajouter `devzr24` en **Admin**.
-3. Toujours dans Settings : **Manage linked repositories** → lier `weather-source-benchmark`.
-4. Renommer les colonnes : `Backlog` · `À faire` · `En cours` · `Revue` · `Fait`.
-5. Donner le numéro du projet (visible dans l'URL) ; les issues sont versées avec
-   `gh project item-add <n> --owner PatLeGrand --url <url-issue>` (71 fois, scriptable).
-
+Projet GitHub : https://github.com/users/PatLeGrand/projects/1 (lié au dépôt, 71 issues versées
+le 2026-10-28). Colonnes : `À faire` · `En cours` · `En revue` · `Terminé`. Les issues sans
+statut constituent le backlog ; la phase 0 est placée dans `À faire`.
 ---
 
 # Table de correspondance
