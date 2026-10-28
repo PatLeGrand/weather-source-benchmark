@@ -190,33 +190,50 @@ variables:
       controle: rainin               # sémantique non confirmée (cumul 60 min glissant ou taux ?)
       derivation: |
         dailyrainin est un compteur remis à zéro à minuit LOCAL de la console (horloge
-        console non fiable). On ne cherche pas à connaître cette heure : on différencie.
-        1. Échantillons dédoublonnés triés par received_at ; d_i = dailyrainin (mm).
-           r = dernier compteur retenu (initialement le premier échantillon).
+        console non fiable). On différencie le compteur, et une baisse n'est acceptée comme
+        remise à zéro que si elle en a toutes les caractéristiques.
+        1. Échantillons dédoublonnés triés par received_at ; d_i = dailyrainin, comparé en
+           centièmes de pouce entiers (pas de flottants) ; conversion en mm à la fin.
+           r = dernier compteur retenu. Le calcul se fait sur la série continue : r est repris
+           du dernier échantillon avant la fenêtre calculée, de sorte qu'un recalcul complet et
+           un calcul incrémental donnent le même résultat.
         2. Pour chaque échantillon i :
            - d_i ≥ r : Δ_i = d_i − r ; r ← d_i.
-           - d_i < r : baisse. C'est une remise à zéro seulement si l'échantillon suivant
-             la confirme (d_(i+1) < r). Alors Δ_i = d_i ; r ← d_i.
-             Sinon (le compteur revient à ≥ r) : creux transitoire, Δ_i = 0, r inchangé,
-             flag COMPTEUR_ANORMAL sur l'échantillon. Tant que l'échantillon suivant
-             n'est pas arrivé, l'heure n'est pas figée.
+           - d_i < r (baisse) : on attend l'échantillon suivant, puis :
+             a. d_(i+1) ≥ r → creux transitoire : Δ_i = 0, r inchangé.
+             b. baisse confirmée (d_(i+1) < r), received_at_i entre 23:00 et 01:00 heure
+                locale de la station, et d_i ≤ 2 centièmes de pouce (≈ 0,5 mm) → remise à zéro : Δ_i = d_i ; r ← d_i.
+                (Fenêtre large car l'horloge console dérive ; fuseau dans
+                config/stations/sta-01.yaml, #23. Sans fuseau connu, toute baisse confirmée
+                relève de c.)
+             c. baisse confirmée sinon (pic suivi d'un retour, redémarrage de la console,
+                remise à zéro ambiguë) → Δ_i = 0 ; r ← d_i.
+             Si l'échantillon suivant n'arrive pas dans les 15 min : on applique c et l'heure
+             de la baisse est INCOMPLETE.
+             Zone suspecte (a, b et c) : COMPTEUR_ANORMAL sur l'heure de la baisse en a et c
+             (en b, une remise à zéro par temps sec ne doit pas exclure l'heure de minuit
+             chaque nuit) et sur chaque heure contenant un incrément positif (Δ_i > 0, y
+             compris Δ_i = d_i en b) reçu dans
+             [received_at_i − 30 min, received_at_i + 30 min]. Couvre le pic avant la baisse
+             (même étalé sur plusieurs incréments ou plusieurs heures) et le retour, total ou
+             partiel, après un double creux.
            - Δ_i > 1 mm et intensité Δ_i / (received_at_i − received_at_(i−1)) > 200 mm/h
-             (≈ 4,3 mm en 78 s) : COMPTEUR_ANORMAL sur l'heure. Attrape aussi le retour
-             du compteur après deux creux consécutifs pris à tort pour une remise à zéro.
-        Faux négatif connu : veille presque sèche (r petit) et pluie qui dépasse r dès
-        l'échantillon suivant la remise à zéro → pris pour un creux, heure exclue
-        (COMPTEUR_ANORMAL), au plus r mm manquants. Exclu, jamais faux.
+             (≈ 4,3 mm en 78 s) : COMPTEUR_ANORMAL sur l'heure.
         3. P(H) = Σ Δ_i des échantillons reçus dans ]H−1h, H]. Chaque incrément tombe dans
            une seule heure : les cumuls horaires s'additionnent sans double compte.
+        Principe : une anomalie du compteur exclut l'heure, elle ne fabrique pas de pluie.
+        Coût accepté : la pluie réelle des 30 min qui entourent une vraie remise à zéro est
+        exclue (heures rares : pluie autour de minuit).
+        Limite résiduelle : un pic ou un creux qui dure plus de 30 min, avec des variations
+        sous 200 mm/h, n'est pas détecté.
         Perte : la pluie tombée entre le dernier échantillon avant la remise à zéro et la
         remise à zéro n'est pas comptée. Elle est bornée par l'écart entre ces deux
         échantillons ; au-delà de 5 min, l'heure est INCOMPLETE (voir qc).
       qc:
         - {flag: INCOMPLETE, consequence: exclu, condition: "écart > 15 min entre deux échantillons touchant la fenêtre, ou remise à zéro entre deux échantillons espacés de > 5 min"}
-        - {flag: COMPTEUR_ANORMAL, consequence: exclu, condition: "creux transitoire du compteur ou intensité > 200 mm/h (étape 2)"}
+        - {flag: COMPTEUR_ANORMAL, consequence: exclu, condition: "incrément positif ou baisse dans la zone suspecte de ±30 min autour d'une baisse, ou intensité > 200 mm/h (étape 2)"}
         - {flag: PRECIP_SOLIDE_POSSIBLE, consequence: exclu, condition: "T ≤ +2 °C à H, ou T ≤ 0 °C dans les 72 h précédentes : auget non chauffé, neige non mesurée puis comptée à la fonte"}
-        - {flag: PLUIE_INCOHERENTE, consequence: exclu, condition: "|rainin(H) − P(H)| > max(0,5 mm ; 20 %) — à recalibrer sur les premières pluies tant que la sémantique de rainin n'est pas confirmée"}
-        - {flag: RESET_INATTENDU, consequence: informatif, condition: "remise à zéro hors de 23:00–01:00 heure locale de la station (fuseau de config/stations/sta-01.yaml, #23) ; fenêtre large car l'horloge console dérive. À implémenter après #23"}
+        - {flag: PLUIE_INCOHERENTE, consequence: informatif, condition: "|rainin(H) − P(H)| > max(0,5 mm ; 20 %). Informatif tant que la sémantique de rainin (cumul 60 min ou taux instantané) n'est pas confirmée et le seuil recalibré sur les premières pluies ; passera ensuite à exclu"}
       note: >
         Résolution 0,01 in = 0,254 mm : le seuil catégoriel 0,2 mm (phase 2) vaut 1 incrément.
         Au Québec, PRECIP_SOLIDE_POSSIBLE exclura la plupart des heures de novembre à mars :
