@@ -43,6 +43,8 @@ Le lien ne se pose qu'à la création. Une branche déjà poussée ne peut plus 
 l'API (GitHub l'ignore sans erreur) : il faut alors lier la PR à la main, dans l'issue,
 panneau Development → engrenage → choisir la PR.
 
+Puis passer la carte de l'issue en **En cours** sur le kanban (§7).
+
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
 
@@ -84,6 +86,7 @@ Closes #23
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
 - Après création, vérifier le lien issue ↔ PR :
   `gh issue develop --list <n°>` doit lister la branche ; sinon, lier la PR à la main (§1).
+- Passer la carte de l'issue en **En revue** (§7).
 
 ## 5. Fusionner (squash dans develop)
 Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
@@ -97,6 +100,9 @@ git switch develop && git pull --ff-only
 Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
 des commits intermédiaires.
 
+Puis passer la carte de l'issue en **Terminé** (§7) : la PR vers `develop` ne ferme pas
+l'issue, donc rien ne bouge tout seul.
+
 ## 6. Release (develop → main)
 ```bash
 gh pr create --base main --head develop --title "release: AAAA-MM-JJ" --body "<liste des PR incluses>"
@@ -105,6 +111,22 @@ gh pr merge <n°> --merge          # merge commit, PAS de squash, PAS de --delet
 Pourquoi pas de squash ici : squasher une branche longue durée fait diverger `main` et
 `develop` (conflits à chaque release suivante). Les `Closes #N` arrivent sur `main` à ce
 moment-là, donc les issues se ferment à la release tant que `main` reste la branche par défaut.
+
+## 7. Kanban
+Projet GitHub : https://github.com/users/PatLeGrand/projects/1. Colonnes : À faire · En cours ·
+En revue · Terminé. Celui qui fait avancer l'issue déplace sa carte : **En cours** à la création
+de la branche (§1), **En revue** à l'ouverture de la PR (§4), **Terminé** au merge dans
+`develop` (§5). PR fermée sans merge → retour en À faire.
+```bash
+# id de la carte de l'issue N
+gh project item-list 1 --owner PatLeGrand --limit 200 --format json \
+  --jq '.items[] | select(.content.number==N) | .id'
+# changer son statut
+gh project item-edit --project-id PVT_kwHODMm2LM4BpI5h --id <id carte> \
+  --field-id PVTSSF_lAHODMm2LM4BpI5hzhnl1xA --single-select-option-id <option>
+```
+Options : À faire `3321aca8` · En cours `4b503382` · En revue `cc25791c` · Terminé `4b437470`.
+Le jeton `gh` doit avoir le scope `project` (`gh auth refresh -s project`).
 
 ## Correctif urgent sur main (hotfix)
 `hotfix/<issue>-<slug>` tirée de `origin/main` → PR vers `main` en squash → puis PR
