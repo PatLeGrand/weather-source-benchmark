@@ -45,6 +45,7 @@ panneau Development → engrenage → choisir la PR.
 
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
+Puis, avant le premier fichier modifié : `kanban.sh <n°> en-cours --assign` (skill `kanban`).
 
 ## 2. Commits sur la branche
 Messages en français, format `type(portée): description` (portée optionnelle = `comp:` de
@@ -84,6 +85,7 @@ Closes #23
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
 - Après création, vérifier le lien issue ↔ PR :
   `gh issue develop --list <n°>` doit lister la branche ; sinon, lier la PR à la main (§1).
+- Carte du kanban : `kanban.sh <n°> en-revue` (skill `kanban`).
 
 ## 5. Fusionner (squash dans develop)
 Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
@@ -96,6 +98,7 @@ git switch develop && git pull --ff-only
 (le squash n'est pas vu comme « mergé » par git, d'où `-D`).
 Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
 des commits intermédiaires.
+Puis carte du kanban : `kanban.sh <n°> termine` (skill `kanban`).
 
 ## 6. Release (develop → main)
 ```bash
