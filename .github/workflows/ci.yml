@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        # Identifiants jetables de CI (base éphémère du runner), pas des secrets.
+        env:
+          POSTGRES_USER: wsb
+          POSTGRES_PASSWORD: wsb
+          POSTGRES_DB: wsb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wsb -d wsb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://wsb:wsb@localhost:5432/wsb
+      TZ: UTC
+      # Force la session client PostgreSQL en UTC (règle « tout en UTC »).
+      PGTZ: UTC
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Installer les dépendances
+        run: uv sync --locked
+
+      - name: Lint (ruff check)
+        run: uv run ruff check .
+
+      - name: Format (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Typage (mypy)
+        run: uv run mypy
+
+      - name: Migrations sur base vide
+        run: uv run alembic upgrade head
+
+      - name: Tests (pytest)
+        run: uv run pytest
