@@ -1,0 +1,107 @@
+---
+name: branches-pr
+description: Convention Git du projet — une branche par feature/issue tirée de develop, PR vers develop fusionnée en squash, release develop → main. À utiliser pour créer une branche, commiter, ouvrir, mettre à jour ou fusionner une pull request, ou préparer une release.
+---
+
+# Branches et pull requests
+
+## Modèle
+```
+main     ← releases uniquement (PR develop → main, merge commit)
+develop  ← intégration : chaque feature y arrive en UN commit (squash)
+<type>/<issue>-<slug>  ← une branche par feature/issue, tirée de develop
+```
+- Jamais de commit direct sur `main` ni `develop` : tout passe par une PR.
+- Une branche = une issue = une PR. Si la PR grossit au-delà d'une story (taille L), on découpe.
+- Commit, push, PR et merge : **seulement quand l'utilisateur le demande** (CLAUDE.md).
+  L'`implementer` ne touche jamais aux branches ; c'est l'orchestrateur qui s'en charge.
+
+## Nommage
+Branche : `<type>/<n° issue>-<slug>` — slug court, minuscules, sans accents, tirets.
+Ex. `feat/23-metadonnees-station`, `fix/41-rejeu-doublons`, `docs/22-architecture-v1`.
+Sans issue (rare, outillage) : `chore/<slug>`.
+
+| type | usage |
+|---|---|
+| `feat` | nouvelle fonctionnalité (stories) |
+| `fix` | correction de bug |
+| `docs` | documentation seule |
+| `refactor` | restructuration sans changement de comportement |
+| `test` | tests seuls |
+| `chore` / `ci` | outillage, dépendances, CI, config Claude |
+
+## 1. Démarrer une feature
+```bash
+git fetch origin
+git switch -c feat/23-metadonnees-station origin/develop
+```
+Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
+changements sans rapport.
+
+## 2. Commits sur la branche
+Messages en français, format `type(portée): description` (portée optionnelle = `comp:` de
+l'issue : station, providers, db, pipeline, metrics, infra, docs). Les commits intermédiaires
+peuvent être petits : seul le titre de la PR survit au squash.
+Avant de pousser : `ruff check`, `ruff format --check`, `mypy`, `pytest` sur le périmètre.
+
+## 3. Rester à jour avec develop
+Branche personnelle → rebase :
+```bash
+git fetch origin && git rebase origin/develop
+git push --force-with-lease
+```
+Branche partagée avec l'autre personne → `git merge origin/develop` à la place (pas de force-push).
+
+## 4. Ouvrir la PR (toujours vers develop)
+```bash
+git push -u origin HEAD
+gh pr create --base develop --title "feat(station): métadonnées de la station (#23)" \
+  --reviewer <l'autre membre> --body-file <fichier>
+```
+- **Titre = futur message du commit squash** : `type(portée): description (#issue)`.
+- Reviewer : l'autre personne (devzr24 ↔ PatLeGrand). Pas d'auto-approbation.
+- Corps : utiliser ce gabarit.
+```markdown
+## Quoi
+<1–3 lignes>
+
+## Pourquoi
+Closes #23
+
+## Vérifications
+- [ ] ruff + mypy + pytest verts
+- [ ] doc touchée si le comportement change
+- [ ] aucune clé d'API, tout en UTC
+```
+- Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
+
+## 5. Fusionner (squash dans develop)
+Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
+```bash
+gh pr merge <n°> --squash --delete-branch \
+  --subject "feat(station): métadonnées de la station (#23)" --body "Closes #23"
+git switch develop && git pull --ff-only
+```
+`--delete-branch` supprime la branche distante et locale. Si la locale reste, `git branch -D`
+(le squash n'est pas vu comme « mergé » par git, d'où `-D`).
+Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
+des commits intermédiaires.
+
+## 6. Release (develop → main)
+```bash
+gh pr create --base main --head develop --title "release: AAAA-MM-JJ" --body "<liste des PR incluses>"
+gh pr merge <n°> --merge          # merge commit, PAS de squash, PAS de --delete-branch
+```
+Pourquoi pas de squash ici : squasher une branche longue durée fait diverger `main` et
+`develop` (conflits à chaque release suivante). Les `Closes #N` arrivent sur `main` à ce
+moment-là, donc les issues se ferment à la release tant que `main` reste la branche par défaut.
+
+## Correctif urgent sur main (hotfix)
+`hotfix/<issue>-<slug>` tirée de `origin/main` → PR vers `main` en squash → puis PR
+`main → develop` en merge commit pour redescendre le correctif.
+
+## Pièges
+- `gh pr merge --delete-branch` sur une PR dont la tête est `develop` supprimerait `develop`.
+- Une PR vers `develop` ne ferme pas l'issue au merge (GitHub ne le fait que sur la branche
+  par défaut) : la fermeture arrive avec la release, ou à la main sur le kanban.
+- Ne jamais réécrire l'historique de `main` ou `develop` (pas de force-push).

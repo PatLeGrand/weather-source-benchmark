@@ -17,5 +17,26 @@ L'équipe veut des documents **brefs et rapides à lire**. Les détails techniqu
 - Aucune conclusion de classement sans intervalle de confiance.
 - Aucune clé d'API dans le dépôt.
 
+## Workflow agentique (session principale = Opus, orchestrateur)
+Agents dans `.claude/agents/`, tous en effort moyen.
+
+1. **Analyser** la tâche, la découper en sous-tâches et classer chacune : *courante* ou *délicate*.
+2. **Scout** (`scout`, Haiku) d'abord dès qu'il faut localiser du code ou de la doc.
+3. **Courante** → `implementer` (Sonnet) avec un brief autonome : objectif, fichiers, contraintes,
+   critère de fin. Sous-tâches indépendantes → agents en parallèle, jamais sur les mêmes fichiers.
+4. **Délicate** → Opus la traite lui-même. Est délicat : statistiques et scores (IC, bootstrap,
+   HAC), sélection des fournisseurs, schéma de base et migrations, QC et immutabilité de
+   l'archive, gestion du temps/UTC, sécurité et secrets, toute décision d'architecture.
+5. **Review** (`reviewer`, Sonnet) après chaque changement de code, y compris ceux d'Opus.
+   `CHANGEMENTS REQUIS` → renvoyer à l'auteur, puis nouvelle review (2 tours max, ensuite
+   Opus tranche et informe l'utilisateur).
+6. Opus vérifie le résultat final et le résume ; il ne commit que sur demande.
+
+Tâche triviale (une ligne, une question) : Opus la fait directement, sans délégation.
+
+## Branches et PR
+Skill `branches-pr` : une branche par feature tirée de `develop`, PR vers `develop` fusionnée
+en squash, release `develop → main` en merge commit.
+
 ## État
 Phase 0 — cadrage. Pas encore de code.
