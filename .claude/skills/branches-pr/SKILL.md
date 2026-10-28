@@ -31,10 +31,18 @@ Sans issue (rare, outillage) : `chore/<slug>`.
 | `chore` / `ci` | outillage, dépendances, CI, config Claude |
 
 ## 1. Démarrer une feature
+**Toujours créer la branche liée à l'issue**, pour que la branche puis la PR apparaissent
+dans le panneau « Development » de l'issue :
 ```bash
 git fetch origin
-git switch -c feat/23-metadonnees-station origin/develop
+gh issue develop 23 --base develop --name feat/23-metadonnees-station --checkout
 ```
+Pourquoi : `Closes #23` ne lie une PR à son issue que si elle vise la branche par défaut
+(`main`). Nos PR visent `develop` : sans branche liée, l'issue ne montre ni branche ni PR.
+Le lien ne se pose qu'à la création. Une branche déjà poussée ne peut plus être liée par
+l'API (GitHub l'ignore sans erreur) : il faut alors lier la PR à la main, dans l'issue,
+panneau Development → engrenage → choisir la PR.
+
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
 
@@ -74,6 +82,8 @@ Closes #23
 - [ ] aucune clé d'API, tout en UTC
 ```
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
+- Après création, vérifier le lien issue ↔ PR :
+  `gh issue develop --list <n°>` doit lister la branche ; sinon, lier la PR à la main (§1).
 
 ## 5. Fusionner (squash dans develop)
 Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
@@ -102,6 +112,9 @@ moment-là, donc les issues se ferment à la release tant que `main` reste la br
 
 ## Pièges
 - `gh pr merge --delete-branch` sur une PR dont la tête est `develop` supprimerait `develop`.
-- Une PR vers `develop` ne ferme pas l'issue au merge (GitHub ne le fait que sur la branche
-  par défaut) : la fermeture arrive avec la release, ou à la main sur le kanban.
+- Une PR vers `develop` ne ferme pas l'issue au merge et n'est pas liée par `Closes #N`
+  (GitHub ne le fait que sur la branche par défaut) : d'où la branche liée (§1). La
+  fermeture arrive avec la release, ou à la main sur le kanban.
+- `git switch -c … origin/develop` règle l'amont sur `develop` : un `git push` nu
+  pousserait vers `develop`. Pousser avec `git push -u origin HEAD`.
 - Ne jamais réécrire l'historique de `main` ou `develop` (pas de force-push).
