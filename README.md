@@ -2,6 +2,12 @@
 
 Trouver, pour chaque zone et chaque variable météo, **la source de prévision la plus fiable** — en la comparant à des mesures réelles de nos stations, pas à sa réputation.
 
-**État :** phase 0, cadrage. Pas encore de code.
+**État :** phase 0, cadrage. Squelette Python en place, pas encore de logique métier.
 
 📄 [Architecture en une page](docs/architecture.md) · 🌦️ [Station météo et collecte](docs/station.md)
+
+## Démarrer en local
+1. Installer [uv](https://docs.astral.sh/uv/), puis `uv sync`.
+2. Exporter `DATABASE_URL` pour les migrations (exemple dans `.env.example`).
+3. `uv run pytest`.
+4. Autres commandes : `make lint|format|typecheck|migrate`, ou sans make : `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run alembic upgrade head`.

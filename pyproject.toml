@@ -1,0 +1,51 @@
+[project]
+name = "weather-source-benchmark"
+version = "0.1.0"
+description = "Détermine, par zone et par variable, la source de prévision météo la plus fiable."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic",
+    "httpx",
+    "psycopg[binary]>=3",
+    "pydantic>=2",
+    "sqlalchemy>=2.0,<2.2",
+    "tenacity",
+    "typer",
+]
+
+[project.scripts]
+wsb = "wsb.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pre-commit",
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wsb"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "DTZ"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["db: nécessite PostgreSQL via DATABASE_URL"]
