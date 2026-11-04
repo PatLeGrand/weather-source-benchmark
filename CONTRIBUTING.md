@@ -28,6 +28,18 @@ on y ajoute le numéro de l'**issue**, `(#23)`.
 - archive brute immuable : jamais de suppression, un flag QC à la place ; aucun LLM dans le
   calcul des erreurs, des scores ou la sélection ; aucun classement sans intervalle de confiance
 
+## Secrets
+1. Copier `.env.example` en `.env` (ignoré par git) et le remplir avec les clés du gestionnaire
+   de mots de passe partagé. Jamais par le dépôt, une issue, une PR ou un chat.
+   Le code lit `os.environ`, pas `.env` : le charger avec `export UV_ENV_FILE=.env` (vaut aussi
+   pour `make`), ou `uv run --env-file .env …`.
+2. Nouvelle variable : ajouter son nom, sans valeur, dans `.env.example`, et la clé dans le
+   gestionnaire.
+3. Clé exposée (commit, journal, capture) : la révoquer chez le fournisseur, la régénérer, mettre
+   à jour le gestionnaire, prévenir l'autre personne, vérifier les journaux d'usage du
+   fournisseur. La retirer du fichier ou du commit ne suffit pas (l'historique et les clones la
+   gardent) : seule la révocation compte, et on ne réécrit pas l'historique de `develop`/`main`.
+
 ## Tests et lint
 ```bash
 uv sync
