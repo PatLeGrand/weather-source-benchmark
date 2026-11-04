@@ -66,7 +66,10 @@ CLE_MIN = 8  # en dessous, la recherche de la clé dans le corps n'a plus de sen
 
 def _formes_du_secret(secret: str, parametre: str) -> set[str]:
     """Formes sous lesquelles une réponse peut renvoyer la clé : brute, encodée pour une URL
-    (comme httpx ou un serveur l'écrirait), échappée en JSON."""
+    (comme httpx ou un serveur l'écrirait), échappée en JSON.
+
+    Contrôle non exhaustif : une clé renvoyée en base64, en majuscules ou autrement
+    transformée n'est pas détectée (#82 ne doit pas le présenter comme complet)."""
     encodee_httpx = str(httpx.URL("https://x/", params={parametre: secret}).query, "ascii")
     return {
         secret,
@@ -145,8 +148,10 @@ class RawPayload(_Strict):
             raise PayloadError(f"{self.source_id} : réponse HTTP {self.http_status}")
         try:
             return json.loads(self.body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        except ValueError as e:  # décodage, syntaxe, entier > 4300 chiffres (Python ≥ 3.11)
             raise PayloadError(f"{self.source_id} : corps non JSON ({e})") from None
+        except RecursionError:  # JSON imbriqué au-delà de la pile Python
+            raise PayloadError(f"{self.source_id} : corps JSON trop imbriqué") from None
 
 
 class ForecastPoint(_Strict):
@@ -205,8 +210,17 @@ class ProviderAdapter(ABC):
             points = self._parse(payload)
         except PayloadError:
             raise
-        except (ValidationError, KeyError, IndexError, TypeError, ValueError) as e:
-            # `d["hourly"]`, `[0]`, `float(x)` dans un `_parse` : même erreur bruyante.
+        except (
+            ValidationError,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            OverflowError,
+            RecursionError,
+        ) as e:
+            # `d["hourly"]`, `[0]`, `float(10**400)`, structure trop imbriquée dans un
+            # `_parse` : même erreur bruyante, jamais un plantage de la collecte.
             raise PayloadError(f"{self.source.id} : payload non conforme\n{e!r}") from None
         if not points:
             # Une couche ou une variable peut manquer (GeoMet : un appel par couche),
@@ -248,13 +262,17 @@ class ProviderAdapter(ABC):
             raise PayloadError(f"{self.source.id} : variable non déclarée {variable!r}")
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise PayloadError(f"{self.source.id}.{variable} : valeur non numérique {value!r}")
+        try:
+            value = float(value)
+        except OverflowError:  # entier JSON hors des flottants, ex. 1e400 écrit en entier
+            raise PayloadError(f"{self.source.id}.{variable} : valeur hors bornes") from None
         return ForecastPoint(
             source_id=self.source.id,
             location_id=payload.location_id,
             variable=variable,
             issued_at=issued_at,
             valid_time=valid_time,
-            value=float(value),
+            value=value,
             unite_source=declaree.unite_source,
         )
 

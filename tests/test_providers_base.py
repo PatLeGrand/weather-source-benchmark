@@ -335,6 +335,48 @@ def test_erreur_python_du_parse_devient_payload_error(registre: Registre) -> Non
         adapter.parse(adapter.fetch(MTL)[0])
 
 
+@pytest.mark.parametrize(
+    ("corps", "message"),
+    [
+        (b"[" * 100_000 + b"]" * 100_000, "imbriqué"),
+        (b"1" + b"0" * 5000, "non JSON"),  # au-delà de la limite de chiffres des int
+    ],
+)
+def test_json_hostile_devient_payload_error(registre: Registre, corps: bytes, message: str) -> None:
+    adapter = _owm(registre, lambda r: httpx.Response(200, content=corps))
+    [p] = adapter.fetch(MTL)
+    with pytest.raises(PayloadError, match=message):
+        p.json_body()
+    with pytest.raises(PayloadError, match=message):
+        adapter.parse(p)
+
+
+def test_entier_hors_flottants_devient_payload_error(registre: Registre) -> None:
+    corps = b'{"list": [{"dt": 1793793600, "temp": 1' + b"0" * 400 + b"}]}"
+    adapter = _owm(registre, lambda r: httpx.Response(200, content=corps))
+    with pytest.raises(PayloadError):
+        adapter.parse(adapter.fetch(MTL)[0])
+
+
+def test_point_entier_hors_flottants_refuse(registre: Registre) -> None:
+    adapter = _owm(registre, _ok)
+    [p] = adapter.fetch(MTL)
+    with pytest.raises(PayloadError, match="hors bornes"):
+        adapter.point(p, "temperature_2m", None, T0, 10**400)
+
+
+def test_recursion_dans_parse_devient_payload_error(registre: Registre) -> None:
+    class Recursif(FakeOwm):
+        def _parse(self, payload: RawPayload) -> list[ForecastPoint]:
+            raise RecursionError("maximum recursion depth exceeded")
+
+    source = next(s for s in registre.sources() if s.fournisseur_id == "openweathermap")
+    client = httpx.Client(transport=httpx.MockTransport(_ok))
+    adapter = Recursif(source, client, env={"OWM_API_KEY": CLE}, now=lambda: T0)
+    with pytest.raises(PayloadError, match="RecursionError"):
+        adapter.parse(adapter.fetch(MTL)[0])
+
+
 def test_payload_sans_point_refuse(registre: Registre) -> None:
     adapter = _owm(registre, lambda r: httpx.Response(200, content=b'{"list": []}'))
     with pytest.raises(PayloadError, match="aucun point"):
