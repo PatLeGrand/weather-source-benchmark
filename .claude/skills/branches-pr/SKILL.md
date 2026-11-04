@@ -98,7 +98,8 @@ git switch develop && git pull --ff-only
 (le squash n'est pas vu comme « mergé » par git, d'où `-D`).
 Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
 des commits intermédiaires.
-Puis carte du kanban : `kanban.sh <n°> termine` (skill `kanban`).
+Puis carte du kanban : `kanban.sh <n°> termine` (skill `kanban`) : la PR vers `develop` ne
+ferme pas l'issue, donc rien ne bouge tout seul.
 
 ## 6. Release (develop → main)
 ```bash
@@ -108,6 +109,23 @@ gh pr merge <n°> --merge          # merge commit, PAS de squash, PAS de --delet
 Pourquoi pas de squash ici : squasher une branche longue durée fait diverger `main` et
 `develop` (conflits à chaque release suivante). Les `Closes #N` arrivent sur `main` à ce
 moment-là, donc les issues se ferment à la release tant que `main` reste la branche par défaut.
+
+## 7. Kanban
+Projet GitHub : https://github.com/users/PatLeGrand/projects/1. Colonnes : À faire · En cours ·
+En revue · Terminé. Celui qui fait avancer l'issue déplace sa carte : **En cours** à la création
+de la branche (§1), **En revue** à l'ouverture de la PR (§4), **Terminé** au merge dans
+`develop` (§5). PR fermée sans merge → retour en À faire.
+Normalement via `kanban.sh` (skill `kanban`) ; commandes manuelles ci-dessous en secours.
+```bash
+# id de la carte de l'issue N
+gh project item-list 1 --owner PatLeGrand --limit 200 --format json \
+  --jq '.items[] | select(.content.number==N) | .id'
+# changer son statut
+gh project item-edit --project-id PVT_kwHODMm2LM4BpI5h --id <id carte> \
+  --field-id PVTSSF_lAHODMm2LM4BpI5hzhnl1xA --single-select-option-id <option>
+```
+Options : À faire `3321aca8` · En cours `4b503382` · En revue `cc25791c` · Terminé `4b437470`.
+Le jeton `gh` doit avoir le scope `project` (`gh auth refresh -s project`).
 
 ## Correctif urgent sur main (hotfix)
 `hotfix/<issue>-<slug>` tirée de `origin/main` → PR vers `main` en squash → puis PR
