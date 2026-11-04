@@ -19,6 +19,7 @@ wsb = "wsb.cli:app"
 
 [dependency-groups]
 dev = [
+    "hypothesis",
     "mypy",
     "pre-commit",
     "pytest",

@@ -37,6 +37,8 @@ Tâche triviale (une ligne, une question) : Opus la fait directement, sans dél�
 ## Branches et PR
 Skill `branches-pr` : une branche par feature tirée de `develop`, PR vers `develop` fusionnée
 en squash, release `develop → main` en merge commit.
+Skill `kanban` : l'orchestrateur déplace la carte de l'issue selon l'avancement et se
+l'attribue dès qu'il code dessus.
 
 ## État
 Phase 0 — cadrage. Pas encore de code.

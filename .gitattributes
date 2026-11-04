@@ -1,0 +1,2 @@
+# Scripts shell : LF obligatoire, sinon bash plante sous Windows (core.autocrlf).
+*.sh text eol=lf

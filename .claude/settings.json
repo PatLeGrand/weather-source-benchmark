@@ -1,4 +1,9 @@
 {
   "model": "opus",
-  "effortLevel": "medium"
+  "effortLevel": "medium",
+  "permissions": {
+    "allow": [
+      "Bash(.claude/skills/kanban/kanban.sh:*)"
+    ]
+  }
 }
