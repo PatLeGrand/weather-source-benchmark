@@ -1,6 +1,7 @@
 """Rejeu HTTP réel des captures anonymisées vers le tampon SQLite."""
 
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -200,5 +201,8 @@ def test_envois_simultanes_une_ligne(collecteur: Collecteur) -> None:
 def test_cli_aide() -> None:
     resultat = CliRunner().invoke(app, ["station-collector", "--help"])
     assert resultat.exit_code == 0
+    # Rich colore l'aide sur GitHub Actions (GITHUB_ACTIONS + TERM) : les codes ANSI coupent
+    # les noms d'options.
+    aide = re.sub(r"\x1b\[[0-9;]*m", "", resultat.output)
     for option in ["--tampon", "--station-id", "--hote", "--port", "--synchronous"]:
-        assert option in resultat.output
+        assert option in aide
