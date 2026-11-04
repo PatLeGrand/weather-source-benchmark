@@ -87,12 +87,43 @@ def _reste_un_secret(chaine: str) -> bool:
     )
 
 
-def reste_un_secret(query: str, corps: str) -> bool:
-    """Une clé secrète non masquée subsiste dans la query ou le corps (formulaire ou JSON).
-    Contrôle repris par l'archive brute (#39) avant d'écrire un envoi de la station."""
-    donnees = _json(corps)
-    reste_corps = _reste_un_secret(corps) if donnees is None else _reste_un_secret_json(donnees)
-    return _reste_un_secret(query) or reste_corps
+def secret_dans_texte(texte: str) -> bool:
+    """Contrôle d'un texte archivé (enregistrement complet en JSON, ou corps brut).
+
+    Le texte est lu comme JSON s'il en est, sinon comme formulaire. Dans un JSON, chaque
+    chaîne (champs `query`, `body`… de l'enregistrement, à toute profondeur) est contrôlée de
+    la même façon, car elle peut elle-même être une query ou un corps. Un JSON trop imbriqué
+    pour être lu est considéré comme suspect : mieux vaut ne pas l'archiver que figer un
+    secret."""
+    try:
+        return _secret_dans_texte(texte)
+    except RecursionError:
+        return True
+
+
+def _secret_dans_texte(texte: str) -> bool:
+    # JSON : lu seulement comme JSON (lu comme formulaire, `"PASSWORD=***"}` serait un faux
+    # positif) ; ses chaînes sont contrôlées une à une. Sinon : formulaire ou query.
+    donnees = _json(texte)
+    if donnees is not None:
+        return _secret_dans_valeur(donnees)
+    try:
+        scalaire = json.loads(texte)
+    except ValueError:
+        scalaire = None
+    if isinstance(scalaire, str):  # chaîne JSON racine : `"PASSWORD=x"`
+        return _secret_dans_texte(scalaire)
+    return _reste_un_secret(texte)
+
+
+def _secret_dans_valeur(valeur: Any) -> bool:
+    if isinstance(valeur, str):
+        return _secret_dans_texte(valeur)
+    if isinstance(valeur, dict):
+        return _reste_un_secret_json(valeur) or any(_secret_dans_valeur(v) for v in valeur.values())
+    if isinstance(valeur, list):
+        return any(_secret_dans_valeur(v) for v in valeur)
+    return False
 
 
 def _valeur(chaine: str, cle: str) -> str | None:

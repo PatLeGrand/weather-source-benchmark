@@ -62,8 +62,8 @@ def test_downgrade_refuse_si_archive_non_vide(conn: Connection) -> None:
     conn.execute(
         text(
             "INSERT INTO raw_payloads (sha256, hash_version, source, fetched_at, url, "
-            "http_status, body_bytes, blob_path) VALUES (repeat('b', 64), 1, 'station:x', "
-            "'2026-11-04T00:00:00Z', '/', 200, 0, 'station/x/b')"
+            "http_status, body_bytes, body_sha256, blob_path) VALUES (repeat('b', 64), 1, "
+            "'station:x', '2026-11-04T00:00:00Z', '/', 200, 0, repeat('c', 64), 'station/x/b')"
         )
     )
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():

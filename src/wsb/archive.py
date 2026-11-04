@@ -18,6 +18,7 @@ la console via l'endpoint #45, masquage de #43).
 """
 
 import gzip
+import hashlib
 import logging
 import os
 import re
@@ -32,7 +33,7 @@ from sqlalchemy import Connection, func, insert, select
 from wsb.providers.base import RawPayload, check_archivable
 from wsb.registry import CONFIG_DIR, Registre
 from wsb.schema import SOURCE_RE, raw_payloads
-from wsb.station.enregistrement import MasquageError, reste_un_secret
+from wsb.station.enregistrement import MasquageError, secret_dans_texte
 
 RAW_DIR_ENV = "WSB_RAW_DIR"
 DEFAULT_RAW_DIR = CONFIG_DIR.parent / "data" / "raw"
@@ -82,6 +83,10 @@ class Entree:
         )
 
 
+def _sha256(corps: bytes) -> str:
+    return hashlib.sha256(corps).hexdigest()
+
+
 def _fsync_dossier(dossier: Path) -> None:
     # Rend durable l'entrée du fichier dans son dossier. Sans objet sous Windows.
     if os.name != "posix":
@@ -124,14 +129,24 @@ def _archiver(conn: Connection, racine: Path, e: Entree) -> bool:
     # Deux archiveurs du même contenu passent l'un après l'autre.
     conn.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(e.sha256, 0))))
     deja = conn.execute(
-        select(raw_payloads.c.blob_path).where(raw_payloads.c.sha256 == e.sha256)
+        select(raw_payloads.c.blob_path, raw_payloads.c.body_sha256).where(
+            raw_payloads.c.sha256 == e.sha256
+        )
     ).first()
     if deja is not None:
-        # Blob perdu (disque) : même sha256, donc même contenu, on le restaure. Un blob
+        # Blob perdu (disque) : restauré seulement si le corps reçu est exactement celui
+        # d'origine. Le sha256 d'identité ne le garantit pas (station : deux réceptions de la
+        # même mesure ont le même identifiant mais des enregistrements différents). Un blob
         # présent n'est jamais réécrit.
         if not _chemin_sur(racine, deja.blob_path).exists():
-            log.warning("blob manquant restauré : %s", deja.blob_path)
-            _ecrire_blob(racine, PurePosixPath(deja.blob_path), e.body)
+            if _sha256(e.body) == deja.body_sha256:
+                log.warning("blob manquant restauré : %s", deja.blob_path)
+                _ecrire_blob(racine, PurePosixPath(deja.blob_path), e.body)
+            else:
+                log.error(
+                    "blob manquant, contenu d'origine introuvable (corps reçu différent) : %s",
+                    deja.blob_path,
+                )
         return False
     _ecrire_blob(racine, e.blob_path, e.body)
     conn.execute(
@@ -144,6 +159,7 @@ def _archiver(conn: Connection, racine: Path, e: Entree) -> bool:
             url=e.url,
             http_status=e.http_status,
             body_bytes=len(e.body),
+            body_sha256=_sha256(e.body),
             blob_path=str(e.blob_path),
             quarantine_reason=e.quarantine_reason,
         )
@@ -182,12 +198,13 @@ def archiver_station(conn: Connection, entree: Entree, *, racine: Path | None = 
     """Archive un envoi de la console (endpoint #45) ; True si nouveau.
 
     `MasquageError` (rien d'écrit) si un PASSWORD, PASSKEY ou KEY non masqué subsiste dans la
-    query de l'URL ou dans le corps : même contrôle que le collecteur (#43)."""
+    query de l'URL ou dans le corps. Le corps est l'enregistrement complet en JSON
+    (docs/collecte.md) : ses chaînes `query`, `body`… sont contrôlées à leur tour."""
     if not entree.source.startswith("station:"):
         raise ValueError(f"source non station : {entree.source!r}")
     query = entree.url.partition("?")[2]
     corps = entree.body.decode("utf-8", errors="backslashreplace")
-    if reste_un_secret(query, corps):
+    if secret_dans_texte(query) or secret_dans_texte(corps):
         raise MasquageError(f"{entree.source} : secret non masqué, rien n'est archivé")
     return _archiver(conn, racine or raw_dir(), entree)
 

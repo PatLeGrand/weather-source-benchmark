@@ -53,9 +53,13 @@ def upgrade() -> None:
         sa.Column("url", sa.Text(), nullable=False),
         sa.Column("http_status", sa.SmallInteger(), nullable=False),
         sa.Column("body_bytes", sa.Integer(), nullable=False),
+        sa.Column("body_sha256", sa.Text(), nullable=False),
         sa.Column("blob_path", sa.Text(), nullable=False),
         sa.Column("quarantine_reason", sa.Text(), nullable=True),
         sa.CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name=op.f("ck_raw_payloads_sha256")),
+        sa.CheckConstraint(
+            "body_sha256 ~ '^[0-9a-f]{64}$'", name=op.f("ck_raw_payloads_body_sha256")
+        ),
         sa.CheckConstraint(
             "source ~ '^([a-z0-9]+([-_][a-z0-9]+)*/[a-z0-9]+([-_][a-z0-9]+)*"
             "|station:[a-z0-9]+([-_][a-z0-9]+)*)$'",

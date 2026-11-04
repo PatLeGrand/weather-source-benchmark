@@ -1,6 +1,9 @@
 """Archive brute (#39) : blob + ligne, idempotence, immuabilité, anti-fuite des clés (#82)."""
 
 import gzip
+import hashlib
+import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -13,7 +16,12 @@ from wsb.archive import Entree, archiver_payload, archiver_station, lire_blob
 from wsb.providers.base import RawPayload, SecretError
 from wsb.registry import load_registry
 from wsb.schema import raw_payloads, variables
-from wsb.station.enregistrement import MasquageError
+from wsb.station.enregistrement import (
+    Enregistrement,
+    MasquageError,
+    enregistrer,
+    secret_dans_texte,
+)
 
 CLE = "cle-owm-de-test-0123456789"
 ENV = {"OWM_API_KEY": CLE}
@@ -290,3 +298,103 @@ def test_role_applicatif_sans_upsert(conn: Connection, tmp_path: Path) -> None:
     )
     with pytest.raises(DBAPIError, match="permission denied"), conn.begin_nested():
         conn.execute(upsert)
+
+
+# --- Retours de review PR #98 -------------------------------------------------------------
+
+
+def _entree_station(enr: Enregistrement, corps: bytes | None = None) -> Entree:
+    """Comme le fera l'endpoint #45 : le blob est l'enregistrement complet en JSON."""
+    return Entree(
+        sha256=enr.id,
+        hash_version=enr.hash_version,
+        source=f"station:{enr.station_id}",
+        location=None,
+        fetched_at=datetime.fromisoformat(enr.received_at),
+        url=f"{enr.path}?{enr.query}",
+        http_status=200,
+        body=corps if corps is not None else json.dumps(asdict(enr)).encode(),
+    )
+
+
+def _reception(recu_le: datetime) -> Enregistrement:
+    return enregistrer(
+        station_id="sta-01",
+        method="GET",
+        path="/weatherstation/updateweatherstation.php",
+        query="ID=x&PASSWORD=fixture-secret&dateutc=2026-11-04+12%3A00%3A00&tempf=50",
+        body=b"",
+        recu_le=recu_le,
+        clock_synced=True,
+        monotonic_ns=1,
+        boot_id="b",
+    )
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "corps",
+    [
+        {"query": "ID=x&PASSWORD=fixture-secret", "body": ""},
+        {"query": "ID=x&PASSWORD=***", "body": "PASSKEY=fixture-secret"},
+        {"query": "ID=x", "body": '{"meta": {"key": "fixture-secret"}}'},
+        {"records": [{"query": "a=1&password=fixture-secret"}]},
+    ],
+)
+def test_station_secret_dans_les_champs_de_l_enregistrement(
+    conn: Connection, tmp_path: Path, corps: dict[str, object]
+) -> None:
+    # URL masquée, mais secret caché dans les chaînes `query` / `body` du JSON archivé.
+    e = _station(body=json.dumps(corps).encode())
+    with pytest.raises(MasquageError):
+        archiver_station(conn, e, racine=tmp_path)
+    assert conn.execute(select(func.count()).select_from(raw_payloads)).scalar_one() == 0
+    assert _fichiers(tmp_path) == []
+
+
+@pytest.mark.db
+def test_station_enregistrement_masque_accepte(conn: Connection, tmp_path: Path) -> None:
+    enr = _reception(QUAND)
+    assert "fixture-secret" not in enr.query
+    e = _entree_station(enr)
+    assert archiver_station(conn, e, racine=tmp_path)
+    assert b"fixture-secret" not in lire_blob(str(e.blob_path), tmp_path)
+
+
+@pytest.mark.db
+def test_restauration_station_refusee_si_contenu_different(
+    conn: Connection, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Deux réceptions de la même mesure (dateutc exploitable) : même identifiant, mais
+    # enregistrements différents (received_at).
+    premiere, seconde = _reception(QUAND), _reception(QUAND + timedelta(seconds=6))
+    assert premiere.id == seconde.id
+    e1, e2 = _entree_station(premiere), _entree_station(seconde)
+    assert e1.body != e2.body
+    assert archiver_station(conn, e1, racine=tmp_path)
+    (blob,) = _fichiers(tmp_path)
+    blob.unlink()
+
+    assert not archiver_station(conn, e2, racine=tmp_path)
+    assert not blob.exists()  # rien restauré : le contenu d'origine n'est pas établi
+    assert "contenu d'origine introuvable" in caplog.text
+    ligne = conn.execute(select(raw_payloads.c.fetched_at, raw_payloads.c.body_sha256)).one()
+    assert ligne.fetched_at == QUAND
+
+    # Le même enregistrement que l'original, lui, est restauré.
+    assert not archiver_station(conn, e1, racine=tmp_path)
+    assert gzip.decompress(blob.read_bytes()) == e1.body
+    assert hashlib.sha256(e1.body).hexdigest() == ligne.body_sha256
+
+
+@pytest.mark.parametrize(
+    ("texte", "attendu"),
+    [
+        ('"ID=x&PASSWORD=fixture-secret"', True),  # chaîne JSON racine
+        ('"ID=x&PASSWORD=***"', False),
+        ("[" * 100_000 + "]" * 100_000, True),  # illisible (récursion) : suspect
+        ('{"query": "ID=x&PASSWORD=***", "body": ""}', False),
+    ],
+)
+def test_secret_dans_texte_cas_limites(texte: str, attendu: bool) -> None:
+    assert secret_dans_texte(texte) is attendu

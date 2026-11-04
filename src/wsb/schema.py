@@ -222,10 +222,14 @@ raw_payloads = Table(
     Column("url", Text, nullable=False),  # clé masquée
     Column("http_status", SmallInteger, nullable=False),
     Column("body_bytes", Integer, nullable=False),
+    # sha256 du corps brut (non compressé) : intégrité du blob. Différent de `sha256`, qui
+    # identifie le contenu pour le dédoublonnage selon les règles de chaque producteur.
+    Column("body_sha256", Text, nullable=False),
     Column("blob_path", Text, nullable=False, unique=True),
     # Non NULL : archivé mais ignoré par la normalisation (docs/collecte.md).
     Column("quarantine_reason", Text),
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
+    CheckConstraint("body_sha256 ~ '^[0-9a-f]{64}$'", name="body_sha256"),
     CheckConstraint("hash_version > 0", name="hash_version"),
     CheckConstraint(f"source ~ '{SOURCE_RE}'", name="source"),
     CheckConstraint("http_status BETWEEN 100 AND 599", name="http_status"),
