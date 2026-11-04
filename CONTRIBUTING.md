@@ -24,6 +24,14 @@ on y ajoute le numéro, `(#23)`.
 - doc mise à jour si le comportement change
 - aucune clé ni aucun secret dans le dépôt, tout en UTC
 
+## Secrets
+1. Copier `.env.example` en `.env` (ignoré par git) et le remplir avec les clés du gestionnaire
+   de mots de passe partagé. Jamais par le dépôt, une issue, une PR ou un chat.
+2. Nouvelle variable : ajouter son nom, sans valeur, dans `.env.example`, et la clé dans le
+   gestionnaire.
+3. Clé exposée (commit, journal, capture) : la révoquer chez le fournisseur, la régénérer, mettre
+   à jour le gestionnaire, prévenir l'autre personne.
+
 ## Tests et lint
 ```bash
 uv sync
