@@ -5,7 +5,7 @@ Trouver, pour chaque zone et chaque variable météo, **la source de prévision 
 
 **État :** phase 0, cadrage. Squelette Python en place, pas encore de logique métier.
 
-📄 [Architecture en une page](docs/architecture.md) · 🌦️ [Station météo et collecte](docs/station.md)
+📄 [Architecture en une page](docs/architecture.md) · 🌦️ [Station météo et collecte](docs/station.md) · 🤝 [Contribuer](CONTRIBUTING.md)
 
 ## Démarrer en local
 1. Installer [uv](https://docs.astral.sh/uv/), puis `uv sync`.
