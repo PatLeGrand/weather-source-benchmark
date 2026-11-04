@@ -68,6 +68,8 @@ notre propre `fetched_at`.
   (https://community.home-assistant.io/t/openweathermap-version-3-0/717870).
 - **Clé :** variable proposée `OWM_API_KEY`. La clé est active jusqu'à 2 h après l'inscription.
   https://openweathermap.org/faq
+- **Clé dans l'URL (`appid=`) :** masquée (`appid=***`) dans les logs et l'archive brute par
+  le contrat commun (#82).
 
 ## Licence et archivage
 - **Licence :** ODbL pour tous les plans, Free compris. Attribution visible obligatoire :

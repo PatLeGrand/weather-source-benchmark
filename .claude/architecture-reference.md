@@ -595,6 +595,22 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 3. Les tables dérivées sont **entièrement recalculables** et versionnées par
    `algorithm_version` — indispensable pour comparer d'anciennes décisions.
 4. Les données QC-rejetées ne sont **pas supprimées** : elles sont exclues par filtre.
+5. **Aucun secret dans l'archive** (#82) — seule exception au brut intégral, la même pour la
+   station (`PASSWORD`, §13.3) et pour tous les fournisseurs :
+   - le paramètre d'authentification est déclaré par fournisseur (`providers.yaml`,
+     `cle.parametre`) et remplacé par `***`, **par nom exact**, avant hash, archivage et logs
+     (`ProviderAdapter._get`) ; le `sha256` porte sur l'URL masquée, donc reste stable ;
+   - appels portant une clé : HTTPS obligatoire, redirections jamais suivies ; les logs
+     `httpx`/`httpcore` sous WARNING sont coupés (ils contiennent l'URL réelle) ;
+   - garde à l'écriture : l'archive (#39) appelle `check_archivable` avant tout INSERT ; elle
+     refuse un paramètre d'auth non masqué (nom comparé sans casse, séparateurs `&` et `;`,
+     y compris dans le chemin), une URL HTTP, avec identifiants (même vides) ou fragment,
+     et toute clé de l'environnement retrouvée dans l'URL ou le corps ;
+   - limites : la recherche de la clé ne marche que si l'archiveur a les variables de clé
+     dans son environnement ; elle couvre, sans casse, la clé brute, encodée URL (`%xx`
+     de toute casse) et échappée JSON, pas une clé transformée autrement (base64…) ; une
+     réponse qui contient la clé n'est pas archivée (perte assumée plutôt que fuite) ; une
+     clé bordée d'espaces dans `env` est refusée à l'appel.
 
 ## 11.4 Ordre de grandeur du volume
 
