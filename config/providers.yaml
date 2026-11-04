@@ -1,0 +1,258 @@
+# Registre des fournisseurs — v1 (issue #28)
+#
+# Source unique du mapping champ / unité / sémantique par fournisseur et par modèle.
+# config/variables.yaml garde la définition canonique ; src/wsb/registry.py valide ce fichier
+# contre lui (codes de variables, conversion unite_source → unité canonique).
+#
+# Une source comparée = un couple (fournisseur, modèle), identifiant « fournisseur/modèle ».
+# Les `variables` du fournisseur sont héritées par ses modèles ; celles d'un modèle remplacent
+# l'entrée héritée variable par variable. Une variable absente n'est pas servie.
+#
+# Champs :
+#   cle                 null = sans clé. Sinon `variable_env` (nom, JAMAIS la valeur) et
+#                       `parametre` (nom du paramètre d'URL qui porte la clé, à masquer : #82).
+#   quota               limites publiées ; absentes = non documentées.
+#   source_heure_run    reponse | meta_json | aucune (→ horodater la collecte nous-mêmes).
+#   modele_sous_jacent  identifiant du modèle numérique, partagé entre fournisseurs qui
+#                       servent le même modèle (non indépendants, architecture §1.2-B) ;
+#                       null = inconnu ou mélange propriétaire.
+#   runs_utc            heures des runs ; null = pas de run publié.
+#   pas                 pas natif par segment d'échéance (h) ; le dernier `jusqu_a_h` est
+#                       l'échéance maximale.
+#   cadence_snapshot_h  fréquence de collecte recommandée.
+#   champ               chemin dans la réponse (liste = valeurs à additionner), ou nom de
+#                       couche WMS pour GeoMet.
+#   semantique          vocabulaire en bas de config/variables.yaml.
+#   statut              confirme (sourcé ou constaté dans la fiche) | a_confirmer.
+#                       Seule `semantique: inconnue` exclut une variable de la comparaison :
+#                       un doute documenté qui fausserait l'erreur (fenêtre, niveau mer ou
+#                       station, max ou moyenne) impose `inconnue`, pas seulement `a_confirmer`.
+#   echeance_max_h      optionnel : au-delà, la variable n'est pas comparée (sémantique
+#                       valable seulement jusque-là) ; ≤ échéance maximale du modèle.
+
+version: 1
+
+fournisseurs:
+
+  open-meteo:
+    nom: Open-Meteo
+    url_base: https://api.open-meteo.com/v1/forecast
+    cle: null
+    quota: {par_minute: 600, par_heure: 5000, par_jour: 10000, par_mois: 300000}
+    licence:
+      nom: CC BY 4.0
+      url: https://open-meteo.com/en/licence
+      attribution: Weather data by Open-Meteo.com
+      stockage: non_documente
+      redistribution: autorisee
+      note: licences amont NOAA et CMC propres, DWD et ECMWF en CC-BY
+    source_heure_run: meta_json
+    fiche: docs/providers/open-meteo.md
+    parametres: {wind_speed_unit: ms, timezone: GMT, timeformat: unixtime}
+    # Constaté le 2026-11-04 (Montréal) : les 8 variables sont servies, non nulles jusqu'à
+    # l'échéance maximale, par chacun des 7 modèles ci-dessous.
+    variables:
+      temperature_2m:       {champ: hourly.temperature_2m, unite_source: degC, semantique: instant, statut: confirme}
+      relative_humidity_2m: {champ: hourly.relative_humidity_2m, unite_source: percent, semantique: instant, statut: confirme}
+      dew_point_2m:         {champ: hourly.dew_point_2m, unite_source: degC, semantique: instant, statut: confirme}
+      pressure_msl:         {champ: hourly.pressure_msl, unite_source: hPa, semantique: instant, statut: confirme}
+      wind_speed_10m:       {champ: hourly.wind_speed_10m, unite_source: m/s, semantique: instant, statut: confirme,
+                             note: "m/s grâce à wind_speed_unit=ms (km/h sans ce paramètre)"}
+      wind_direction_10m:   {champ: hourly.wind_direction_10m, unite_source: deg, semantique: instant, statut: confirme}
+      wind_gusts_10m:       {champ: hourly.wind_gusts_10m, unite_source: m/s, semantique: max_heure_precedente, statut: confirme,
+                             note: "pas natif > 1 h : la rafale du pas est répétée sur chaque heure"}
+      precipitation_1h:     {champ: hourly.precipitation, unite_source: mm, semantique: somme_heure_precedente, statut: confirme,
+                             note: "pas natif > 1 h : cumul du pas réparti uniformément sur les heures"}
+    modeles:
+      gfs_global:
+        nom: GFS global
+        modele_sous_jacent: ncep-gfs
+        parametres: {models: gfs_global}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 120, pas_h: 1}, {jusqu_a_h: 384, pas_h: 3}]
+        cadence_snapshot_h: 6
+      icon_global:
+        nom: ICON global
+        modele_sous_jacent: dwd-icon
+        parametres: {models: icon_global}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 78, pas_h: 1}, {jusqu_a_h: 180, pas_h: 3}]
+        cadence_snapshot_h: 6
+      gem_global:
+        nom: GEM global (GDPS)
+        modele_sous_jacent: cmc-gem-gdps
+        parametres: {models: gem_global}
+        runs_utc: [0, 12]
+        pas: [{jusqu_a_h: 240, pas_h: 3}]
+        cadence_snapshot_h: 12
+      gem_regional:
+        nom: GEM régional (RDPS)
+        modele_sous_jacent: cmc-gem-rdps
+        parametres: {models: gem_regional}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 84, pas_h: 1}]
+        cadence_snapshot_h: 6
+      gem_hrdps_continental:
+        nom: GEM HRDPS continental
+        modele_sous_jacent: cmc-gem-hrdps
+        parametres: {models: gem_hrdps_continental}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 48, pas_h: 1}]
+        cadence_snapshot_h: 6
+      ecmwf_ifs025:
+        nom: ECMWF IFS 0,25°
+        modele_sous_jacent: ecmwf-ifs
+        parametres: {models: ecmwf_ifs025}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 144, pas_h: 3}, {jusqu_a_h: 360, pas_h: 6}]
+        cadence_snapshot_h: 6
+      ecmwf_ifs:
+        nom: ECMWF IFS HRES 9 km
+        modele_sous_jacent: ecmwf-ifs
+        parametres: {models: ecmwf_ifs}
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 90, pas_h: 1}, {jusqu_a_h: 144, pas_h: 3}, {jusqu_a_h: 360, pas_h: 6}]
+        cadence_snapshot_h: 6
+
+  openweathermap:
+    nom: OpenWeatherMap
+    url_base: https://api.openweathermap.org/data/2.5/forecast
+    cle: {variable_env: OWM_API_KEY, parametre: appid}
+    quota: {par_minute: 60, par_mois: 1000000}
+    licence:
+      nom: ODbL
+      url: https://openweathermap.org/full-price
+      attribution: Weather data © OpenWeather
+      stockage: non_documente
+      redistribution: limitee
+      note: share-alike — un jeu dérivé distribué hors de l'organisation reste sous ODbL
+    source_heure_run: aucune
+    fiche: docs/providers/openweathermap.md
+    note: >
+      Produit 5 day / 3 hour (plan Free, sans paiement) retenu par la fiche #25 : pas de
+      point de rosée, pas de 3 h. Rafraîchi toutes les 2 h : dédoublonner par contenu à la
+      normalisation.
+    parametres: {units: metric}
+    variables:
+      temperature_2m:       {champ: list.main.temp, unite_source: degC, semantique: instant, statut: a_confirmer}
+      relative_humidity_2m: {champ: list.main.humidity, unite_source: percent, semantique: instant, statut: a_confirmer}
+      pressure_msl:         {champ: list.main.sea_level, unite_source: hPa, semantique: instant, statut: a_confirmer}
+      wind_speed_10m:       {champ: list.wind.speed, unite_source: m/s, semantique: instant, statut: a_confirmer,
+                             note: "fenêtre non documentée, mais rien n'indique un max ; WeatherAPI décrit « Maximum wind speed », d'où inconnue là-bas"}
+      wind_direction_10m:   {champ: list.wind.deg, unite_source: deg, semantique: instant, statut: a_confirmer}
+      wind_gusts_10m:       {champ: list.wind.gust, unite_source: m/s, semantique: inconnue, statut: a_confirmer}
+      precipitation_1h:     {champ: [list.rain.3h, list.snow.3h], unite_source: mm, semantique: somme_3h_precedentes, statut: confirme,
+                             note: "champs absents = 0 ; cumul 3 h, jamais apparié à une heure station"}
+    modeles:
+      forecast5:
+        nom: 5 day / 3 hour
+        modele_sous_jacent: null
+        runs_utc: null
+        pas: [{jusqu_a_h: 120, pas_h: 3}]
+        cadence_snapshot_h: 3     # choix : un pas natif ; données rafraîchies toutes les 2 h (fiche)
+
+  weatherapi:
+    nom: WeatherAPI.com
+    url_base: https://api.weatherapi.com/v1/forecast.json
+    cle: {variable_env: WEATHERAPI_KEY, parametre: key}
+    quota: {par_mois: 100000}
+    licence:
+      nom: CGU WeatherAPI.com
+      url: https://www.weatherapi.com/terms.aspx
+      attribution: WeatherAPI.com
+      stockage: limitee
+      redistribution: limitee
+      note: >
+        Cache des prévisions limité à 24 h : l'archive brute contredit les CGU. Gardé pour les
+        tests ; à isoler et à trancher avant toute publication des résultats.
+    source_heure_run: aucune
+    fiche: docs/providers/weatherapi.md
+    parametres: {days: 3, aqi: "no", alerts: "no"}
+    variables:
+      temperature_2m:       {champ: forecast.forecastday.hour.temp_c, unite_source: degC, semantique: instant, statut: a_confirmer}
+      relative_humidity_2m: {champ: forecast.forecastday.hour.humidity, unite_source: percent, semantique: instant, statut: a_confirmer}
+      dew_point_2m:         {champ: forecast.forecastday.hour.dewpoint_c, unite_source: degC, semantique: instant, statut: a_confirmer}
+      pressure_msl:         {champ: forecast.forecastday.hour.pressure_mb, unite_source: hPa, semantique: inconnue, statut: a_confirmer,
+                             note: "niveau mer ou station non précisé : non comparé tant que non tranché"}
+      wind_speed_10m:       {champ: forecast.forecastday.hour.wind_kph, unite_source: km/h, semantique: inconnue, statut: a_confirmer,
+                             note: "décrit comme « Maximum wind speed » : non comparé à la moyenne 10 min tant que non tranché"}
+      wind_direction_10m:   {champ: forecast.forecastday.hour.wind_degree, unite_source: deg, semantique: instant, statut: a_confirmer}
+      wind_gusts_10m:       {champ: forecast.forecastday.hour.gust_kph, unite_source: km/h, semantique: inconnue, statut: a_confirmer}
+      precipitation_1h:     {champ: forecast.forecastday.hour.precip_mm, unite_source: mm, semantique: inconnue, statut: a_confirmer}
+    modeles:
+      forecast:
+        nom: Forecast (mélange propriétaire)
+        modele_sous_jacent: null
+        runs_utc: null
+        pas: [{jusqu_a_h: 72, pas_h: 1}]
+        cadence_snapshot_h: 3     # choix : mise à jour « every 4-6 hours » (fiche), captée sous 3 h
+
+  environnement-canada:
+    nom: Environnement Canada (MSC GeoMet)
+    url_base: https://geo.weather.gc.ca/geomet
+    cle: null
+    quota: {par_jour: 86400}   # seuil de la politique d'usage, pas un plafond technique
+    licence:
+      nom: ECCC Data Servers End-use Licence
+      url: https://eccc-msc.github.io/open-data/licence/readme_en/
+      attribution: "Data Source: Environment and Climate Change Canada"
+      stockage: non_documente
+      redistribution: autorisee
+      note: >
+        Stockage couvert par le droit de copie (déduction). Quota = seuil de la politique
+        d'usage au-delà duquel contacter le MSC ; User-Agent explicite obligatoire.
+    source_heure_run: reponse
+    fiche: docs/providers/environnement-canada.md
+    parametres: {SERVICE: WMS, VERSION: "1.3.0", REQUEST: GetFeatureInfo, INFO_FORMAT: application/json}
+    modeles:
+      gdps:
+        nom: GDPS 15 km
+        modele_sous_jacent: cmc-gem-gdps
+        runs_utc: [0, 12]
+        pas: [{jusqu_a_h: 84, pas_h: 1}, {jusqu_a_h: 240, pas_h: 3}]
+        cadence_snapshot_h: 12
+        variables:
+          temperature_2m:       {champ: GDPS_15km_AirTemp_2m, unite_source: degC, semantique: instant, statut: confirme}
+          relative_humidity_2m: {champ: GDPS_15km_RelativeHumidity_2m, unite_source: percent, semantique: instant, statut: confirme}
+          dew_point_2m:         {champ: GDPS_15km_DewPoint_2m, unite_source: degC, semantique: instant, statut: confirme}
+          pressure_msl:         {champ: GDPS_15km_Pressure_MSL, unite_source: Pa, semantique: instant, statut: confirme}
+          wind_speed_10m:       {champ: GDPS_15km_WindSpeed_10m, unite_source: m/s, semantique: instant, statut: confirme}
+          wind_direction_10m:   {champ: GDPS_15km_WindDir_10m, unite_source: deg, semantique: instant, statut: confirme}
+          wind_gusts_10m:       {champ: GDPS_15km_WindGust_10m, unite_source: m/s, semantique: inconnue, statut: a_confirmer,
+                                 note: "estimation instantanée à l'échéance, pas un max horaire"}
+          precipitation_1h:     {champ: GDPS_15km_Precip-Accum1h, unite_source: mm, semantique: somme_heure_precedente, statut: a_confirmer,
+                                 echeance_max_h: 84,
+                                 note: "constaté sur RDPS/HRDPS, déduit pour GDPS ; au-delà de 84 h (pas 3 h), Accum1h ne couvre que la dernière heure du pas"}
+      rdps:
+        nom: RDPS 10 km
+        modele_sous_jacent: cmc-gem-rdps
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 84, pas_h: 1}]
+        cadence_snapshot_h: 6
+        variables:
+          temperature_2m:       {champ: RDPS_10km_AirTemp_2m, unite_source: degC, semantique: instant, statut: confirme}
+          relative_humidity_2m: {champ: RDPS_10km_RelativeHumidity_2m, unite_source: percent, semantique: instant, statut: confirme}
+          dew_point_2m:         {champ: RDPS_10km_DewPoint_2m, unite_source: degC, semantique: instant, statut: confirme}
+          pressure_msl:         {champ: RDPS_10km_Pressure_MSL, unite_source: Pa, semantique: instant, statut: confirme}
+          wind_speed_10m:       {champ: RDPS_10km_WindSpeed_10m, unite_source: m/s, semantique: instant, statut: confirme}
+          wind_direction_10m:   {champ: RDPS_10km_WindDir_10m, unite_source: deg, semantique: instant, statut: confirme}
+          wind_gusts_10m:       {champ: RDPS_10km_WindGust_10m, unite_source: m/s, semantique: inconnue, statut: a_confirmer,
+                                 note: "estimation instantanée à l'échéance, pas un max horaire"}
+          precipitation_1h:     {champ: RDPS_10km_Precip-Accum1h, unite_source: mm, semantique: somme_heure_precedente, statut: confirme}
+      hrdps:
+        nom: HRDPS continental 2,5 km
+        modele_sous_jacent: cmc-gem-hrdps
+        runs_utc: [0, 6, 12, 18]
+        pas: [{jusqu_a_h: 48, pas_h: 1}]
+        cadence_snapshot_h: 6
+        variables:
+          temperature_2m:       {champ: HRDPS.CONTINENTAL_TT, unite_source: degC, semantique: instant, statut: confirme}
+          relative_humidity_2m: {champ: HRDPS.CONTINENTAL_HR, unite_source: percent, semantique: instant, statut: confirme}
+          dew_point_2m:         {champ: HRDPS.CONTINENTAL_TD, unite_source: degC, semantique: instant, statut: confirme}
+          pressure_msl:         {champ: HRDPS.CONTINENTAL_PN-SLP, unite_source: Pa, semantique: instant, statut: confirme}
+          wind_speed_10m:       {champ: HRDPS.CONTINENTAL_WSPD, unite_source: m/s, semantique: instant, statut: confirme}
+          wind_direction_10m:   {champ: HRDPS.CONTINENTAL_WD, unite_source: deg, semantique: instant, statut: confirme}
+          wind_gusts_10m:       {champ: HRDPS-WEonG_2.5km_WindGust, unite_source: m/s, semantique: inconnue, statut: a_confirmer,
+                                 note: "rafale post-traitée WEonG, fenêtre non documentée"}
+          precipitation_1h:     {champ: HRDPS.CONTINENTAL_PR, unite_source: mm, semantique: inconnue, statut: a_confirmer,
+                                 note: "cumul depuis le run constaté sur le GRIB2 Datamart, pas sur la couche WMS : non comparé tant que la couche n'est pas vérifiée (sinon différenciation fausse)"}
