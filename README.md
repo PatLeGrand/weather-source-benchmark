@@ -1,4 +1,5 @@
 # weather-source-benchmark
+[![CI](https://github.com/PatLeGrand/weather-source-benchmark/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/PatLeGrand/weather-source-benchmark/actions/workflows/ci.yml)
 
 Trouver, pour chaque zone et chaque variable météo, **la source de prévision la plus fiable** — en la comparant à des mesures réelles de nos stations, pas à sa réputation.
 

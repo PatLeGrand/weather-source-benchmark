@@ -43,10 +43,9 @@ Le lien ne se pose qu'à la création. Une branche déjà poussée ne peut plus 
 l'API (GitHub l'ignore sans erreur) : il faut alors lier la PR à la main, dans l'issue,
 panneau Development → engrenage → choisir la PR.
 
-Puis passer la carte de l'issue en **En cours** sur le kanban (§7).
-
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
+Puis, avant le premier fichier modifié : `kanban.sh <n°> en-cours --assign` (skill `kanban`).
 
 ## 2. Commits sur la branche
 Messages en français, format `type(portée): description` (portée optionnelle = `comp:` de
@@ -86,7 +85,7 @@ Closes #23
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
 - Après création, vérifier le lien issue ↔ PR :
   `gh issue develop --list <n°>` doit lister la branche ; sinon, lier la PR à la main (§1).
-- Passer la carte de l'issue en **En revue** (§7).
+- Carte du kanban : `kanban.sh <n°> en-revue` (skill `kanban`).
 
 ## 5. Fusionner (squash dans develop)
 Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
@@ -99,9 +98,8 @@ git switch develop && git pull --ff-only
 (le squash n'est pas vu comme « mergé » par git, d'où `-D`).
 Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
 des commits intermédiaires.
-
-Puis passer la carte de l'issue en **Terminé** (§7) : la PR vers `develop` ne ferme pas
-l'issue, donc rien ne bouge tout seul.
+Puis carte du kanban : `kanban.sh <n°> termine` (skill `kanban`) : la PR vers `develop` ne
+ferme pas l'issue, donc rien ne bouge tout seul.
 
 ## 6. Release (develop → main)
 ```bash
@@ -117,6 +115,7 @@ Projet GitHub : https://github.com/users/PatLeGrand/projects/1. Colonnes : À fa
 En revue · Terminé. Celui qui fait avancer l'issue déplace sa carte : **En cours** à la création
 de la branche (§1), **En revue** à l'ouverture de la PR (§4), **Terminé** au merge dans
 `develop` (§5). PR fermée sans merge → retour en À faire.
+Normalement via `kanban.sh` (skill `kanban`) ; commandes manuelles ci-dessous en secours.
 ```bash
 # id de la carte de l'issue N
 gh project item-list 1 --owner PatLeGrand --limit 200 --format json \
