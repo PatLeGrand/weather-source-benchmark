@@ -15,7 +15,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.drop_constraint("ck_providers_run_time_source", "providers", type_="check")
+    op.drop_constraint(op.f("ck_providers_run_time_source"), "providers", type_="check")
     op.create_check_constraint(
         op.f("ck_providers_run_time_source"),
         "providers",
@@ -25,7 +25,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Refuse si un fournisseur utilise encore cette valeur : aucune réécriture de données.
-    op.drop_constraint("ck_providers_run_time_source", "providers", type_="check")
+    op.drop_constraint(op.f("ck_providers_run_time_source"), "providers", type_="check")
     op.create_check_constraint(
         op.f("ck_providers_run_time_source"),
         "providers",
