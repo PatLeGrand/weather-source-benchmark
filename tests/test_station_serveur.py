@@ -2,12 +2,13 @@
 
 import logging
 import re
+import socket
 import sqlite3
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -175,12 +176,15 @@ def test_latence_locale_indicative(collecteur: Collecteur) -> None:
 
 
 def test_chunked_refuse_sans_ecrire(collecteur: Collecteur) -> None:
-    cx = HTTPConnection("127.0.0.1", collecteur.serveur.server_port, timeout=2)
-    try:
-        cx.request("POST", CIBLES[0], body=iter([b"tempf=1"]), encode_chunked=True)
-        assert cx.getresponse().status == 411
-    finally:
-        cx.close()
+    # En-têtes seuls, sur un socket brut : le serveur répond sans attendre le corps. Avec
+    # http.client, le corps part dans une 2e écriture qui peut croiser la fermeture (EPIPE).
+    with socket.create_connection(("127.0.0.1", collecteur.serveur.server_port), timeout=2) as s:
+        s.sendall(
+            f"POST {CIBLES[0]} HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n".encode()
+        )
+        reponse = HTTPResponse(s)
+        reponse.begin()
+        assert reponse.status == 411
     assert collecteur.tampon.en_attente() == 0
 
 
