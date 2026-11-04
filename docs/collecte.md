@@ -41,7 +41,15 @@ et #45 (endpoint d'ingestion).
   `normalizer`. Aucun contrôle de format ni de plausibilité ne s'applique : `17:0:36`, ou
   une heure en avance d'1 h, reste un `dateutc` valide.
 - Le VPS recalcule le hash à partir des mêmes champs. C'est le même algorithme des deux
-  côtés.
+  côtés : `wsb.station.enregistrement.identifiant`, avec un vecteur de référence figé dans
+  les tests.
+- Précisions (#43) :
+  - `dateutc` est cherché dans la query, puis dans le corps. La première occurrence compte,
+    décodée puis débarrassée de ses espaces.
+  - La query est lue telle que `http.server` la décode (latin-1) ; la console n'envoie que
+    de l'ASCII.
+  - Corps JSON (la console envoie en GET) : clés secrètes masquées à toute profondeur, puis
+    JSON réécrit en compact. C'est la seule exception au « rien n'est réencodé ».
 
 ## Côté Pi (#43, #44)
 1. **Écrire avant de répondre.** Le collecteur insère la ligne dans SQLite, puis répond
