@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from wsb import __version__
+from wsb.registry import CONFIG_DIR
 from wsb.station.horloge import SuiviHorloge, lire_boot_id
 from wsb.station.serveur import construire_serveur
 from wsb.station.tampon import Tampon
@@ -62,3 +63,41 @@ def station_collector(
     finally:
         suivi.fermer()
         stockage.fermer()
+
+
+@app.command()
+def seed(
+    config_dir: Annotated[
+        Path,
+        typer.Option(help="Dossier de configuration à charger.", file_okay=False, exists=True),
+    ] = CONFIG_DIR,
+) -> None:
+    """Charge le référentiel de config/ en base (idempotent, jamais de suppression)."""
+    from wsb.db import create_engine_utc
+    from wsb.referentiel import load_referentiel
+    from wsb.seed import SeedError
+    from wsb.seed import seed as seed_referentiel
+
+    try:
+        ref = load_referentiel(config_dir)
+    except ValueError as e:
+        typer.echo(f"Configuration invalide : {e}", err=True)
+        raise typer.Exit(1) from None
+
+    engine = create_engine_utc()
+    try:
+        with engine.begin() as conn:
+            bilans = seed_referentiel(conn, ref)
+    except SeedError as e:
+        typer.echo(f"Seed refusé, rien n'a été écrit : {e}", err=True)
+        raise typer.Exit(1) from None
+    finally:
+        engine.dispose()
+
+    for table, b in bilans.items():
+        typer.echo(
+            f"{table:<16} +{b.inserees} inserees, ~{b.modifiees} modifiees, "
+            f"-{b.desactivees} desactivees"
+        )
+    if all(b.vide for b in bilans.values()):
+        typer.echo("Référentiel déjà à jour.")

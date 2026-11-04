@@ -1,0 +1,197 @@
+"""Schéma PostgreSQL (SQLAlchemy Core). Les migrations Alembic en sont la trace figée.
+
+Référentiel (#38) : tables lentes, chargées depuis `config/` par `wsb seed`. Une ligne qui
+disparaît de la config n'est jamais supprimée (des mesures peuvent la référencer) : elle passe
+à `active = false`. Chaque table a un `code` stable (clé du YAML) et un `id` technique.
+"""
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    Double,
+    ForeignKey,
+    Identity,
+    Integer,
+    MetaData,
+    SmallInteger,
+    Table,
+    Text,
+    UniqueConstraint,
+    false,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+
+# Noms de contraintes déterministes : la migration et le modèle restent comparables.
+metadata = MetaData(
+    naming_convention={
+        "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+        "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        "pk": "pk_%(table_name)s",
+    }
+)
+
+# Vocabulaire repris tel quel des YAML (pas de traduction, source unique de vérité).
+AGGREGATION_TYPES = ("instant", "mean", "max", "sum")
+APPARIEMENTS = ("valid_time", "fenetre")
+ZONE_TYPES = ("ville", "bassin", "region")
+ABRIS = ("ventile", "non_ventile", "aucun")
+DROITS = ("autorisee", "limitee", "interdite", "non_documente")
+SOURCES_HEURE_RUN = ("reponse", "meta_json", "aucune")
+
+
+def _in(col: str, values: tuple[str, ...]) -> str:
+    return f"{col} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _id() -> Column[int]:
+    return Column("id", SmallInteger, Identity(always=True), primary_key=True)
+
+
+def _code() -> Column[str]:
+    return Column("code", Text, nullable=False, unique=True)
+
+
+def _active() -> Column[bool]:
+    return Column("active", Boolean, nullable=False, server_default=true())
+
+
+variables = Table(
+    "variables",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("unit", Text, nullable=False),
+    Column("aggregation_type", Text, nullable=False),
+    Column("window_minutes", Integer),
+    Column("pairing", Text, nullable=False),
+    Column("circular", Boolean, nullable=False, server_default=false()),
+    Column("valid_min", Double, nullable=False),
+    Column("valid_max", Double, nullable=False),
+    _active(),
+    CheckConstraint(_in("aggregation_type", AGGREGATION_TYPES), name="aggregation_type"),
+    CheckConstraint(_in("pairing", APPARIEMENTS), name="pairing"),
+    CheckConstraint("window_minutes > 0", name="window_minutes"),
+    CheckConstraint("valid_min < valid_max", name="valid_range"),
+)
+
+zones = Table(
+    "zones",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    # none_as_null : None devient SQL NULL, pas le JSON `null`.
+    Column("perimeter", JSONB(none_as_null=True)),  # GeoJSON, non exploité au MVP
+    _active(),
+    CheckConstraint(_in("kind", ZONE_TYPES), name="kind"),
+)
+
+locations = Table(
+    "locations",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("lat", Double, nullable=False),
+    Column("lon", Double, nullable=False),
+    Column("elevation_m", Double),
+    Column("zone_id", SmallInteger, ForeignKey("zones.id"), nullable=False),
+    _active(),
+    CheckConstraint("lat BETWEEN -90 AND 90", name="lat"),
+    CheckConstraint("lon BETWEEN -180 AND 180", name="lon"),
+)
+
+stations = Table(
+    "stations",
+    metadata,
+    _id(),
+    _code(),
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), nullable=False),
+    Column("brand", Text, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("wmo_site_class", SmallInteger),
+    Column("commissioned_on", Date),  # date UTC
+    Column("console_timezone", Text),  # IANA ; sert à la remise à zéro de la pluie (#29)
+    Column("ntp_server", Text),
+    Column("siting_notes", Text),
+    _active(),
+    CheckConstraint("wmo_site_class BETWEEN 1 AND 5", name="wmo_site_class"),
+)
+
+sensors = Table(
+    "sensors",
+    metadata,
+    _id(),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    # Précision constructeur, dans l'unité canonique de la variable (base de uncertainty_floor).
+    Column("accuracy", Double),
+    Column("height_m", Double),
+    Column("shelter", Text),
+    Column("note", Text),
+    _active(),
+    UniqueConstraint("station_id", "variable_id"),
+    CheckConstraint("accuracy > 0", name="accuracy"),
+    CheckConstraint("height_m >= 0", name="height_m"),
+    CheckConstraint(_in("shelter", ABRIS), name="shelter"),
+)
+
+providers = Table(
+    "providers",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("base_url", Text, nullable=False),
+    # Nom de la variable d'environnement de la clé, jamais sa valeur.
+    Column("api_key_env", Text),
+    Column("api_key_param", Text),
+    Column("licence_name", Text, nullable=False),
+    Column("licence_url", Text, nullable=False),
+    Column("attribution", Text, nullable=False),
+    Column("storage_right", Text, nullable=False),
+    Column("redistribution_right", Text, nullable=False),
+    Column("run_time_source", Text, nullable=False),
+    Column("quota", JSONB, nullable=False),
+    Column("fiche", Text, nullable=False),
+    _active(),
+    CheckConstraint("(api_key_env IS NULL) = (api_key_param IS NULL)", name="api_key"),
+    CheckConstraint(_in("storage_right", DROITS), name="storage_right"),
+    CheckConstraint(_in("redistribution_right", DROITS), name="redistribution_right"),
+    CheckConstraint(_in("run_time_source", SOURCES_HEURE_RUN), name="run_time_source"),
+)
+
+# Modèle numérique sous-jacent (`modele_sous_jacent`) : deux fournisseurs qui servent le même
+# modèle ne sont pas des sources indépendantes (architecture §1.2-B).
+models = Table(
+    "models",
+    metadata,
+    _id(),
+    _code(),
+    _active(),
+)
+
+# Une source comparée « fournisseur/modèle » du registre (config/providers.yaml).
+provider_models = Table(
+    "provider_models",
+    metadata,
+    _id(),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("code", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("model_id", SmallInteger, ForeignKey("models.id")),  # NULL = inconnu
+    Column("runs_utc", ARRAY(SmallInteger)),  # NULL = pas de run publié
+    Column("max_lead_h", Integer, nullable=False),
+    Column("snapshot_every_h", Integer, nullable=False),
+    _active(),
+    UniqueConstraint("provider_id", "code"),
+    CheckConstraint("max_lead_h > 0", name="max_lead_h"),
+    CheckConstraint("snapshot_every_h > 0", name="snapshot_every_h"),
+)

@@ -64,4 +64,6 @@ Hooks locaux, optionnels mais conseillés : `uv run pre-commit install`.
 - Tests dans le conteneur (migrations au démarrage, tests `db` inclus) : `make app-test`.
   Autre commande : `docker compose run --rm app uv run wsb --help`.
 - Tests depuis l'hôte contre cette base : `export UV_ENV_FILE=.env`, `make migrate`, `make test`.
+- Charger le référentiel (`config/` → tables) : `make migrate` puis `make seed`. Idempotent ;
+  une entrée retirée de `config/` est désactivée en base, jamais supprimée.
 - Port 5432 pris : `WSB_DB_PORT` et `DATABASE_URL` à ajuster dans `.env`.
