@@ -3,10 +3,10 @@
 Vérifié le 2026-11-04. « Constaté » = requête faite ce jour-là ; « non documenté » = absent des pages citées.
 Point de test : Montréal (45,50 ; −73,57).
 
-## Service retenu : WMS `GetFeatureInfo`
+## Service : WMS `GetFeatureInfo`, retenu pour le MVP sous réserve de #53 (piège 4)
 | Service | Série horaire en un point | Verdict |
 |---|---|---|
-| **GeoMet WMS `GetFeatureInfo`** `https://geo.weather.gc.ca/geomet` | Une valeur par requête (1 couche × 1 échéance), JSON | **Retenu** |
+| **GeoMet WMS `GetFeatureInfo`** `https://geo.weather.gc.ca/geomet` | Une valeur par requête (1 couche × 1 échéance), JSON | **Retenu** (sous réserve de #53) |
 | Datamart GRIB2 `dd.weather.gc.ca` | Fichier grille entier par variable × échéance (0,3 à 3 Mo) | Repli / archive |
 | OGC API `api.weather.gc.ca` | Pas de collection GDPS/RDPS/HRDPS brute ; `raster-drill` réservé à GeoMet-Climate | Non |
 | WCS `GetCoverage` | Erreur serveur sur un sous-ensemble ponctuel | Non |
@@ -25,13 +25,14 @@ Réponse : `properties.value`, `time`, `dim_reference_time`. Constaté : `WIDTH=
 plusieurs couches dans `LAYERS` refusées ; une plage dans `TIME` refusée.
 
 ## Modèles (= 3 fournisseurs virtuels)
-| Fournisseur | Résolution | Runs (UTC) | Échéance, pas | Dispo. constatée (run 06Z / 00Z) | Src |
+| Fournisseur | Résolution | Runs (UTC) | Échéance, pas | Dispo. constatée, heures UTC (run 06Z / 00Z) | Src |
 |---|---|---|---|---|---|
 | GDPS | 15 km, 0,15° | 00, 12 | 240 h ; 1 h jusqu'à 84 h, puis 3 h | 00Z : 1re échéance ~03:50, dernière ~04:47 | [gdps], [gdps-dm] |
 | RDPS | 10 km, Amérique du Nord | 00, 06, 12, 18 | 84 h, 1 h | 06Z : 08:40 → 09:04 | [rdps], [rdps-dm] |
 | HRDPS continental | 2,5 km, « most of Canada » | 00, 06, 12, 18 | 48 h, 1 h | 06Z : 09:00 → 09:16 | [hrdps], [hrdps-dm] |
 
 Runs et pas confirmés par les dimensions `time` / `reference_time` de GetCapabilities ([cap]).
+`time` et `dim_reference_time` sont en UTC (format ISO 8601 suffixé `Z`, constaté).
 Le RDPS « is now a component of the Global Deterministic Prediction System (GDPS) » ([rdps]) : il reste
 un produit distinct (couches, fichiers). Ce sont les mêmes modèles GEM qu'Open-Meteo `gem_*`
 (voir `open-meteo.md`) : déduction, la comparaison des deux mesure l'effet de la chaîne Open-Meteo.
@@ -48,8 +49,11 @@ un produit distinct (couches, fichiers). Ce sont les mêmes modèles GEM qu'Open
 | wind_gusts_10m | `WindGust_10m` | `HRDPS-WEonG_2.5km_WindGust` (post-traité) | m/s | voir ci-dessous |
 | precipitation_1h | `Precip-Accum1h` | `PR` (cumul depuis le run) | mm | voir ci-dessous |
 
-Sémantique vérifiée dans l'en-tête GRIB2 des fichiers Datamart du run 2026-11-04T06Z, échéance 12 h ([rdps-dm], [hrdps-dm]) :
+Sémantique vérifiée dans l'en-tête GRIB2 des fichiers Datamart du run 2026-11-04T06Z, échéance 12 h ([rdps-dm], [hrdps-dm]).
+Elle vaut pour les fichiers GRIB ; pour une couche WMS, elle n'est démontrée que si la couche sert ce même champ :
 - `WindSpeed`, `WIND`, `WindGust`, `GUST` : modèle de produit 4.0 = valeur **instantanée** à l'échéance.
+  `GUST` est le champ GRIB du HRDPS ; la couche WMS `HRDPS-WEonG_2.5km_WindGust` est un produit post-traité
+  (WEonG) dont la sémantique reste **non démontrée**.
 - `WindGust-Max`, `GUST-Max` : modèle 4.8, statistique max, mais **durée 0** : fenêtre non documentée.
 - `Precip-Accum1h`, `APCP-Accum1h` : modèle 4.8, cumul **1 h se terminant à l'échéance** → `somme_heure_precedente`.
 - `Precip-Accum`, `APCP` : cumul de 12 h à l'échéance 12 h → `cumul_depuis_debut_du_run`.
@@ -72,9 +76,13 @@ Le Datamart garde 30 jours ([dm]).
 
 ## Écarts avec `config/variables.yaml` (à reprendre dans #28 / #57)
 1. `precipitation_1h` : le YAML prévoit `cumul_depuis_debut_du_run`. GDPS et RDPS offrent `Precip-Accum1h`
-   (`somme_heure_precedente`) : plus simple, pas de différenciation. HRDPS n'a que `PR` en WMS → différencier.
+   (`somme_heure_precedente`) : plus simple, pas de différenciation. HRDPS n'a que `PR` en WMS → différencier
+   en posant C(run) = 0 : P(H) = C(H) − C(H−1h), avec C(H−1h) = 0 pour la 1re échéance. Sans cela, la 1re heure
+   de chaque run est perdue ou fausse (biais sur les courtes échéances). À reprendre dans #57.
 2. `pressure_msl` : unité source **Pa**, absente des codes d'unité du YAML.
-3. `wind_gusts_10m` : `WindGust` est instantané, pas un max sur ]H−1h, H] ; garder `a_confirmer`.
+3. `wind_gusts_10m` : `WindGust` est instantané, la station donne un max sur ]H−1h, H]. Non comparables tels quels
+   (le max horaire est toujours ≥ l'instantané : EC paraîtrait sous-estimer) → `semantique: inconnue`, exclu de
+   la comparaison, comme dans le registre (#28). Idem pour la couche HRDPS WEonG, non démontrée.
 
 ## Pièges pour l'adaptateur
 1. Toujours passer `TIME` **et** `DIM_REFERENCE_TIME` ; vérifier qu'ils reviennent identiques.
