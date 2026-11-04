@@ -1,7 +1,7 @@
 # Collecte station : transfert Pi → VPS
 
 Décision de l'issue #30. Elle sert de contrat aux stories #43 (collecteur), #44 (expéditeur)
-et #45 (endpoint d'ingestion).
+et #45 (endpoint d'ingestion). Mise en service : [API et TLS](../deploy/README.md).
 
 ## Le besoin
 - La console envoie une mesure toutes les ~78 s, 3 fois de suite, soit environ 1 100 mesures

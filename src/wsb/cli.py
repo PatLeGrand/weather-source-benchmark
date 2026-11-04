@@ -101,3 +101,21 @@ def seed(
         )
     if all(b.vide for b in bilans.values()):
         typer.echo("Référentiel déjà à jour.")
+
+
+@app.command("ingestion-server")
+def ingestion_server(
+    hote: Annotated[str, typer.Option("--hote")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
+) -> None:
+    """Sert l'ingestion station, à placer derrière Caddy pour TLS."""
+    import uvicorn
+
+    uvicorn.run(
+        "wsb.ingestion:creer_app",
+        factory=True,
+        host=hote,
+        port=port,
+        access_log=False,
+        proxy_headers=False,
+    )

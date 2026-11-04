@@ -1,0 +1,19 @@
+{
+	auto_https disable_redirects
+}
+
+{$WSB_INGEST_DOMAIN} {
+	@station {
+		method POST
+		path /ingest/station
+	}
+	handle @station {
+		request_body {
+			max_size 1000000
+		}
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		respond 404
+	}
+}
