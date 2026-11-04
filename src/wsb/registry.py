@@ -18,6 +18,7 @@ from pydantic import (
     HttpUrl,
     StrictInt,
     StrictStr,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -78,6 +79,8 @@ class VariableServie(_Strict):
     unite_source: str
     semantique: Semantique
     statut: Statut
+    # Au-delà, la sémantique ne tient plus : la variable n'est pas comparée.
+    echeance_max_h: Positif | None = None
     note: str | None = None
 
 
@@ -200,6 +203,11 @@ class Registre(_Strict):
                     convert(0.0, v.unite_source, canonical_units[code])
                 except ValueError as e:
                     raise ValueError(f"{s.id}.{code} : {e}") from None
+                if v.echeance_max_h is not None and v.echeance_max_h > s.modele.echeance_max_h:
+                    raise ValueError(
+                        f"{s.id}.{code} : echeance_max_h {v.echeance_max_h} h > "
+                        f"échéance du modèle {s.modele.echeance_max_h} h"
+                    )
         return self
 
 
@@ -214,15 +222,19 @@ class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader qui refuse les clés en double (sinon la dernière écrase la première)."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        self.flatten_mapping(node)  # résout `<<: *ancre` avant le contrôle
+        # Contrôle sur les clés écrites, avant `flatten_mapping` : une clé explicite peut
+        # légitimement remplacer une clé héritée par `<<: *ancre`.
         seen: set[Any] = set()
         for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
             key = self.construct_object(key_node, deep=deep)
             if key in seen:
                 raise yaml.constructor.ConstructorError(
                     None, None, f"clé en double : {key!r}", key_node.start_mark
                 )
             seen.add(key)
+        self.flatten_mapping(node)
         return super().construct_mapping(node, deep=deep)
 
 
@@ -230,12 +242,24 @@ def _read_yaml(path: Path) -> Any:
     return yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
 
 
+class _Variables(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    variables: Annotated[list[_VariableCanonique], Field(min_length=1)]
+
+
 def load_canonical_units(path: Path = VARIABLES_PATH) -> dict[str, str]:
     """Code canonique → unité canonique, depuis config/variables.yaml."""
-    data = _read_yaml(path)
-    return {
-        v.code: v.unite for v in (_VariableCanonique.model_validate(x) for x in data["variables"])
-    }
+    try:
+        variables = _Variables.model_validate(_read_yaml(path)).variables
+    except ValidationError as e:
+        raise ValueError(f"{path} mal formé : {e}") from None
+    units: dict[str, str] = {}
+    for v in variables:
+        if v.code in units:
+            raise ValueError(f"{path} : code canonique en double {v.code!r}")
+        units[v.code] = v.unite
+    return units
 
 
 def load_registry(path: Path = PROVIDERS_PATH, variables_path: Path = VARIABLES_PATH) -> Registre:

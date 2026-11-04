@@ -155,6 +155,28 @@ def test_ancre_et_fusion_yaml_acceptees(tmp_path: Path) -> None:
         load_registry(chemin)
 
 
+def test_fusion_yaml_surcharge_explicite_acceptee(tmp_path: Path) -> None:
+    from wsb.registry import _read_yaml
+
+    chemin = tmp_path / "f.yaml"
+    chemin.write_text(
+        "a: &a {x: 1, k: 1}\nc: &c {y: 2}\nb: {<<: *a, k: 5}\nd: {<<: [*a, *c], k: 7}\n",
+        encoding="utf-8",
+    )
+    lu = _read_yaml(chemin)
+    assert lu["b"] == {"x": 1, "k": 5}
+    assert lu["d"] == {"x": 1, "y": 2, "k": 7}
+
+
+def test_fusion_yaml_cle_explicite_en_double_refusee(tmp_path: Path) -> None:
+    from wsb.registry import _read_yaml
+
+    chemin = tmp_path / "f.yaml"
+    chemin.write_text("a: &base {x: 1}\nb: {<<: *base, k: 5, k: 6}\n", encoding="utf-8")
+    with pytest.raises(yaml.constructor.ConstructorError, match="clé en double"):
+        _read_yaml(chemin)
+
+
 @pytest.mark.parametrize(("cadence", "accepte"), [(12, False), (24, True)])
 def test_cadence_un_seul_run_par_jour(cadence: int, accepte: bool) -> None:
     d = registre_minimal()
@@ -380,3 +402,40 @@ def test_check_variables_source_sans_variable() -> None:
     _fourn(d)["variables"] = {}
     with pytest.raises(ValueError, match="aucune variable"):
         Registre.model_validate(d).check_variables(UNITES)
+
+
+@pytest.mark.parametrize(("echeance", "accepte"), [(24, True), (48, True), (49, False)])
+def test_check_variables_echeance_max_variable(echeance: int, accepte: bool) -> None:
+    d = registre_minimal()
+    _fourn(d)["variables"] = {"temperature_2m": _variable(echeance_max_h=echeance)}
+    r = Registre.model_validate(d)
+    if accepte:
+        r.check_variables(UNITES)
+    else:
+        with pytest.raises(ValueError, match="echeance_max_h"):
+            r.check_variables(UNITES)
+
+
+def test_pluie_ec_douteuse_exclue_ou_bornee(reel: Registre) -> None:
+    hrdps = reel.source("environnement-canada/hrdps").variables["precipitation_1h"]
+    assert hrdps.semantique == "inconnue"
+    gdps = reel.source("environnement-canada/gdps").variables["precipitation_1h"]
+    assert (gdps.statut, gdps.echeance_max_h) == ("a_confirmer", 84)
+
+
+@pytest.mark.parametrize(
+    ("contenu", "message"),
+    [
+        ({"autre": 1}, "mal formé"),
+        ({"variables": [{"code": "temperature_2m"}]}, "mal formé"),
+        (
+            {"variables": [{"code": "t", "unite": "degC"}, {"code": "t", "unite": "K"}]},
+            "en double",
+        ),
+    ],
+)
+def test_load_canonical_units_invalide(tmp_path: Path, contenu: Any, message: str) -> None:
+    chemin = tmp_path / "variables.yaml"
+    chemin.write_text(yaml.safe_dump(contenu), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_canonical_units(chemin)
