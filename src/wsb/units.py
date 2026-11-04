@@ -12,6 +12,7 @@ MS_PER_MPH = 0.44704
 HPA_PER_INHG = 33.8638866667
 KELVIN_OFFSET = 273.15
 KMH_PER_MS = 3.6
+PA_PER_HPA = 100.0
 
 SECTORS_16: tuple[str, ...] = (
     "N",
@@ -58,6 +59,14 @@ def hpa_to_inhg(value: float) -> float:
     return value / HPA_PER_INHG
 
 
+def pa_to_hpa(value: float) -> float:
+    return value / PA_PER_HPA
+
+
+def hpa_to_pa(value: float) -> float:
+    return value * PA_PER_HPA
+
+
 def mph_to_ms(value: float) -> float:
     return value * MS_PER_MPH
 
@@ -89,6 +98,8 @@ _CONVERTERS: dict[tuple[str, str], Callable[[float], float]] = {
     ("degC", "K"): c_to_k,
     ("inHg", "hPa"): inhg_to_hpa,
     ("hPa", "inHg"): hpa_to_inhg,
+    ("Pa", "hPa"): pa_to_hpa,
+    ("hPa", "Pa"): hpa_to_pa,
     ("mph", "m/s"): mph_to_ms,
     ("m/s", "mph"): ms_to_mph,
     ("km/h", "m/s"): kmh_to_ms,
