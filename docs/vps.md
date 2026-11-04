@@ -3,32 +3,30 @@
 Décision de l'issue #31. Elle sert de base à #64 (provisionner le VPS) et #66 (sauvegardes).
 
 ## Décision
-- **VPS : celui de PatLeGrand, déjà en service.** Il a le gabarit du MVP (2 vCPU, 4 Go de RAM,
-  40 Go de disque) et ne coûte rien de plus. L'archive brute et Postgres sont stockés sur son disque.
-- **Copie hors site : automatique, chaque nuit**, chiffrée avec `restic` côté VPS. Elle contient
-  le `pg_dump` du jour et la nouvelle partie de l'archive brute. Une copie « de temps en temps »
-  ne suffit pas : une prévision passée ne se retélécharge pas, donc tout ce qui est perdu entre
-  deux copies l'est pour de bon.
-- **Destination de la copie : Backblaze B2.** Les 10 premiers Go sont gratuits, puis c'est
-  ≈ 6,95 $/To/mois. Il est compatible S3 et c'est un autre fournisseur que le VPS. Les données
-  sont chiffrées avant l'envoi, donc un hébergement hors Canada est acceptable.
-
-## VPS partagé : règles d'isolation
-Le VPS héberge déjà d'autres services :
-- Utilisateur système dédié `wsb`. Le projet tourne en conteneurs Docker Compose, dans son propre
-  réseau.
-- Postgres n'est jamais exposé à Internet : seul l'endpoint d'ingestion passe par le reverse
-  proxy en 443.
-- Limites mémoire par conteneur. 4 Go partagés, c'est juste : on surveille la RAM et le disque,
-  et on alerte au-delà de 80 % (#67).
-- Les secrets du projet vont dans son propre `.env`, séparé des autres services.
+- **VPS : OVHcloud VPS-1, à Beauharnois (QC), dédié au projet.** 2 vCores, 4 Go de RAM,
+  40 Go NVMe, pour environ 6,20 $ US par mois, à confirmer en CAD au panier. C'est exactement le
+  gabarit du MVP, et les données restent au Canada.
+- **Copie hors site : automatique, chaque nuit**, chiffrée côté VPS avec `restic`. Elle contient
+  le `pg_dump` du jour et la nouvelle partie de l'archive brute. Une prévision passée ne se
+  retélécharge pas : ce qui n'est pas copié peut être perdu pour de bon.
+- **Destination : Backblaze B2.** Les 10 premiers Go sont gratuits, puis c'est ≈ 6,95 $/To/mois.
+  C'est un autre fournisseur que le VPS. Les données sont chiffrées avant l'envoi, donc un
+  hébergement hors Canada est acceptable.
+- **Coût visé** : moins de 15 $ CAD par mois.
 
 ## Alternatives écartées
-On a comparé un nouveau VPS le 2026-11-04 : OVHcloud VPS-1 à Beauharnois (≈ 6 $/mois),
-DigitalOcean à Toronto (24 $) et Hetzner à Ashburn (≈ 37 $). Ce sont des solutions de repli si le
-VPS partagé devient trop juste.
+Comparaison faite le 2026-11-04 :
+- **VPS existant de PatLeGrand.** Il est déjà chargé : 1,2 Gi de RAM libre sur 3,7, avec du
+  swap utilisé. Postgres ou l'endpoint risqueraient d'être tués faute de mémoire, ce qui ferait
+  perdre des données d'ingestion.
+- **DigitalOcean à Toronto** : 24 $ par mois pour le même gabarit.
+- **Hetzner à Ashburn** : environ 37 $, et les données seraient hors Canada.
+- **OVHcloud Object Storage au Canada** (≈ 8 $/To) : même fournisseur que le VPS, donc pas une
+  vraie copie hors site.
 
 ## À faire
-- [ ] Accès SSH par clé pour devzr24 (utilisateur `wsb` ou compte personnel)
-- [ ] Compte Backblaze B2 ; ses identifiants et le mot de passe `restic` dans le gestionnaire
-- [ ] Restauration testée une fois depuis B2 (#66)
+- [ ] Commander le VPS-1 ; ajouter l'option de sauvegarde OVHcloud si son prix est faible
+- [ ] Accès SSH par clé pour PatLeGrand et devzr24
+- [ ] Créer le compte Backblaze B2 ; ranger ses identifiants et le mot de passe `restic` dans le
+      gestionnaire de mots de passe
+- [ ] Tester une restauration depuis B2 (#66)
