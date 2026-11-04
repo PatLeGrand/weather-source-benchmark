@@ -7,7 +7,8 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import CheckConstraint, Connection, inspect
+from sqlalchemy import CheckConstraint, Connection, inspect, text
+from sqlalchemy.exc import DBAPIError
 
 from wsb import schema
 
@@ -53,3 +54,17 @@ def test_downgrade_puis_upgrade(conn: Connection) -> None:
     assert set(inspect(conn).get_table_names()) & set(schema.metadata.tables) == set()
     command.upgrade(cfg, "head")
     assert set(schema.metadata.tables) <= set(inspect(conn).get_table_names())
+
+
+def test_downgrade_refuse_si_archive_non_vide(conn: Connection) -> None:
+    cfg = _config(conn)
+    command.upgrade(cfg, "head")
+    conn.execute(
+        text(
+            "INSERT INTO raw_payloads (sha256, hash_version, source, fetched_at, url, "
+            "http_status, body_bytes, blob_path) VALUES (repeat('b', 64), 1, 'station:x', "
+            "'2026-11-04T00:00:00Z', '/', 200, 0, 'station/x/b')"
+        )
+    )
+    with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
+        command.downgrade(cfg, "0001")

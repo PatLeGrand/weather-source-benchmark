@@ -87,6 +87,14 @@ def _reste_un_secret(chaine: str) -> bool:
     )
 
 
+def reste_un_secret(query: str, corps: str) -> bool:
+    """Une clé secrète non masquée subsiste dans la query ou le corps (formulaire ou JSON).
+    Contrôle repris par l'archive brute (#39) avant d'écrire un envoi de la station."""
+    donnees = _json(corps)
+    reste_corps = _reste_un_secret(corps) if donnees is None else _reste_un_secret_json(donnees)
+    return _reste_un_secret(query) or reste_corps
+
+
 def _valeur(chaine: str, cle: str) -> str | None:
     for s in chaine.split("&"):
         if "=" in s and _cle(s) == cle:

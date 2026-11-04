@@ -592,6 +592,8 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 **Principes transverses :**
 1. Tout en **UTC**, sans exception.
 2. `raw_payloads`, `observations`, `forecasts` sont **append-only**. Jamais d'UPDATE.
+   Mécanisme (#39) : trigger `ajout_seul()` sur UPDATE/DELETE/TRUNCATE, et rôle `wsb_app`
+   limité à SELECT + INSERT ; les tables normalisées (#40) réutilisent les deux.
 3. Les tables dérivées sont **entièrement recalculables** et versionnées par
    `algorithm_version` — indispensable pour comparer d'anciennes décisions.
 4. Les données QC-rejetées ne sont **pas supprimées** : elles sont exclues par filtre.
@@ -602,7 +604,8 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
      (`ProviderAdapter._get`) ; le `sha256` porte sur l'URL masquée, donc reste stable ;
    - appels portant une clé : HTTPS obligatoire, redirections jamais suivies ; les logs
      `httpx`/`httpcore` sous WARNING sont coupés (ils contiennent l'URL réelle) ;
-   - garde à l'écriture : l'archive (#39) appelle `check_archivable` avant tout INSERT ; elle
+   - garde à l'écriture : l'archive (#39, `wsb.archive.archiver_payload`) appelle
+     `check_archivable` avant tout INSERT et toute écriture de blob ; elle
      refuse un paramètre d'auth non masqué (nom comparé sans casse, séparateurs `&` et `;`,
      y compris dans le chemin), une URL HTTP, avec identifiants (même vides) ou fragment,
      et toute clé de l'environnement retrouvée dans l'URL ou le corps ;
