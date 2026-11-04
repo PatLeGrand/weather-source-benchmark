@@ -15,6 +15,7 @@ from wsb.units import (
     k_to_c,
     kmh_to_ms,
     mph_to_ms,
+    pa_to_hpa,
     sector16_to_deg,
 )
 
@@ -24,6 +25,7 @@ PAIRS: list[tuple[str, str, Callable[[float], float], Callable[[float], float]]]
     ("degF", "degC", units.f_to_c, units.c_to_f),
     ("K", "degC", units.k_to_c, units.c_to_k),
     ("inHg", "hPa", units.inhg_to_hpa, units.hpa_to_inhg),
+    ("Pa", "hPa", units.pa_to_hpa, units.hpa_to_pa),
     ("mph", "m/s", units.mph_to_ms, units.ms_to_mph),
     ("km/h", "m/s", units.kmh_to_ms, units.ms_to_kmh),
     ("in", "mm", units.in_to_mm, units.mm_to_in),
@@ -37,6 +39,8 @@ def test_reference_values() -> None:
     assert k_to_c(273.15) == pytest.approx(0)
     assert inhg_to_hpa(1) == pytest.approx(33.8638866667, rel=1e-12)
     assert inhg_to_hpa(29.92) == pytest.approx(1013.2, abs=0.05)
+    assert pa_to_hpa(101325) == pytest.approx(1013.25)
+    assert pa_to_hpa(100) == 1
     assert in_to_mm(1) == pytest.approx(25.4)
     assert mph_to_ms(10) == pytest.approx(4.4704)
     assert kmh_to_ms(36) == pytest.approx(10)

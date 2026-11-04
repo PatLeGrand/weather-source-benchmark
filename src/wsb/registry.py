@@ -1,0 +1,244 @@
+"""Registre des fournisseurs (config/providers.yaml), validé contre config/variables.yaml.
+
+Une source comparée est un couple (fournisseur, modèle), identifiée « fournisseur/modèle ».
+Les variables du fournisseur sont héritées par chaque modèle, qui peut les remplacer une à une.
+Les noms de champs suivent les clés du YAML (en français).
+"""
+
+from collections.abc import Iterator
+from itertools import pairwise
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
+
+from wsb.units import convert
+
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+PROVIDERS_PATH = CONFIG_DIR / "providers.yaml"
+VARIABLES_PATH = CONFIG_DIR / "variables.yaml"
+
+# Vocabulaire documenté en bas de config/variables.yaml.
+Semantique = Literal[
+    "instant",
+    "somme_heure_precedente",
+    "somme_heure_suivante",
+    "somme_3h_precedentes",
+    "max_heure_precedente",
+    "cumul_depuis_debut_du_run",
+    "inconnue",
+]
+Statut = Literal["confirme", "a_confirmer"]
+Droit = Literal["autorisee", "limitee", "interdite", "non_documente"]
+Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")]
+# Strict : un `no` YAML non cité deviendrait False, puis 0 en mode lax.
+Parametres = dict[str, StrictStr | StrictInt]
+Positif = Annotated[int, Field(gt=0)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Cle(_Strict):
+    """Nom de la variable d'environnement (jamais la valeur) et paramètre d'URL à masquer."""
+
+    variable_env: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
+    parametre: Annotated[str, Field(min_length=1)]
+
+
+class Quota(_Strict):
+    par_minute: Positif | None = None
+    par_heure: Positif | None = None
+    par_jour: Positif | None = None
+    par_mois: Positif | None = None
+
+
+class Licence(_Strict):
+    nom: str
+    url: HttpUrl
+    attribution: str
+    stockage: Droit
+    redistribution: Droit
+    note: str | None = None
+
+
+class VariableServie(_Strict):
+    champ: str | Annotated[list[str], Field(min_length=2)]
+    unite_source: str
+    semantique: Semantique
+    statut: Statut
+    note: str | None = None
+
+
+class SegmentPas(_Strict):
+    jusqu_a_h: Positif
+    pas_h: Positif
+
+
+class Modele(_Strict):
+    nom: str
+    modele_sous_jacent: Slug | None
+    parametres: Parametres = {}
+    runs_utc: list[Annotated[int, Field(ge=0, le=23)]] | None
+    pas: Annotated[list[SegmentPas], Field(min_length=1)]
+    cadence_snapshot_h: Positif
+    variables: dict[str, VariableServie] = {}
+
+    @field_validator("runs_utc")
+    @classmethod
+    def _runs_tries(cls, v: list[int] | None) -> list[int] | None:
+        if v is not None and (not v or v != sorted(set(v))):
+            raise ValueError("runs_utc doit être non vide, trié et sans doublon")
+        return v
+
+    @field_validator("pas")
+    @classmethod
+    def _pas_coherents(cls, v: list[SegmentPas]) -> list[SegmentPas]:
+        debut = 0
+        for seg in v:
+            if seg.jusqu_a_h <= debut or (seg.jusqu_a_h - debut) % seg.pas_h:
+                raise ValueError(f"segment de pas incohérent après {debut} h : {seg}")
+            debut = seg.jusqu_a_h
+        return v
+
+    @model_validator(mode="after")
+    def _cadence_vs_runs(self) -> Self:
+        # Collecter plus souvent que les runs ne produit que des doublons.
+        if self.runs_utc is not None:
+            cycle = [*self.runs_utc, self.runs_utc[0] + 24]
+            ecart = min(b - a for a, b in pairwise(cycle))
+            if self.cadence_snapshot_h < ecart:
+                raise ValueError(
+                    f"cadence {self.cadence_snapshot_h} h < écart entre runs {ecart} h"
+                )
+        return self
+
+    @property
+    def echeance_max_h(self) -> int:
+        return self.pas[-1].jusqu_a_h
+
+
+class Fournisseur(_Strict):
+    nom: str
+    url_base: HttpUrl
+    cle: Cle | None
+    quota: Quota
+    licence: Licence
+    source_heure_run: Literal["reponse", "meta_json", "aucune"]
+    fiche: str
+    note: str | None = None
+    parametres: Parametres = {}
+    variables: dict[str, VariableServie] = {}
+    modeles: Annotated[dict[Slug, Modele], Field(min_length=1)]
+
+    @field_validator("url_base")
+    @classmethod
+    def _https(cls, v: HttpUrl) -> HttpUrl:
+        if v.scheme != "https":
+            raise ValueError("url_base doit être en HTTPS")
+        # La clé passe par `cle.parametre`, jamais dans l'URL versionnée.
+        if v.query or v.fragment or v.username or v.password:
+            raise ValueError("url_base sans requête, fragment ni identifiants")
+        return v
+
+
+class Source(_Strict):
+    """Couple (fournisseur, modèle) avec ses variables et paramètres effectifs."""
+
+    id: str
+    fournisseur_id: str
+    modele_id: str
+    fournisseur: Fournisseur
+    modele: Modele
+    variables: dict[str, VariableServie]
+    parametres: Parametres
+
+
+class Registre(_Strict):
+    version: Literal[1]
+    fournisseurs: Annotated[dict[Slug, Fournisseur], Field(min_length=1)]
+
+    def sources(self) -> Iterator[Source]:
+        for f_id, f in self.fournisseurs.items():
+            for m_id, m in f.modeles.items():
+                yield Source(
+                    id=f"{f_id}/{m_id}",
+                    fournisseur_id=f_id,
+                    modele_id=m_id,
+                    fournisseur=f,
+                    modele=m,
+                    variables={**f.variables, **m.variables},
+                    parametres={**f.parametres, **m.parametres},
+                )
+
+    def source(self, source_id: str) -> Source:
+        for s in self.sources():
+            if s.id == source_id:
+                return s
+        raise KeyError(source_id)
+
+    def check_variables(self, canonical_units: dict[str, str]) -> Self:
+        """Vérifie codes connus et unite_source convertible vers l'unité canonique."""
+        for s in self.sources():
+            if not s.variables:
+                raise ValueError(f"{s.id} : aucune variable servie")
+            for code, v in s.variables.items():
+                if code not in canonical_units:
+                    raise ValueError(f"{s.id} : variable inconnue {code!r}")
+                try:
+                    convert(0.0, v.unite_source, canonical_units[code])
+                except ValueError as e:
+                    raise ValueError(f"{s.id}.{code} : {e}") from None
+        return self
+
+
+class _VariableCanonique(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    code: str
+    unite: str
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader qui refuse les clés en double (sinon la dernière écrase la première)."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        self.flatten_mapping(node)  # résout `<<: *ancre` avant le contrôle
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"clé en double : {key!r}", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _read_yaml(path: Path) -> Any:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+
+
+def load_canonical_units(path: Path = VARIABLES_PATH) -> dict[str, str]:
+    """Code canonique → unité canonique, depuis config/variables.yaml."""
+    data = _read_yaml(path)
+    return {
+        v.code: v.unite for v in (_VariableCanonique.model_validate(x) for x in data["variables"])
+    }
+
+
+def load_registry(path: Path = PROVIDERS_PATH, variables_path: Path = VARIABLES_PATH) -> Registre:
+    """Charge et valide le registre, y compris contre les variables canoniques."""
+    data = _read_yaml(path)
+    return Registre.model_validate(data).check_variables(load_canonical_units(variables_path))
