@@ -45,7 +45,7 @@ APPARIEMENTS = ("valid_time", "fenetre")
 ZONE_TYPES = ("ville", "bassin", "region")
 ABRIS = ("ventile", "non_ventile", "aucun")
 DROITS = ("autorisee", "limitee", "interdite", "non_documente")
-SOURCES_HEURE_RUN = ("reponse", "meta_json", "aucune")
+SOURCES_HEURE_RUN = ("reponse", "meta_json", "parametre_requete", "aucune")
 
 _SLUG = "[a-z0-9]+([-_][a-z0-9]+)*"
 # Source d'un payload brut : « fournisseur/modèle » ou « station:<id> ».

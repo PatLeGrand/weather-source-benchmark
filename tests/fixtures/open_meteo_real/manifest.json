@@ -1,0 +1,58 @@
+[
+  {
+    "model": "gfs_global",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=gfs_global&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=384",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.226803+00:00",
+    "bytes": 19398,
+    "hours": 384
+  },
+  {
+    "model": "icon_global",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=icon_global&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=180",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.027070+00:00",
+    "bytes": 9351,
+    "hours": 180
+  },
+  {
+    "model": "gem_global",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=gem_global&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=240",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.037566+00:00",
+    "bytes": 12275,
+    "hours": 240
+  },
+  {
+    "model": "gem_regional",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=gem_regional&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=84",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.027391+00:00",
+    "bytes": 4739,
+    "hours": 84
+  },
+  {
+    "model": "gem_hrdps_continental",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=gem_hrdps_continental&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=48",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.529731+00:00",
+    "bytes": 2945,
+    "hours": 48
+  },
+  {
+    "model": "ecmwf_ifs025",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=ecmwf_ifs025&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=360",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.836406+00:00",
+    "bytes": 18098,
+    "hours": 360
+  },
+  {
+    "model": "ecmwf_ifs",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=ecmwf_ifs&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T00%3A00&forecast_hours=360",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:41:37.836303+00:00",
+    "bytes": 18126,
+    "hours": 360
+  }
+]

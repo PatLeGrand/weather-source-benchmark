@@ -13,11 +13,13 @@ from wsb.providers.base import (
     missing_adapters,
     register,
 )
+from wsb.providers.open_meteo import OpenMeteoAdapter
 
 __all__ = [
     "FetchError",
     "ForecastPoint",
     "Location",
+    "OpenMeteoAdapter",
     "PayloadError",
     "ProviderAdapter",
     "RawPayload",
