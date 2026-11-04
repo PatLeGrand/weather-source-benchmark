@@ -1,0 +1,114 @@
+[
+  {
+    "model": "gfs_global",
+    "url": "https://api.open-meteo.com/data/ncep_gfs013/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.512579+00:00",
+    "metadata": {
+      "chunk_time_length": 481,
+      "crs_wkt": "GEOGCRS[\"WGS 84\",\n    DATUM[\"World Geodetic System 1984\",\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433]\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-89.912125,-180.0,89.912125,179.88281]]]",
+      "data_end_time": 1795158000,
+      "last_run_availability_time": 1793794108,
+      "last_run_initialisation_time": 1793772000,
+      "last_run_modification_time": 1793791351,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 6.141
+  },
+  {
+    "model": "icon_global",
+    "url": "https://api.open-meteo.com/data/dwd_icon/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.513122+00:00",
+    "metadata": {
+      "chunk_time_length": 253,
+      "crs_wkt": "GEOGCRS[\"WGS 84\",\n    DATUM[\"World Geodetic System 1984\",\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433]\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-90.0,-180.0,90.0,179.75]]]",
+      "data_end_time": 1794445200,
+      "last_run_availability_time": 1793809602,
+      "last_run_initialisation_time": 1793793600,
+      "last_run_modification_time": 1793806347,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 4.445
+  },
+  {
+    "model": "gem_global",
+    "url": "https://api.open-meteo.com/data/cmc_gem_gdps_15km/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.512745+00:00",
+    "metadata": {
+      "chunk_time_length": 264,
+      "crs_wkt": "GEOGCRS[\"WGS 84\",\n    DATUM[\"World Geodetic System 1984\",\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433]\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-90.0,-180.0,90.0,179.85]]]",
+      "data_end_time": 1794618000,
+      "last_run_availability_time": 1793771962,
+      "last_run_initialisation_time": 1793750400,
+      "last_run_modification_time": 1793771272,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 43200
+    },
+    "publication_lag_h": 5.989
+  },
+  {
+    "model": "gem_regional",
+    "url": "https://api.open-meteo.com/data/cmc_gem_rdps_10km/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.513420+00:00",
+    "metadata": {
+      "chunk_time_length": 114,
+      "crs_wkt": "GEOGCRS[\"Rotated Lat/Lon\",\n    BASEGEOGCRS[\"GCS_Sphere\",\n        DATUM[\"D_Sphere\",\n            ELLIPSOID[\"Sphere\",6371229.0,0.0]]],\n    DERIVINGCONVERSION[\"Rotated Lat/Lon\",\n        METHOD[\"PROJ ob_tran o_proj=longlat\"],\n        PARAMETER[\"o_lon_p\",0],\n        PARAMETER[\"o_lat_p\",-31.758286],\n        PARAMETER[\"lon_0\",87.596985]]\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433],\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-3.771976,-124.61325,50.039913,32.107147]]]",
+      "data_end_time": 1794099600,
+      "last_run_availability_time": 1793809210,
+      "last_run_initialisation_time": 1793793600,
+      "last_run_modification_time": 1793807821,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 4.336
+  },
+  {
+    "model": "gem_hrdps_continental",
+    "url": "https://api.open-meteo.com/data/cmc_gem_hrdps/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.943910+00:00",
+    "metadata": {
+      "chunk_time_length": 84,
+      "crs_wkt": "GEOGCRS[\"Rotated Lat/Lon\",\n    BASEGEOGCRS[\"GCS_Sphere\",\n        DATUM[\"D_Sphere\",\n            ELLIPSOID[\"Sphere\",6371229.0,0.0]]],\n    DERIVINGCONVERSION[\"Rotated Lat/Lon\",\n        METHOD[\"PROJ ob_tran o_proj=longlat\"],\n        PARAMETER[\"o_lon_p\",0],\n        PARAMETER[\"o_lat_p\",36.0885],\n        PARAMETER[\"lon_0\",245.305]]\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433],\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[39.626034,-133.62952,47.87646,-40.708527]]]",
+      "data_end_time": 1793948400,
+      "last_run_availability_time": 1793790378,
+      "last_run_initialisation_time": 1793772000,
+      "last_run_modification_time": 1793787698,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 5.105
+  },
+  {
+    "model": "ecmwf_ifs025",
+    "url": "https://api.open-meteo.com/data/ecmwf_ifs025/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.938883+00:00",
+    "metadata": {
+      "chunk_time_length": 104,
+      "crs_wkt": "GEOGCRS[\"WGS 84\",\n    DATUM[\"World Geodetic System 1984\",\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433]\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-90.0,-180.0,90.0,179.75]]]",
+      "data_end_time": 1794301200,
+      "last_run_availability_time": 1793798577,
+      "last_run_initialisation_time": 1793772000,
+      "last_run_modification_time": 1793798481,
+      "temporal_resolution_seconds": 10800,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 7.383
+  },
+  {
+    "model": "ecmwf_ifs",
+    "url": "https://api.open-meteo.com/data/ecmwf_ifs/static/meta.json",
+    "fetched_at": "2026-11-04T17:11:07.539750+00:00",
+    "metadata": {
+      "chunk_time_length": 504,
+      "crs_wkt": "GEOGCRS[\"Reduced Gaussian Grid\",\n    DATUM[\"World Geodetic System 1984\",\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\n    CS[ellipsoidal,2],\n        AXIS[\"latitude\",north],\n        AXIS[\"longitude\",east],\n        ANGLEUNIT[\"degree\",0.0174532925199433],\n    REMARK[\"Reduced Gaussian Grid O1280 (ECMWF)\"],\n    USAGE[\n        SCOPE[\"grid\"],\n        BBOX[-90,-180.0,90,180]]]",
+      "data_end_time": 1794294000,
+      "last_run_availability_time": 1793793435,
+      "last_run_initialisation_time": 1793772000,
+      "last_run_modification_time": 1793793435,
+      "temporal_resolution_seconds": 3600,
+      "update_interval_seconds": 21600
+    },
+    "publication_lag_h": 5.954
+  }
+]

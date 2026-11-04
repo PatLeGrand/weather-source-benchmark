@@ -1,0 +1,22 @@
+"""Copier et adapter avec une fixture réelle et sa provenance."""
+import httpx
+
+from wsb.providers import adapter_for
+
+
+def test_contract(registre, location, archived_response):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, content=archived_response)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        adapter = adapter_for(registre.source("example/model"), client)
+        [raw] = adapter.fetch(location)
+        assert len(calls) == 1
+        assert raw.body == archived_response
+        points = adapter.parse(raw)
+        assert points
+        # Ajouter assertions explicites issued_at, valid_time, unité et valeur de pluie.
+        assert len(calls) == 1  # parse ne fait pas de réseau

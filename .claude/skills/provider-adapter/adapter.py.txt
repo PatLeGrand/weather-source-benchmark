@@ -1,0 +1,18 @@
+"""Copier et adapter : aucune conversion dans ce module."""
+from wsb.providers.base import (
+    ForecastPoint, Location, ProviderAdapter, RawPayload, register,
+)
+
+
+@register
+class ExampleAdapter(ProviderAdapter):
+    fournisseur_id = "example"
+
+    def fetch(self, location: Location) -> list[RawPayload]:
+        return [self._get(location, {"latitude": str(location.lat), "longitude": str(location.lon)})]
+
+    def _parse(self, payload: RawPayload) -> list[ForecastPoint]:
+        data = payload.json_body()
+        # Valider schéma, unités et horizon; extraire issued_at de la preuve archivée.
+        # self.point(payload, code_registre, issued_at, valid_time, valeur_source)
+        raise NotImplementedError("implémenter le contrat documenté du fournisseur")

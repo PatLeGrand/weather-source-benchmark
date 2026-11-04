@@ -1,0 +1,18 @@
+[
+  {
+    "model": "ecmwf_ifs025",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=ecmwf_ifs025&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T06%3A00&forecast_hours=144",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:43:33.962434+00:00",
+    "bytes": 7584,
+    "hours": 144
+  },
+  {
+    "model": "ecmwf_ifs",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=ecmwf_ifs&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T06%3A00&forecast_hours=144",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:43:33.962316+00:00",
+    "bytes": 7605,
+    "hours": 144
+  }
+]

@@ -247,7 +247,7 @@ class ProviderAdapter(ABC):
         vus: set[tuple[str, datetime]] = set()
         sans_heure_run = self.source.fournisseur.source_heure_run == "aucune"
         for p in points:
-            declaree = self.source.variables.get(p.variable)
+            declaree = self.source.variables_connues.get(p.variable)
             if p.source_id != self.source.id or p.location_id != payload.location_id:
                 raise PayloadError(
                     f"{self.source.id} : point d'une autre source ou d'un autre lieu"
@@ -275,7 +275,7 @@ class ProviderAdapter(ABC):
         value: object,
     ) -> ForecastPoint:
         """Raccourci pour `_parse` : unité prise au registre, valeur JSON numérique exigée."""
-        declaree = self.source.variables.get(variable)
+        declaree = self.source.variables_connues.get(variable)
         if declaree is None:
             raise PayloadError(f"{self.source.id} : variable non déclarée {variable!r}")
         if isinstance(value, bool) or not isinstance(value, int | float):

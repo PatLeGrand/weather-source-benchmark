@@ -25,8 +25,7 @@ Pas de seamless ECMWF en prévision ([enum][src-enum]). `icon_eu` et `icon_d2` :
 `temperature_2m` °C · `relative_humidity_2m` % · `dew_point_2m` °C · `pressure_msl` hPa · `wind_direction_10m` ° · `precipitation` mm.
 `wind_speed_10m` et `wind_gusts_10m` : **km/h sans paramètre, m/s avec `wind_speed_unit=ms`**
 (valeurs `kmh` par défaut, `ms`, `mph`, `kn`).
-**Écart** : le YAML déclare `unite_source: km/h` alors que l'adaptateur demandera `ms`.
-À corriger dans #28/#57, sinon la valeur est divisée deux fois par 3,6.
+Le registre déclare bien `m/s`, comme la requête `wind_speed_unit=ms`.
 Instantanées, sauf `precipitation` (somme, pluie + averses + neige) et `wind_gusts_10m` (max) sur l'heure précédente ([docs], [dwd]).
 La disponibilité de chaque variable par modèle est à vérifier sur la page du modèle.
 
@@ -41,23 +40,53 @@ La disponibilité de chaque variable par modèle est à vérifier sur la page du
   `unixtime` donne des secondes UTC ([docs]). Vérifier `utc_offset_seconds == 0`.
 
 ## Heure d'émission du run
-La réponse de prévision **ne la donne pas** : `generationtime_ms` est un temps de calcul ([docs], [gfs]).
-Contournement : `api.open-meteo.com/data/<domaine>/static/meta.json`, hors quotas : `last_run_initialisation_time`,
-`last_run_availability_time` (+10 min), `update_interval_seconds`, `temporal_resolution_seconds` ([model-updates], [src-meta]).
-Pour `best_match`, ces heures ne correspondent pas forcément à la réponse ([model-updates]) ;
-pour un modèle seamless, l'heure du run utilisé est non documentée ([model-updates]).
+L'adaptateur utilise **Single Runs API** et épingle `run=YYYY-MM-DDTHH:MM` UTC
+(initialisation du modèle, pas disponibilité). `issued_at` est relu depuis l'URL brute
+archivée. Son modèle, ses unités et son compte d'heures sont contrôlés indépendamment
+de la sélection actuelle : l'ordre des variables, les options non sémantiques, les cycles
+retirés et les limites courantes par cycle ne changent pas le sens d'une archive.
+Le `catalogue_variables` conserve les mappings connus même hors sélection actuelle.
+Une nouvelle instance peut rejouer le parse sans état ni réseau.
 
-Constaté le 2026-10-29, tous ces domaines répondent :
+Le dernier cycle retenu est ≤ collecte UTC − `delai_publication_h` du modèle.
+Le 2026-11-04, les [métadonnées officielles][model-updates] archivées dans
+`tests/fixtures/open_meteo_real/publication/` indiquaient les délais suivants entre
+initialisation et disponibilité :
 
-| Modèle | meta.json |
-|---|---|
-| GFS | [ncep_gfs013][m-gfs] |
-| ICON global | [dwd_icon][m-icon] |
-| GEM global | [cmc_gem_gdps_15km][m-gemg] (l'ancien [cmc_gem_gdps][m-gemold] est figé au run du 2026-05-26) |
-| GEM régional | [cmc_gem_rdps_10km][m-gemr] |
-| GEM HRDPS | [cmc_gem_hrdps][m-gemh] |
-| IFS 0,25° | [ecmwf_ifs025][m-ifs025] |
-| IFS HRES | [ecmwf_ifs][m-ifs] |
+| Modèle | Délai observé (h) | Politique retenue (h) |
+|---|---:|---:|
+| GFS | 6,141 | 8 |
+| ICON | 4,445 | 6 |
+| GEM global | 5,989 | 8 |
+| GEM régional | 4,336 | 6 |
+| HRDPS | 5,105 | 7 |
+| IFS 0,25° | 7,383 | 9 |
+| IFS HRES | 5,954 | 8 |
+
+Ces marges dépassent aussi les 10 minutes de cohérence recommandées par la documentation.
+Elles restent une politique prudente fondée sur une observation, sans garantie universelle.
+Les appels réels conservés dans `inclusive/` ont réussi à 17:12 UTC ce jour-là, pour des
+runs âgés de 11,21 h (17,21 h pour GEM global) ; ils ne prouvent pas la disponibilité
+exactement à la limite de chaque délai. Une erreur HTTP reste archivée et le parse échoue.
+Aucun appel meta.json ni repli réseau n'est fait par `fetch` ou `parse`.
+
+La requête fixe `forecast_hours=N+1` pour inclure la dernière échéance H+N du registre,
+les variables sélectionnées, `timezone=GMT`, `timeformat=unixtime` et les unités explicites.
+Les paramètres `start_hour`/`end_hour` sont refusés par l'API réelle (HTTP 400 constaté
+le 2026-11-04). La grille relue est exactement `[run, run+count[` avec le `count` archivé,
+entier positif ≤ maximum du modèle + 1 : les anciennes archives de N heures restent
+rejouables avec leur dernière échéance H+(N−1), sans modifier leurs octets.
+
+Les limites inclusives `echeances_par_cycle_h` du registre bornent IFS/IFS 0,25° à
+144 h aux cycles 06/18 (360 h aux cycles 00/12), et ICON à 120 h aux cycles 06/18
+(180 h aux cycles 00/12). Aucune règle par identifiant modèle n'est dans l'adaptateur.
+La pluie et la rafale à H0 ne produisent jamais de point, même positives : leur fenêtre
+précède le run. Les valeurs valides H1/H2 restent conservées pour un pas natif de 3 h.
+Les `null` avant le premier pas natif sont les seules absences structurelles admises ;
+les booléens, chaînes, NaN et infinis y restent refusés. Tout `null` instantané ou
+intérieur est une erreur. Aucune valeur n'est remplacée par zéro.
+Le registre borne la rafale IFS 0,25° à 90 h : les fixtures Single Runs présentent
+ensuite des `null` intérieurs. Les autres variables gardent leur horizon complet.
 
 ## Runs passés
 - **Single Runs API** `single-runs-api.open-meteo.com/v1/forecast?run=YYYY-MM-DDTHH:MM` (UTC) :
@@ -83,7 +112,7 @@ Constaté le 2026-10-29, tous ces domaines répondent :
    `appariement: fenetre` (pluie, rafale), ne jamais apparier à une observation horaire (règle du YAML).
    Constaté le 2026-10-29 : meta.json d'IFS HRES indique 3600, le pas par échéance vient donc de [ecmwf].
    Proposition : traiter de même les instantanées interpolées, à trancher dans #57.
-2. Déduction : un run peut changer pendant l'appel. Lire meta.json avant et après la collecte.
+2. Le run est épinglé par Single Runs ; ne pas revenir à Forecast live, qui raccorde des runs.
 3. Déduction : `gfs_seamless` peut mélanger HRRR, qui couvre « une partie du Canada » ([gfs]).
    Préférer `gfs_global` pour avoir un fournisseur stable.
 4. Passer `wind_speed_unit=ms`, `timezone=GMT`, `timeformat=unixtime`. Les coordonnées
