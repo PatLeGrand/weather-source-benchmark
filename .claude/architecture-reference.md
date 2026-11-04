@@ -570,10 +570,12 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 - `raw_payloads` — id, source, fetched_at, url, http_status, sha256, chemin du blob gzip
 
 **Données normalisées**
-- `observations` — station_id, variable_id, valid_time (UTC), value, qc_flags, payload_id
-- `forecast_runs` — id, provider_id, model_id, location_id, issued_at, fetched_at, payload_id
+- `observations` — station_id, variable_id, valid_time (UTC), value, window_start/end,
+  qc_flags initiaux, payload_id
+- `forecast_runs` — id, provider_model_id (source du registre, jointure vers fournisseur et
+  modèle), location_id, issued_at nullable, fetched_at, payload_id initial
 - `forecasts` — run_id, variable_id, valid_time, lead_time_hours, value, window_start,
-  window_end, [probabilité si applicable]
+  window_end, payload_id, [probabilité si applicable]
   *(clé unique : provider, model, location, issued_at, valid_time, variable)*
 - `observations_external` — mêmes champs, pour les stations officielles voisines
 
@@ -594,6 +596,10 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 2. `raw_payloads`, `observations`, `forecasts` sont **append-only**. Jamais d'UPDATE.
    Mécanisme (#39) : trigger `ajout_seul()` sur UPDATE/DELETE/TRUNCATE, et rôle `wsb_app`
    limité à SELECT + INSERT ; les tables normalisées (#40) réutilisent les deux.
+   Implémentation #40 : `forecast_runs`, `qc_events` et `provider_incidents` sont aussi en
+   ajout seul. Le QC ultérieur ajoute des événements sans réécrire les flags initiaux.
+   Sans heure d'émission publiée, on garde un snapshot (`fetched_at`) et une échéance NULL.
+   Détails et contraintes : `docs/donnees.md`. Le rejeu #59 devra respecter ces protections.
 3. Les tables dérivées sont **entièrement recalculables** et versionnées par
    `algorithm_version` — indispensable pour comparer d'anciennes décisions.
 4. Les données QC-rejetées ne sont **pas supprimées** : elles sont exclues par filtre.

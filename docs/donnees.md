@@ -1,0 +1,40 @@
+# Tables normalisées
+
+Migration `0004` (#40), appliquée avec `make migrate`. Les dates sont des `timestamptz` ;
+les connexions `create_engine_utc` les lisent en UTC. Le référentiel vient de `wsb seed`.
+
+- `observations` : station, variable canonique, `valid_time`, valeur dans l'unité canonique,
+  `window_start/end`, flags QC initiaux et `payload_id` vers l'archive brute.
+- `forecast_runs` : `provider_model_id` (source fournisseur/modèle du registre), lieu,
+  `issued_at` réel, `fetched_at` et payload initial. Cela couvre aussi les modèles propriétaires
+  dont le modèle numérique sous-jacent est inconnu.
+- `forecasts` : run, variable, `valid_time`, valeur, fenêtres, `lead_time_hours`, probabilité
+  facultative (fraction entre 0 et 1) et payload d'origine de chaque valeur.
+- `qc_events` : station, variable, période, flag, détails JSON, version d'algorithme et
+  observation facultative. Un trou de données peut être signalé sans observation.
+- `provider_incidents` : fournisseur, date, type, message masqué, détails JSON ; lieu et
+  payload facultatifs pour pouvoir signaler une panne avant réception d'une réponse.
+
+Les fenêtres sont soit toutes deux absentes (instantané), soit strictement croissantes avec
+`window_end = valid_time` (fin de fenêtre). Les valeurs non finies sont refusées ; les valeurs
+hors plage physique restent stockables pour être signalées par QC.
+
+Un run publié est unique par `(provider_model_id, location_id, issued_at)`. Ses prévisions
+sont uniques par `(run_id, valid_time, variable_id)` : cela impose l'unicité fournisseur /
+modèle / lieu / émission / validité / variable. Recollecter le même run ne crée pas une nouvelle
+prévision ; plusieurs payloads peuvent compléter le run, chacun restant traçable.
+Sans émission publiée, `issued_at` reste NULL : le snapshot est identifié par la source,
+le lieu et `fetched_at`. Son échéance reste NULL. Sinon un trigger calcule les heures
+fractionnaires depuis l'émission, refuse une échéance fournie incohérente ou une validité
+antérieure à l'émission. Les deux tables de mesures ont un index sur `valid_time`.
+
+Les cinq tables sont en **ajout seul** : triggers refusant UPDATE/DELETE/TRUNCATE et rôle
+`wsb_app` limité à SELECT/INSERT, comme l'archive brute. Au rejeu, utiliser
+`INSERT … ON CONFLICT DO NOTHING`, jamais un upsert qui modifie une ligne.
+Le downgrade refuse toute table non vide.
+
+Les contrôles QC ultérieurs ajoutent des événements : ils ne modifient pas `observations`.
+Le moteur QC (#58) devra combiner les flags initiaux et les événements de sa version pour
+filtrer les mesures. Le mécanisme de recalcul versionné (#59) reste à définir : il ne peut
+pas purger ces tables avec le rôle applicatif. Cette migration ne normalise aucune donnée
+(#56 et #57).
