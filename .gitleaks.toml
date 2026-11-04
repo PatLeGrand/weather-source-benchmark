@@ -1,0 +1,40 @@
+# Détection de secrets (gitleaks), lue par le hook pre-commit et par la CI.
+# Règles par défaut + règles propres à nos fournisseurs : les règles par défaut ne voient ni
+# `appid=` (OpenWeatherMap) ni `key=` (WeatherAPI.com) dans une URL ou un dictionnaire.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "openweathermap-api-key"
+description = "Clé OpenWeatherMap (32 hex) après appid / OWM_API_KEY"
+regex = '''(?i)\b(?:appid|owm_api_key)["']?\s*[=:]\s*["']?([0-9a-f]{32})\b'''
+secretGroup = 1
+keywords = ["appid", "owm_api_key"]
+
+[[rules]]
+id = "weatherapi-api-key"
+description = "Clé WeatherAPI.com (31-32 hex) après key / WEATHERAPI_KEY"
+regex = '''(?i)\b(?:key|weatherapi_key)["']?\s*[=:]\s*["']?([0-9a-f]{31,32})\b'''
+secretGroup = 1
+keywords = ["key"]
+
+[[rules]]
+id = "url-credentials"
+description = "Mot de passe dans une URL (schema://utilisateur:motdepasse@hôte)"
+regex = '''\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@'"]+:([^\s@/'"]{3,})@'''
+secretGroup = 1
+keywords = ["://"]
+
+# Seule exception : l'URL de base factice de `.env.example` et de la CI (identifiants jetables).
+# Cible `line` : le match s'arrête au `@`, il faut la ligne entière pour ancrer l'hôte.
+[[rules.allowlists]]
+description = "DATABASE_URL factice (.env.example, CI)"
+regexTarget = "line"
+regexes = ['''^\s*DATABASE_URL\s*[:=]\s*postgresql\+psycopg://wsb:wsb@localhost:5432/wsb\s*$''']
+
+# Placeholders entiers dans la doc et les messages : <mot_de_passe>, ${VAR}.
+[[rules.allowlists]]
+description = "Placeholder de mot de passe"
+regexTarget = "secret"
+regexes = ['''^(?:<[^<>]+>|\$\{[^{}]+\})$''']
