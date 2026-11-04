@@ -1,0 +1,73 @@
+"""Fixtures partagées : connexion PostgreSQL et configuration de test."""
+
+import os
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Connection
+
+from wsb.db import create_engine_utc
+from wsb.registry import CONFIG_DIR
+
+ZONES_YAML = """\
+version: 1
+zones:
+  zone-test:
+    nom: Zone de test
+    type: ville
+"""
+
+STATION_YAML = """\
+version: 1
+id: sta-test
+nom: Station de test
+zone: zone-test
+marque: VEVOR
+modele: YT60234
+emplacement: {lat: 45.50171, lon: -73.56732, altitude_m: 30.0}
+classe_omm: 4
+mise_en_service: 2026-10-21
+fuseau_console: America/Toronto
+serveur_ntp: pool.ntp.org
+capteurs:
+  temperature_2m: {precision: 1.0, hauteur_m: 1.5, abri: non_ventile}
+  precipitation_1h: {hauteur_m: 1.5, abri: aucun, note: auget non chauffé}
+"""
+
+
+@pytest.fixture
+def config_dir(tmp_path: Path) -> Path:
+    """Copie de la config réelle (variables, fournisseurs) + une zone et une station."""
+    d = tmp_path / "config"
+    d.mkdir()
+    for nom in ("variables.yaml", "providers.yaml"):
+        shutil.copy(CONFIG_DIR / nom, d / nom)
+    (d / "zones.yaml").write_text(ZONES_YAML, encoding="utf-8")
+    (d / "stations").mkdir()
+    (d / "stations" / "sta-test.yaml").write_text(STATION_YAML, encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def pg_url() -> str:
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        if os.environ.get("CI"):
+            pytest.fail("DATABASE_URL absent en CI : le service Postgres n'est pas testé")
+        pytest.skip("DATABASE_URL absent")
+    return url
+
+
+@pytest.fixture
+def conn(pg_url: str) -> Iterator[Connection]:
+    """Connexion dans une transaction annulée à la fin : la base n'est jamais modifiée."""
+    engine = create_engine_utc(pg_url)
+    with engine.connect() as c:
+        tx = c.begin()
+        try:
+            yield c
+        finally:
+            tx.rollback()
+    engine.dispose()

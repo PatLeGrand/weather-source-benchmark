@@ -1,4 +1,4 @@
-.PHONY: test lint format typecheck migrate up down app-test
+.PHONY: test lint format typecheck migrate seed up down app-test
 
 test:
 	uv run pytest
@@ -15,6 +15,9 @@ typecheck:
 
 migrate:
 	uv run alembic upgrade head
+
+seed:
+	uv run wsb seed
 
 up:
 	docker compose up -d db

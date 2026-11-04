@@ -11,5 +11,5 @@ Trouver, pour chaque zone et chaque variable météo, **la source de prévision 
 1. Installer [uv](https://docs.astral.sh/uv/), puis `uv sync`.
 2. Exporter `DATABASE_URL` pour les migrations (exemple dans `.env.example`).
 3. `uv run pytest`.
-4. Autres commandes : `make lint|format|typecheck|migrate`, ou sans make : `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run alembic upgrade head`.
+4. Autres commandes : `make lint|format|typecheck|migrate|seed`, ou sans make : `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run alembic upgrade head`.
 5. Sans installer uv : `make up` puis `make app-test` ([Docker](CONTRIBUTING.md#environnement-docker)).
