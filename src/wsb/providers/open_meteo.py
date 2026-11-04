@@ -14,7 +14,6 @@ from wsb.providers.base import (
 )
 
 # Marge de disponibilité prudente, pas une heure d'émission ni une garantie fournisseur.
-PUBLICATION_DELAY = timedelta(hours=6)
 API_UNITS = {"°C": "degC", "%": "percent", "hPa": "hPa", "m/s": "m/s", "°": "deg", "mm": "mm"}
 
 
@@ -26,7 +25,10 @@ class OpenMeteoAdapter(ProviderAdapter):
         now = self._now()
         if now.utcoffset() != timedelta(0):
             raise ValueError("horloge non UTC")
-        cutoff = now.astimezone(UTC) - PUBLICATION_DELAY
+        delay = self.source.modele.delai_publication_h
+        if delay is None:
+            raise ValueError("délai de publication absent")
+        cutoff = now.astimezone(UTC) - timedelta(hours=delay)
         runs = self.source.modele.runs_utc
         if not runs:
             raise ValueError("cycles du modèle absents")
@@ -38,13 +40,9 @@ class OpenMeteoAdapter(ProviderAdapter):
         return max(run for run in candidates if run <= cutoff)
 
     def _horizon(self, run: datetime) -> int:
-        # Les cycles intermédiaires IFS n'ont pas les 15 jours des cycles 00/12.
-        # Limite conservatrice constatée sur Single Runs (fixtures run06).
-        if self.source.modele_id in {"ecmwf_ifs", "ecmwf_ifs025"} and run.hour in {6, 18}:
-            return min(self.source.modele.echeance_max_h, 144)
-        if self.source.modele_id == "icon_global" and run.hour in {6, 18}:
-            return min(self.source.modele.echeance_max_h, 120)
-        return self.source.modele.echeance_max_h
+        return self.source.modele.echeances_par_cycle_h.get(
+            run.hour, self.source.modele.echeance_max_h
+        )
 
     def _fields(self) -> dict[str, str]:
         fields = {}
@@ -64,12 +62,12 @@ class OpenMeteoAdapter(ProviderAdapter):
                     "longitude": str(location.lon),
                     "hourly": ",".join(self._fields().values()),
                     "run": run.strftime("%Y-%m-%dT%H:%M"),
-                    "forecast_hours": self._horizon(run),
+                    "forecast_hours": self._horizon(run) + 1,
                 },
             )
         ]
 
-    def _archived_run(self, payload: RawPayload) -> datetime:
+    def _archived_run(self, payload: RawPayload) -> tuple[datetime, int, list[str]]:
         url = urlsplit(payload.url)
         base = urlsplit(str(self.source.fournisseur.url_base))
         if (url.scheme, url.netloc, url.path) != (
@@ -82,30 +80,41 @@ class OpenMeteoAdapter(ProviderAdapter):
         query = dict(pairs)
         if len(query) != len(pairs):
             raise PayloadError("paramètre URL en double")
-        required = {
-            **{k: str(v) for k, v in self.source.parametres.items()},
-            "hourly": ",".join(self._fields().values()),
+        # Seule la sémantique de l'appel archivé compte, pas les paramètres
+        # opérationnels ni l'ordre/sélection des variables d'aujourd'hui.
+        if query.get("models") != self.source.modele_id:
+            raise PayloadError("modèle archivé incompatible")
+        semantics = {
+            "wind_speed_unit": ("kmh", {"ms"}),
+            "temperature_unit": ("celsius", {"celsius"}),
+            "precipitation_unit": ("mm", {"mm"}),
+            "timezone": ("GMT", {"GMT", "UTC"}),
+            "timeformat": ("iso8601", {"unixtime"}),
         }
-        if any(query.get(k) != v for k, v in required.items()):
-            raise PayloadError("paramètres incompatibles avec la source")
-        if set(query) != set(required) | {"run", "latitude", "longitude", "forecast_hours"}:
-            raise PayloadError("paramètres URL absents ou inattendus")
+        for key, (default, accepted) in semantics.items():
+            if query.get(key, default) not in accepted:
+                raise PayloadError(f"paramètre sémantique incompatible : {key}")
+        fields = query["hourly"].split(",")
+        if not all(fields) or len(fields) != len(set(fields)):
+            raise PayloadError("champs archivés vides ou en double")
+        count_text = query["forecast_hours"]
+        if not re.fullmatch(r"[1-9][0-9]*", count_text):
+            raise PayloadError("forecast_hours entier positif exigé")
+        count = int(count_text)
+        if count > self.source.modele.echeance_max_h + 1:
+            raise PayloadError("horizon archivé hors maximum du modèle")
         text = query["run"]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:00", text):
             raise PayloadError("run UTC invalide")
         run = datetime.strptime(text, "%Y-%m-%dT%H:%M").replace(tzinfo=UTC)
-        if run.hour not in (self.source.modele.runs_utc or []):
-            raise PayloadError("cycle absent du registre")
-        if query["forecast_hours"] != str(self._horizon(run)):
-            raise PayloadError("horizon incompatible avec le cycle")
         # Validation des coordonnées archivées, sans les comparer à la maille retournée.
         Location(
             id=payload.location_id, lat=float(query["latitude"]), lon=float(query["longitude"])
         )
-        return run
+        return run, count, fields
 
     def _parse(self, payload: RawPayload) -> list[ForecastPoint]:
-        run = self._archived_run(payload)
+        run, count, archived_fields = self._archived_run(payload)
         data = payload.json_body()
         if (
             not isinstance(data, dict)
@@ -113,7 +122,11 @@ class OpenMeteoAdapter(ProviderAdapter):
             or data["utc_offset_seconds"] != 0
         ):
             raise PayloadError("réponse non UTC ou structure inattendue")
-        fields = self._fields()
+        known = self.source.variables_connues
+        catalog = {str(v.champ).removeprefix("hourly."): code for code, v in known.items()}
+        if any(field not in catalog for field in archived_fields):
+            raise PayloadError("champ archivé inconnu du catalogue")
+        fields = {catalog[field]: field for field in archived_fields}
         hourly, units = data["hourly"], data["hourly_units"]
         if not isinstance(hourly, dict) or not isinstance(units, dict):
             raise PayloadError("séries horaires absentes")
@@ -125,10 +138,7 @@ class OpenMeteoAdapter(ProviderAdapter):
             raise PayloadError("temps horaires absents")
         for code, field in fields.items():
             unit = units[field]
-            if (
-                not isinstance(unit, str)
-                or API_UNITS.get(unit) != self.source.variables[code].unite_source
-            ):
+            if not isinstance(unit, str) or API_UNITS.get(unit) != known[code].unite_source:
                 raise PayloadError(f"unité inattendue : {field}")
             if not isinstance(hourly[field], list) or len(hourly[field]) != len(times):
                 raise PayloadError(f"longueur horaire incohérente : {field}")
@@ -139,13 +149,13 @@ class OpenMeteoAdapter(ProviderAdapter):
             dates.append(datetime.fromtimestamp(timestamp, UTC))
         if dates != sorted(set(dates)):
             raise PayloadError("horaires désordonnés ou en double")
-        if dates != [run + timedelta(hours=h) for h in range(self._horizon(run))]:
+        if dates != [run + timedelta(hours=h) for h in range(count)]:
             raise PayloadError("horizon demandé incomplet ou inattendu")
         points = []
         for index, date in enumerate(dates):
             for code, field in fields.items():
                 value = hourly[field][index]
-                variable = self.source.variables[code]
+                variable = known[code]
                 if variable.echeance_max_h is not None and index > variable.echeance_max_h:
                     continue
                 # Fenêtre initiale sans support antérieur au run. Les seules absences
@@ -156,5 +166,10 @@ class OpenMeteoAdapter(ProviderAdapter):
                 )
                 if value is None and initial_window:
                     continue
-                points.append(self.point(payload, code, run, date, value))
+                # Valider même une valeur initiale exclue : un bool/NaN n'est
+                # jamais une absence structurelle. H1/H2 restent exploitables.
+                point = self.point(payload, code, run, date, value)
+                if index == 0 and initial_window:
+                    continue
+                points.append(point)
         return points

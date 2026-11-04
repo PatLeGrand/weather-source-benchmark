@@ -439,3 +439,36 @@ def test_load_canonical_units_invalide(tmp_path: Path, contenu: Any, message: st
     chemin.write_text(yaml.safe_dump(contenu), encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_canonical_units(chemin)
+
+
+@pytest.mark.parametrize("mapping", [{6: 24}, {0: 49}, {0: 0}, {0: True}, {0: 1.5}, {"0": 24}])
+def test_cycle_horizon_requires_declared_cycle_strict_int_and_model_bound(mapping: Any) -> None:
+    data = registre_minimal()
+    _modele(data)["echeances_par_cycle_h"] = mapping
+    with pytest.raises(ValidationError):
+        Registre.model_validate(data)
+
+
+@pytest.mark.parametrize("delay", [0, -1, True, 1.5, "8"])
+def test_publication_delay_requires_positive_strict_integer(delay: Any) -> None:
+    data = registre_minimal()
+    _modele(data)["delai_publication_h"] = delay
+    with pytest.raises(ValidationError):
+        Registre.model_validate(data)
+
+
+def test_open_meteo_requires_publication_policy() -> None:
+    data = registre_minimal()
+    _fourn(data)["url_base"] = "https://single-runs-api.open-meteo.com/v1/forecast"
+    with pytest.raises(ValidationError, match="délai de publication"):
+        Registre.model_validate(data)
+
+
+def test_historical_catalogue_is_checked_against_canonical_units() -> None:
+    data = registre_minimal()
+    _fourn(data)["catalogue_variables"] = {"unknown": _variable()}
+    with pytest.raises(ValueError, match="variable inconnue"):
+        Registre.model_validate(data).check_variables(UNITES)
+    _fourn(data)["catalogue_variables"] = {"pressure_msl": _variable(unite_source="mm")}
+    with pytest.raises(ValueError):
+        Registre.model_validate(data).check_variables(UNITES)

@@ -42,23 +42,49 @@ La disponibilité de chaque variable par modèle est à vérifier sur la page du
 ## Heure d'émission du run
 L'adaptateur utilise **Single Runs API** et épingle `run=YYYY-MM-DDTHH:MM` UTC
 (initialisation du modèle, pas disponibilité). `issued_at` est relu depuis l'URL brute
-archivée, validée contre le modèle, ses cycles et l'horizon demandé. Aucun appel meta.json.
-Une nouvelle instance peut ainsi rejouer le parse sans état ni réseau.
+archivée. Son modèle, ses unités et son compte d'heures sont contrôlés indépendamment
+de la sélection actuelle : l'ordre des variables, les options non sémantiques, les cycles
+retirés et les limites courantes par cycle ne changent pas le sens d'une archive.
+Le `catalogue_variables` conserve les mappings connus même hors sélection actuelle.
+Une nouvelle instance peut rejouer le parse sans état ni réseau.
 
-Par défaut : dernier cycle du registre ≤ collecte UTC − **6 h**, marge prudente explicite
-qui ne garantit pas la disponibilité. Une erreur HTTP reste archivée et le parse échoue.
-La requête fixe `forecast_hours=horizon` (fin exclusive), les huit variables,
-`timezone=GMT`, `timeformat=unixtime` et `wind_speed_unit=ms`.
+Le dernier cycle retenu est ≤ collecte UTC − `delai_publication_h` du modèle.
+Le 2026-11-04, les [métadonnées officielles][model-updates] archivées dans
+`tests/fixtures/open_meteo_real/publication/` indiquaient les délais suivants entre
+initialisation et disponibilité :
 
+| Modèle | Délai observé (h) | Politique retenue (h) |
+|---|---:|---:|
+| GFS | 6,141 | 8 |
+| ICON | 4,445 | 6 |
+| GEM global | 5,989 | 8 |
+| GEM régional | 4,336 | 6 |
+| HRDPS | 5,105 | 7 |
+| IFS 0,25° | 7,383 | 9 |
+| IFS HRES | 5,954 | 8 |
+
+Ces marges dépassent aussi les 10 minutes de cohérence recommandées par la documentation.
+Elles restent une politique prudente fondée sur une observation, sans garantie universelle.
+Les appels réels conservés dans `inclusive/` ont réussi à 17:12 UTC ce jour-là, pour des
+runs âgés de 11,21 h (17,21 h pour GEM global) ; ils ne prouvent pas la disponibilité
+exactement à la limite de chaque délai. Une erreur HTTP reste archivée et le parse échoue.
+Aucun appel meta.json ni repli réseau n'est fait par `fetch` ou `parse`.
+
+La requête fixe `forecast_hours=N+1` pour inclure la dernière échéance H+N du registre,
+les variables sélectionnées, `timezone=GMT`, `timeformat=unixtime` et les unités explicites.
 Les paramètres `start_hour`/`end_hour` sont refusés par l'API réelle (HTTP 400 constaté
-le 2026-11-04). Le parse exige exactement les heures `[run, run+horizon[`.
-Pour IFS/IFS 0,25°, les cycles 06/18 sont bornés prudemment à 144 h : des nulls
-apparaissent après cette limite sur Single Runs ; les cycles 00/12 gardent 360 h.
-Pour ICON global, les cycles 06/18 sont bornés à 120 h (nulls constatés dès 121 h) ;
-les cycles 00/12 gardent 180 h.
-Les `null` initiaux de pluie/rafale sont admis seulement avant le premier pas natif :
-la fenêtre n'a pas de support antérieur au run. Ils ne produisent aucun point ; tout
-`null` instantané ou intérieur est une erreur. Aucune valeur n'est remplacée par zéro.
+le 2026-11-04). La grille relue est exactement `[run, run+count[` avec le `count` archivé,
+entier positif ≤ maximum du modèle + 1 : les anciennes archives de N heures restent
+rejouables avec leur dernière échéance H+(N−1), sans modifier leurs octets.
+
+Les limites inclusives `echeances_par_cycle_h` du registre bornent IFS/IFS 0,25° à
+144 h aux cycles 06/18 (360 h aux cycles 00/12), et ICON à 120 h aux cycles 06/18
+(180 h aux cycles 00/12). Aucune règle par identifiant modèle n'est dans l'adaptateur.
+La pluie et la rafale à H0 ne produisent jamais de point, même positives : leur fenêtre
+précède le run. Les valeurs valides H1/H2 restent conservées pour un pas natif de 3 h.
+Les `null` avant le premier pas natif sont les seules absences structurelles admises ;
+les booléens, chaînes, NaN et infinis y restent refusés. Tout `null` instantané ou
+intérieur est une erreur. Aucune valeur n'est remplacée par zéro.
 Le registre borne la rafale IFS 0,25° à 90 h : les fixtures Single Runs présentent
 ensuite des `null` intérieurs. Les autres variables gardent leur horizon complet.
 

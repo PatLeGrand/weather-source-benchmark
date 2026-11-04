@@ -96,6 +96,10 @@ class Modele(_Strict):
     runs_utc: list[Annotated[int, Field(ge=0, le=23)]] | None
     pas: Annotated[list[SegmentPas], Field(min_length=1)]
     cadence_snapshot_h: Positif
+    delai_publication_h: Annotated[StrictInt, Field(gt=0)] | None = None
+    echeances_par_cycle_h: dict[
+        Annotated[StrictInt, Field(ge=0, le=23)], Annotated[StrictInt, Field(gt=0)]
+    ] = {}
     variables: dict[str, VariableServie] = {}
 
     @field_validator("runs_utc")
@@ -125,6 +129,9 @@ class Modele(_Strict):
                 raise ValueError(
                     f"cadence {self.cadence_snapshot_h} h < écart entre runs {ecart} h"
                 )
+        for hour, horizon in self.echeances_par_cycle_h.items():
+            if hour not in (self.runs_utc or []) or horizon > self.echeance_max_h:
+                raise ValueError("échéance par cycle hors runs déclarés ou horizon du modèle")
         return self
 
     @property
@@ -143,7 +150,16 @@ class Fournisseur(_Strict):
     note: str | None = None
     parametres: Parametres = {}
     variables: dict[str, VariableServie] = {}
+    catalogue_variables: dict[str, VariableServie] = {}
     modeles: Annotated[dict[Slug, Modele], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _publication_open_meteo(self) -> Self:
+        if self.url_base.host == "single-runs-api.open-meteo.com" and any(
+            m.delai_publication_h is None for m in self.modeles.values()
+        ):
+            raise ValueError("Open-Meteo exige un délai de publication par modèle")
+        return self
 
     @field_validator("url_base")
     @classmethod
@@ -166,6 +182,11 @@ class Source(_Strict):
     modele: Modele
     variables: dict[str, VariableServie]
     parametres: Parametres
+
+    @property
+    def variables_connues(self) -> dict[str, VariableServie]:
+        """Catalogue historique, avec les sémantiques propres au modèle."""
+        return {**self.fournisseur.catalogue_variables, **self.modele.variables, **self.variables}
 
 
 class Registre(_Strict):
@@ -196,7 +217,7 @@ class Registre(_Strict):
         for s in self.sources():
             if not s.variables:
                 raise ValueError(f"{s.id} : aucune variable servie")
-            for code, v in s.variables.items():
+            for code, v in s.variables_connues.items():
                 if code not in canonical_units:
                     raise ValueError(f"{s.id} : variable inconnue {code!r}")
                 try:

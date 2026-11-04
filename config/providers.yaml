@@ -17,6 +17,9 @@
 #                       servent le même modèle (non indépendants, architecture §1.2-B) ;
 #                       null = inconnu ou mélange propriétaire.
 #   runs_utc            heures des runs ; null = pas de run publié.
+#   delai_publication_h délai de sélection prudent (obligatoire pour Open-Meteo).
+#   echeances_par_cycle_h limites inclusives des cycles déclarés, sinon maximum du modèle.
+#   catalogue_variables mappings conservés pour relire les archives hors sélection actuelle.
 #   pas                 pas natif par segment d'échéance (h) ; le dernier `jusqu_a_h` est
 #                       l'échéance maximale.
 #   cadence_snapshot_h  fréquence de collecte recommandée.
@@ -52,7 +55,7 @@ fournisseurs:
     # Constat historique Forecast live (Montréal, 2026-11-04) : 8 variables servies.
     # Single Runs a des limites par cycle et des nulls structurels : voir fiche et
     # adaptateur (cycles intermédiaires ICON/IFS, rafale IFS025 bornée ci-dessous).
-    variables:
+    catalogue_variables: &open_meteo_variables
       temperature_2m:       {champ: hourly.temperature_2m, unite_source: degC, semantique: instant, statut: confirme}
       relative_humidity_2m: {champ: hourly.relative_humidity_2m, unite_source: percent, semantique: instant, statut: confirme}
       dew_point_2m:         {champ: hourly.dew_point_2m, unite_source: degC, semantique: instant, statut: confirme}
@@ -64,11 +67,13 @@ fournisseurs:
                              note: "pas natif > 1 h : la rafale du pas est répétée sur chaque heure"}
       precipitation_1h:     {champ: hourly.precipitation, unite_source: mm, semantique: somme_heure_precedente, statut: confirme,
                              note: "pas natif > 1 h : cumul du pas réparti uniformément sur les heures"}
+    variables: *open_meteo_variables
     modeles:
       gfs_global:
         nom: GFS global
         modele_sous_jacent: ncep-gfs
         parametres: {models: gfs_global}
+        delai_publication_h: 8
         runs_utc: [0, 6, 12, 18]
         pas: [{jusqu_a_h: 120, pas_h: 1}, {jusqu_a_h: 384, pas_h: 3}]
         cadence_snapshot_h: 6
@@ -76,13 +81,16 @@ fournisseurs:
         nom: ICON global
         modele_sous_jacent: dwd-icon
         parametres: {models: icon_global}
+        delai_publication_h: 6
         runs_utc: [0, 6, 12, 18]
+        echeances_par_cycle_h: {6: 120, 18: 120}
         pas: [{jusqu_a_h: 78, pas_h: 1}, {jusqu_a_h: 180, pas_h: 3}]
         cadence_snapshot_h: 6
       gem_global:
         nom: GEM global (GDPS)
         modele_sous_jacent: cmc-gem-gdps
         parametres: {models: gem_global}
+        delai_publication_h: 8
         runs_utc: [0, 12]
         pas: [{jusqu_a_h: 240, pas_h: 3}]
         cadence_snapshot_h: 12
@@ -90,6 +98,7 @@ fournisseurs:
         nom: GEM régional (RDPS)
         modele_sous_jacent: cmc-gem-rdps
         parametres: {models: gem_regional}
+        delai_publication_h: 6
         runs_utc: [0, 6, 12, 18]
         pas: [{jusqu_a_h: 84, pas_h: 1}]
         cadence_snapshot_h: 6
@@ -97,6 +106,7 @@ fournisseurs:
         nom: GEM HRDPS continental
         modele_sous_jacent: cmc-gem-hrdps
         parametres: {models: gem_hrdps_continental}
+        delai_publication_h: 7
         runs_utc: [0, 6, 12, 18]
         pas: [{jusqu_a_h: 48, pas_h: 1}]
         cadence_snapshot_h: 6
@@ -108,14 +118,18 @@ fournisseurs:
         nom: ECMWF IFS 0,25°
         modele_sous_jacent: ecmwf-ifs
         parametres: {models: ecmwf_ifs025}
+        delai_publication_h: 9
         runs_utc: [0, 6, 12, 18]
+        echeances_par_cycle_h: {6: 144, 18: 144}
         pas: [{jusqu_a_h: 144, pas_h: 3}, {jusqu_a_h: 360, pas_h: 6}]
         cadence_snapshot_h: 6
       ecmwf_ifs:
         nom: ECMWF IFS HRES 9 km
         modele_sous_jacent: ecmwf-ifs
         parametres: {models: ecmwf_ifs}
+        delai_publication_h: 8
         runs_utc: [0, 6, 12, 18]
+        echeances_par_cycle_h: {6: 144, 18: 144}
         pas: [{jusqu_a_h: 90, pas_h: 1}, {jusqu_a_h: 144, pas_h: 3}, {jusqu_a_h: 360, pas_h: 6}]
         cadence_snapshot_h: 6
 

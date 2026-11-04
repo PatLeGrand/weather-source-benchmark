@@ -2,7 +2,7 @@
 
 import copy
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -11,7 +11,7 @@ import pytest
 from wsb.providers import Location, OpenMeteoAdapter, PayloadError, adapter_for
 from wsb.registry import load_registry
 
-NOW = datetime(2026, 11, 4, 13, tzinfo=UTC)
+NOW = datetime(2026, 11, 4, 17, tzinfo=UTC)
 RUN = datetime(2026, 11, 4, 6, tzinfo=UTC)
 LOCATION = Location(id="montreal", lat=45.5, lon=-73.6)
 MODELS = list(load_registry().fournisseurs["open-meteo"].modeles)
@@ -20,9 +20,7 @@ MODELS = list(load_registry().fournisseurs["open-meteo"].modeles)
 def response(model: str) -> dict[str, Any]:
     source = load_registry().source(f"open-meteo/{model}")
     run = RUN if model != "gem_global" else RUN.replace(hour=0)
-    horizon = 144 if model in {"ecmwf_ifs", "ecmwf_ifs025"} else source.modele.echeance_max_h
-    if model == "icon_global":
-        horizon = 120
+    horizon = source.modele.echeances_par_cycle_h.get(run.hour, source.modele.echeance_max_h) + 1
     times = [int((run + timedelta(hours=h)).timestamp()) for h in range(horizon)]
     units = {"degC": "°C", "percent": "%", "hPa": "hPa", "m/s": "m/s", "deg": "°", "mm": "mm"}
     return {
@@ -71,16 +69,17 @@ def test_all_sources_one_request_and_replay(model: str) -> None:
     assert query["run"] == ("2026-11-04T00:00" if model == "gem_global" else "2026-11-04T06:00")
     fresh, _ = adapter(model, b"unused")
     points = fresh.parse(raw)
-    assert len(points) == sum(
-        min(variable.echeance_max_h + 1, instance._horizon(RUN))
+    assert len(points) == -2 + sum(
+        min(variable.echeance_max_h + 1, instance._horizon(RUN) + 1)
         if variable.echeance_max_h is not None
-        else instance._horizon(RUN)
+        else instance._horizon(RUN) + 1
         for variable in instance.source.variables.values()
     )
     assert all(point.issued_at != raw.fetched_at for point in points)
     rain = next(point for point in points if point.variable == "precipitation_1h")
     assert rain.value == 1.5
-    assert rain.valid_time == rain.issued_at
+    assert rain.issued_at is not None
+    assert rain.valid_time == rain.issued_at + timedelta(hours=1)
     assert rain.unite_source == "mm"
     assert len(requests) == 1
 
@@ -121,7 +120,7 @@ def test_schema_failures(mutation: str) -> None:
         instance.parse(instance.fetch(LOCATION)[0])
 
 
-@pytest.mark.parametrize("suffix", ["&run=2026-11-04T00:00", "&unknown=yes"])
+@pytest.mark.parametrize("suffix", ["&run=2026-11-04T00:00", "&models=gfs_global"])
 def test_ambiguous_url_refused(suffix: str) -> None:
     instance, _ = adapter("gfs_global", json.dumps(response("gfs_global")).encode())
     raw = instance.fetch(LOCATION)[0]
@@ -141,7 +140,6 @@ def test_error_response_is_archived() -> None:
 @pytest.mark.parametrize("model", MODELS)
 def test_real_contract_fixture(model: str) -> None:
     from pathlib import Path
-    from urllib.parse import parse_qs, urlsplit
 
     from wsb.providers import RawPayload
 
@@ -163,8 +161,6 @@ def test_real_contract_fixture(model: str) -> None:
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         instance = OpenMeteoAdapter(source, client, now=lambda: issued + timedelta(hours=6))
         location = Location(id="montreal", lat=45.5017, lon=-73.5673)
-        [fetched] = instance.fetch(location)
-        assert parse_qs(urlsplit(fetched.url).query) == parse_qs(urlsplit(entry["url"]).query)
         raw = RawPayload(
             source_id=source.id,
             location_id=location.id,
@@ -179,7 +175,7 @@ def test_real_contract_fixture(model: str) -> None:
         assert max(point.valid_time for point in points) == issued + timedelta(
             hours=source.modele.echeance_max_h - 1
         )
-        assert len(calls) == 1
+        assert len(calls) == 0
         rain = [point for point in points if point.variable == "precipitation_1h"]
         assert rain
         for point in rain:
@@ -190,7 +186,8 @@ def test_real_contract_fixture(model: str) -> None:
             value is not None
             for variable in source.variables.values()
             for index, value in enumerate(data["hourly"][str(variable.champ).split(".")[1]])
-            if variable.echeance_max_h is None or index <= variable.echeance_max_h
+            if (variable.echeance_max_h is None or index <= variable.echeance_max_h)
+            and not (index == 0 and variable.semantique != "instant")
         )
         assert len(points) == expected_count
 
@@ -200,7 +197,7 @@ def test_only_structural_initial_null_allowed(field: str) -> None:
     data = response("ecmwf_ifs025")
     data["hourly"][field][:3] = [None] * 3
     instance, _ = adapter("ecmwf_ifs025", json.dumps(data).encode())
-    assert len(instance.parse(instance.fetch(LOCATION)[0])) == 7 * 144 + 91 - 3
+    assert len(instance.parse(instance.fetch(LOCATION)[0])) == 7 * 145 + 91 - 4
     data["hourly"][field][3] = None
     instance, _ = adapter("ecmwf_ifs025", json.dumps(data).encode())
     with pytest.raises(PayloadError):
@@ -210,8 +207,8 @@ def test_only_structural_initial_null_allowed(field: str) -> None:
 @pytest.mark.parametrize(
     ("now", "expected"),
     [
-        (datetime(2026, 11, 4, 5, 59, tzinfo=UTC), "2026-11-03T18:00"),
-        (datetime(2026, 11, 4, 6, tzinfo=UTC), "2026-11-04T00:00"),
+        (datetime(2026, 11, 4, 7, 59, tzinfo=UTC), "2026-11-03T18:00"),
+        (datetime(2026, 11, 4, 8, tzinfo=UTC), "2026-11-04T00:00"),
     ],
 )
 def test_publication_margin_and_day_rollover(now: datetime, expected: str) -> None:
@@ -227,9 +224,8 @@ def test_publication_margin_and_day_rollover(now: datetime, expected: str) -> No
         ("single-runs-api.open-meteo.com", "api.open-meteo.com"),
         ("models=gfs_global", "models=icon_global"),
         ("timezone=GMT", "timezone=Europe%2FParis"),
-        ("run=2026-11-04T06%3A00", "run=2026-11-04T07%3A00"),
         ("run=2026-11-04T06%3A00", "run=2026-11-04T06%3A00Z"),
-        ("forecast_hours=384", "forecast_hours=48"),
+        ("forecast_hours=385", "forecast_hours=48"),
     ],
 )
 def test_archived_identity_and_run_must_match(old: str, new: str) -> None:
@@ -250,13 +246,13 @@ def test_instantaneous_initial_null_is_not_structural() -> None:
 
 def test_ifs025_declared_limit_preserves_other_variables() -> None:
     data = response("ecmwf_ifs025")
-    data["hourly"]["wind_gusts_10m"][91:] = [None] * (144 - 91)
+    data["hourly"]["wind_gusts_10m"][91:] = [None] * (145 - 91)
     instance, _ = adapter("ecmwf_ifs025", json.dumps(data).encode())
     points = instance.parse(instance.fetch(LOCATION)[0])
     gusts = [point for point in points if point.variable == "wind_gusts_10m"]
-    assert len(gusts) == 91
+    assert len(gusts) == 90
     assert max(point.valid_time for point in gusts) == RUN + timedelta(hours=90)
-    assert len([point for point in points if point.variable == "temperature_2m"]) == 144
+    assert len([point for point in points if point.variable == "temperature_2m"]) == 145
     data["hourly"]["wind_gusts_10m"][90] = None
     instance, _ = adapter("ecmwf_ifs025", json.dumps(data).encode())
     with pytest.raises(PayloadError):
@@ -268,14 +264,14 @@ def test_ifs025_declared_limit_preserves_other_variables() -> None:
 def test_ifs_cycle_horizons(model: str, hour: int) -> None:
     instance, requests = adapter(model, b"{}")
     run = RUN.replace(hour=hour)
-    instance._now = lambda: run + timedelta(hours=6)
+    instance._now = lambda: run + timedelta(hours=instance.source.modele.delai_publication_h or 0)
     instance.fetch(LOCATION)
     expected = (
         (120 if hour in {6, 18} else 180)
         if model == "icon_global"
         else (144 if hour in {6, 18} else 360)
     )
-    assert requests[0].url.params["forecast_hours"] == str(expected)
+    assert requests[0].url.params["forecast_hours"] == str(expected + 1)
 
 
 @pytest.mark.parametrize("model", ["ecmwf_ifs", "ecmwf_ifs025", "icon_global"])
@@ -305,3 +301,180 @@ def test_real_intermediate_ifs_run(model: str) -> None:
     horizon = 120 if model == "icon_global" else 144
     assert max(point.valid_time for point in points) == run + timedelta(hours=horizon - 1)
     assert sum(point.variable == "temperature_2m" for point in points) == horizon
+
+
+def archived_url(raw: Any, **updates: str | None) -> Any:
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    url = urlsplit(raw.url)
+    query = dict(parse_qsl(url.query))
+    for key, value in updates.items():
+        if value is None:
+            query.pop(key, None)
+        else:
+            query[key] = value
+    return raw.model_copy(update={"url": urlunsplit(url._replace(query=urlencode(query)))})
+
+
+def test_archive_replay_independent_of_current_selection_and_parameters() -> None:
+    instance, _ = adapter("gfs_global", json.dumps(response("gfs_global")).encode())
+    raw = instance.fetch(LOCATION)[0]
+    expected = instance.parse(raw)
+    # Ancienne requête permutée, paramètres facultatifs et unités par défaut.
+    raw = archived_url(
+        raw,
+        hourly=",".join(reversed(list(instance._fields().values()))),
+        temperature_unit=None,
+        precipitation_unit=None,
+        cell_selection="nearest",
+    )
+    variables = dict(reversed(list(instance.source.variables.items())))
+    variables.pop("precipitation_1h")
+    variables["future_temperature"] = variables["temperature_2m"].model_copy(
+        update={"champ": "hourly.future_temperature"}
+    )
+    instance.source = instance.source.model_copy(
+        update={"variables": variables, "parametres": {"future_option": "changed"}}
+    )
+    assert sorted(instance.parse(raw), key=lambda p: (p.valid_time, p.variable)) == sorted(
+        expected, key=lambda p: (p.valid_time, p.variable)
+    )
+
+
+def test_legacy_cycle_count_and_removed_cycle_still_replay() -> None:
+    instance, _ = adapter("ecmwf_ifs025", json.dumps(response("ecmwf_ifs025")).encode())
+    raw = instance.fetch(LOCATION)[0]
+    data = json.loads(raw.body)
+    for values in data["hourly"].values():
+        values.pop()  # Archive ancienne : count=144, dernière échéance 143.
+    raw = archived_url(
+        raw.model_copy(update={"body": json.dumps(data).encode()}), forecast_hours="144"
+    )
+    instance.source = instance.source.model_copy(
+        update={
+            "modele": instance.source.modele.model_copy(
+                update={
+                    "runs_utc": [0, 12],
+                    "echeances_par_cycle_h": {6: 150},
+                }
+            )
+        }
+    )
+    points = instance.parse(raw)
+    assert max(p.valid_time for p in points) == RUN + timedelta(hours=143)
+
+
+@pytest.mark.parametrize("count", ["0", "-1", "1.0", "True", "0385", "386"])
+def test_archived_count_is_strict_and_bounded(count: str) -> None:
+    instance, _ = adapter("gfs_global", json.dumps(response("gfs_global")).encode())
+    with pytest.raises(PayloadError):
+        instance.parse(archived_url(instance.fetch(LOCATION)[0], forecast_hours=count))
+
+
+@pytest.mark.parametrize("value", [0, 2.5])
+@pytest.mark.parametrize("model", ["gfs_global", "gem_global"])
+def test_window_at_run_is_excluded_but_hour_one_is_preserved(model: str, value: float) -> None:
+    data = response(model)
+    data["hourly"]["precipitation"][0] = value
+    instance, _ = adapter(model, json.dumps(data).encode())
+    points = instance.parse(instance.fetch(LOCATION)[0])
+    rain = [p for p in points if p.variable == "precipitation_1h"]
+    assert rain[0].issued_at is not None
+    assert rain[0].valid_time == rain[0].issued_at + timedelta(hours=1)
+    assert rain[0].value == 1.5
+    assert not any(
+        p.valid_time == p.issued_at
+        and p.variable
+        in {
+            "precipitation_1h",
+            "wind_gusts_10m",
+        }
+        for p in points
+    )
+
+
+@pytest.mark.parametrize("bad", [True, "0", float("nan"), float("inf")])
+def test_initial_window_invalid_type_is_not_hidden(bad: Any) -> None:
+    data = response("gem_global")
+    data["hourly"]["precipitation"][0] = bad
+    instance, _ = adapter("gem_global", json.dumps(data).encode())
+    with pytest.raises(PayloadError):
+        instance.parse(instance.fetch(LOCATION)[0])
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_each_model_publication_delay_and_utc_day_rollover(model: str) -> None:
+    expected_delays = {
+        "gfs_global": 8,
+        "icon_global": 6,
+        "gem_global": 8,
+        "gem_regional": 6,
+        "gem_hrdps_continental": 7,
+        "ecmwf_ifs025": 9,
+        "ecmwf_ifs": 8,
+    }
+    instance, _ = adapter(model, b"{}")
+    assert instance.source.modele.delai_publication_h == expected_delays[model]
+    run = datetime(2026, 11, 4, tzinfo=UTC)
+    boundary = run + timedelta(hours=expected_delays[model])
+    instance._now = lambda: boundary
+    assert instance._run() == run
+    instance._now = lambda: boundary - timedelta(seconds=1)
+    assert instance.source.modele.runs_utc is not None
+    assert instance._run() == run - timedelta(hours=24 - instance.source.modele.runs_utc[-1])
+    instance._now = lambda: boundary.replace(tzinfo=timezone(timedelta(hours=1)))
+    with pytest.raises(ValueError, match="UTC"):
+        instance._run()
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_real_inclusive_endpoint_and_current_fetch_policy(model: str) -> None:
+    from pathlib import Path
+    from urllib.parse import parse_qs, urlsplit
+
+    from wsb.providers import RawPayload
+
+    directory = Path(__file__).parent / "fixtures" / "open_meteo_real" / "inclusive"
+    entry = next(
+        row
+        for row in json.loads((directory / "manifest.json").read_text())
+        if row["model"] == model
+    )
+    body = (directory / f"{model}.json").read_bytes()
+    instance, requests = adapter(model, body)
+    instance._now = lambda: datetime.fromisoformat(entry["fetched_at"])
+    [fetched] = instance.fetch(Location(id="montreal", lat=45.5017, lon=-73.5673))
+    assert parse_qs(urlsplit(fetched.url).query) == parse_qs(urlsplit(entry["url"]).query)
+    raw = RawPayload(
+        source_id=instance.source.id,
+        location_id="montreal",
+        body=body,
+        url=entry["url"],
+        http_status=entry["http_status"],
+        fetched_at=datetime.fromisoformat(entry["fetched_at"]),
+    )
+    points = instance.parse(raw)
+    assert len(requests) == 1
+    assert len(json.loads(body)["hourly"]["time"]) == entry["max_lead_h"] + 1
+    assert (
+        max(
+            (p.valid_time - p.issued_at).total_seconds() / 3600
+            for p in points
+            if p.issued_at is not None
+        )
+        == entry["max_lead_h"]
+    )
+
+
+def test_publication_metadata_supports_conservative_model_delays() -> None:
+    from pathlib import Path
+
+    directory = Path(__file__).parent / "fixtures" / "open_meteo_real" / "publication"
+    entries = json.loads((directory / "manifest.json").read_text())
+    assert {entry["model"] for entry in entries} == set(MODELS)
+    for entry in entries:
+        metadata = json.loads((directory / f"{entry['model']}.json").read_text())
+        lag = metadata["last_run_availability_time"] - metadata["last_run_initialisation_time"]
+        source = load_registry().source(f"open-meteo/{entry['model']}")
+        assert source.modele.delai_publication_h is not None
+        assert source.modele.delai_publication_h * 3600 >= lag + 600
