@@ -1,4 +1,4 @@
-.PHONY: test lint format typecheck migrate
+.PHONY: test lint format typecheck migrate up down app-test
 
 test:
 	uv run pytest
@@ -15,3 +15,12 @@ typecheck:
 
 migrate:
 	uv run alembic upgrade head
+
+up:
+	docker compose up -d db
+
+down:
+	docker compose down
+
+app-test:
+	docker compose run --rm app uv run pytest

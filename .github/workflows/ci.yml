@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.15-bookworm@sha256:e8a07d2c7579b038938cdba6c539e580e5001caf9ea203d397b5cc83e76bd938
         # Identifiants jetables de CI (base éphémère du runner), pas des secrets.
         env:
           POSTGRES_USER: wsb
