@@ -36,9 +36,15 @@ jobs:
           echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
           tar xzf "${archive}" gitleaks
 
-      # Tout l'historique : les hooks locaux sont optionnels, c'est ici le vrai garde-fou.
+      # Tout l'historique de ce qui sera fusionné : les hooks locaux sont optionnels, c'est ici
+      # le vrai garde-fou. HEAD seulement (en PR : le commit de fusion avec develop). Par défaut
+      # gitleaks lance `git log --all` et lirait toutes les branches récupérées par
+      # fetch-depth 0 : une autre branche en cours ferait échouer toutes les PR.
+      # Mêmes options que le défaut de gitleaks, `--all` remplacé par HEAD.
       - name: Scanner l'historique
-        run: ./gitleaks git --redact --verbose --no-banner .
+        run: >-
+          ./gitleaks git --redact --verbose --no-banner
+          --log-opts="--full-history --diff-filter=tuxdb HEAD" .
 
   tests:
     name: Tests
