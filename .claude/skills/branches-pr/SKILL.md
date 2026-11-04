@@ -41,9 +41,8 @@ Pourquoi : `Closes #23` ne lie une PR à son issue que si elle vise la branche p
 (`main`). Nos PR visent `develop` : sans branche liée, l'issue ne montre aucune branche.
 Le lien ne se pose qu'à la création. Une branche déjà poussée ne peut plus être liée par
 l'API (GitHub l'ignore sans erreur).
-**La branche liée ne lie pas la PR** (constaté sur #27 / PR #83) : la carte du kanban
-n'affiche que le champ « Linked pull requests », qui reste vide. Le lien PR ↔ issue se pose
-à la main (§4), aucune API ne le permet.
+**La branche liée ne lie pas la PR** (constaté sur #27 / PR #83) : le lien PR ↔ issue se
+pose à la main, voir §4.
 
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
@@ -85,14 +84,19 @@ Closes #23
 - [ ] aucune clé d'API, tout en UTC
 ```
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
-- Après création, **demander à l'utilisateur de lier la PR à l'issue** (aucune API ne le
-  fait) : dans l'issue, panneau Development → engrenage → cocher la PR. Puis vérifier ; la
-  commande doit afficher le n° de la PR (`gh issue develop --list` ne montre que la branche) :
+- Après création, **demander à l'utilisateur de lier la PR à l'issue** : la carte du kanban
+  n'affiche que le champ « Linked pull requests », et aucune API publique, à notre
+  connaissance, ne pose ce lien. Dans l'issue : panneau Development → engrenage → cocher la
+  PR. Puis vérifier (`gh issue develop --list` ne montre que la branche) ; `gh` remplace
+  `{owner}` / `{repo}` tout seul :
   ```bash
-  gh api graphql -f query='{repository(owner:"PatLeGrand",name:"weather-source-benchmark"){
-    issue(number:<n°>){closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number}}}}}' \
+  gh api graphql -F owner='{owner}' -F repo='{repo}' \
+    -f query='query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){
+      issue(number:<n°>){closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number}}}}}' \
     --jq '.data.repository.issue.closedByPullRequestsReferences.nodes[].number'
   ```
+  La commande doit afficher le n° de la PR. **Sortie vide (même avec code retour 0) = PR non
+  liée** : ne pas conclure « vérifié », redemander à l'utilisateur de faire le lien.
 - Carte du kanban : `kanban.sh <n°> en-revue` (skill `kanban`).
 
 ## 5. Fusionner (squash dans develop)
