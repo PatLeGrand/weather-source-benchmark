@@ -27,11 +27,19 @@ et #45 (endpoint d'ingestion).
   `***` dans la query et dans le corps, avant toute écriture ou journalisation.
 - **Hash ensuite.** `id = sha256` du JSON canonique (UTF-8, clés triées, séparateurs `,` et
   `:`) de `{station_id, method, path, query, body}`, avec la query masquée telle que reçue.
+  La query est la chaîne brute, encodage URL compris (`%2A`, `+`…) : rien n'est décodé ni
+  réencodé, seule la valeur des clés masquées est remplacée.
+- **Version.** L'algorithme porte un numéro (`hash_version = 1`), envoyé avec chaque lot.
+  Le changer impose de garder l'ancien côté VPS tant que le Pi l'utilise.
 - Les 3 envois d'une mesure sont identiques et portent le même `dateutc` : ils donnent le
-  même `id`. Le collecteur garde la première réception et ignore les deux autres (#43).
-- Si `dateutc` est absent ou vide, `received_at` entre dans le hash : deux mesures
-  distinctes ne peuvent jamais fusionner. Aucun contrôle de format ni de plausibilité ne
-  s'applique : `17:0:36`, ou une heure en avance d'1 h, reste un `dateutc` valide.
+  même `id` (sauf cas ci-dessous). Le collecteur garde la première réception et ignore les
+  deux autres (#43).
+- Si `dateutc` est absent, vide ou vaut `now` (casse ignorée, permis par le protocole WU),
+  la clé `received_at` (la chaîne ISO exacte envoyée dans le lot) est ajoutée à l'objet
+  hashé ; sinon elle n'y figure pas. Deux mesures distinctes ne peuvent jamais fusionner.
+  Contrepartie : les 3 envois donnent alors 3 lignes, regroupées plus tard par le
+  `normalizer`. Aucun contrôle de format ni de plausibilité ne s'applique : `17:0:36`, ou
+  une heure en avance d'1 h, reste un `dateutc` valide.
 - Le VPS recalcule le hash à partir des mêmes champs. C'est le même algorithme des deux
   côtés.
 
@@ -48,9 +56,9 @@ et #45 (endpoint d'ingestion).
      (vérifié chaque minute).
    - La ligne garde aussi l'horloge monotone et le `boot_id`, pour corriger après coup une
      mauvaise heure par une table dérivée, jamais par un UPDATE du brut.
-3. **Tampon.** Le contenu d'une ligne ne change jamais. Seules les colonnes de transit
-   `sent_at` et `rejected_at` sont remplies plus tard.
-4. **Expéditeur.** Il envoie les lignes ni envoyées ni rejetées, de la plus ancienne à la
+3. **Tampon.** Le contenu d'une ligne ne change jamais. Seule la colonne de transit
+   `sent_at` (date de l'accusé) est remplie plus tard.
+4. **Expéditeur.** Il envoie les lignes non acquittées, de la plus ancienne à la
    plus récente, par lots de 500 au plus (~0,5 Mo). Il réduit le lot si le corps dépasse
    1 Mo.
    - Backoff exponentiel de 5 s à 15 min, avec gigue, remis à zéro après un succès.
@@ -63,7 +71,8 @@ et #45 (endpoint d'ingestion).
 ## Côté VPS (#45)
 - `POST https://<vps>/ingest/station`, derrière Caddy (TLS Let's Encrypt).
   - Aucun autre endpoint en phase 1.
-  - Aucune redirection depuis le port 80.
+  - Le port 80 reste ouvert pour le défi HTTP-01 de Let's Encrypt, sans redirection vers
+    l'endpoint (`auto_https disable_redirects` dans le Caddyfile).
   - Limite de débit modeste.
 - **Jeton** : `Authorization: Bearer <jeton>`, 32 octets aléatoires, un jeton par station.
   - Le VPS ne garde que son hash. La comparaison se fait en temps constant.
@@ -71,24 +80,39 @@ et #45 (endpoint d'ingestion).
   - Rotation : plusieurs jetons actifs par station, révocation en retirant le hash.
   - Le jeton vit dans `.env` sur le Pi, jamais dans le dépôt ni dans les journaux.
 - **Corps** : au plus 1 Mo.
-  - `{station_id, records: [{id, received_at, clock_synced, monotonic_ns, boot_id, method,
-    path, query, body}]}`.
+  - `{station_id, hash_version, records: [{id, received_at, clock_synced, monotonic_ns,
+    boot_id, method, path, query, body}]}`.
 - **Insertion** append-only dans `raw_payloads`, avec `ON CONFLICT (sha256) DO NOTHING`
   (correspondance proposée à #39) :
-  - `sha256 = id` ;
+  - `sha256` = hash recalculé par le VPS (égal à `id` dans le cas normal) ;
   - `source = station:<station_id>` ;
   - `fetched_at = received_at` ;
   - `url = path?query` masquée ;
   - `http_status = 200` (la réponse du collecteur à la console) ;
   - le blob gzip contient l'enregistrement complet ;
-  - **colonne à ajouter dans #39** : `ingested_at`, fixée à l'insertion et jamais mise à
-    jour.
-- **Réponse** `200 {acked: [...], rejected: [{id, reason}]}`.
-  - `acked` liste les `id` présents en base, nouveaux ou déjà connus : un rejeu est sans
-    effet.
-  - `rejected` couvre le hash qui ne correspond pas et l'enregistrement invalide.
-  - Le Pi remplit `rejected_at`, ne renvoie plus ces lignes et les garde.
-  - Le monitoring (#67) alerte dès qu'une ligne est rejetée.
+  - **colonnes à ajouter dans #39**, fixées à l'insertion et jamais mises à jour :
+    `ingested_at`, et `quarantine_reason` (nulle dans le cas normal).
+- **Rien n'est jeté.** Un enregistrement dont le hash ne correspond pas, ou qui est
+  invalide, est quand même archivé, avec `quarantine_reason` renseignée. Pour un
+  enregistrement dont les champs sont inexploitables, `sha256` est le hash de son JSON
+  canonique (mêmes règles que ci-dessus). Le `normalizer` ignore ces lignes ; une
+  correction passe par une table dérivée, jamais par un UPDATE. Si le contenu recalculé
+  existe déjà en base, rien n'est écrit et l'`id` est seulement acquitté, sans quarantaine.
+- **Accusé seulement après écriture durable.** Si la ligne existe déjà, on n'écrit rien.
+  Sinon le blob, nommé d'après le `sha256` (#39), est écrit dans un fichier temporaire,
+  `fsync`, renommé atomiquement à son nom définitif, puis le dossier est `fsync` ; la ligne
+  est alors commitée, et seulement ensuite l'`id` est acquitté. Un blob sans ligne, laissé
+  par un plantage, est remplacé au rejeu ; un blob qui a sa ligne n'est jamais réécrit.
+- **Réponse** `200 {acked: [...], quarantined: [{id, reason}]}`.
+  - `acked` liste tous les `id` archivés, nouveaux, déjà connus ou mis en quarantaine : un
+    rejeu est sans effet.
+  - `quarantined` signale ceux mis en quarantaine ; le monitoring (#67) alerte dès le
+    premier.
+  - Lot refusé en bloc : rien n'est acquitté, le Pi garde les lignes et réessaie selon le
+    backoff. Cas : 401/403 (jeton), 413 (taille), 400 (corps illisible, `station_id`
+    absent), 422 (`hash_version` inconnue du VPS), 5xx.
+  - Un refus permanent bloque la file (la plus ancienne ligne passe d'abord) : le Pi le
+    journalise, et l'alerte « lignes en attente qui ne diminuent pas » (#67) le signale.
 - **Monitoring (#67)**, trois indicateurs :
   - retard `ingested_at − received_at` ;
   - lignes en attente sur le Pi ;
