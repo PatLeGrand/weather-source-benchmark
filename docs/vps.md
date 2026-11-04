@@ -1,48 +1,34 @@
-# Choix du VPS et du stockage hors site
+# VPS et stockage hors site
 
-Proposition pour l'issue #31, **à valider à deux** avant la commande. Elle prépare #64
-(provisionner le VPS) et #66 (sauvegardes).
-
-## Le besoin
-- Postgres 16, pipeline et endpoint d'ingestion : 2 vCPU, 4 Go de RAM et 40 Go de disque
-  suffisent au MVP.
-- Datacenter proche du Québec, données hébergées au Canada de préférence.
-- Archive brute répliquée **chez un autre fournisseur** : si le compte VPS est perdu,
-  l'archive survit.
-
-## VPS comparés
-Prix publics relevés le 2026-11-04 en USD, hors taxes. **Ils sont à revérifier au panier**,
-en CAD.
-
-| Offre | Lieu | Ressources | Prix/mois | Sauvegardes |
-|---|---|---|---|---|
-| **OVHcloud VPS-1** | Beauharnois (QC) | 2 vCores · 4 Go · 40 Go NVMe | ≈ 6,20 $ | option payante, à vérifier |
-| DigitalOcean Basic | Toronto | 2 vCPU · 4 Go · 80 Go | 24 $ (21 $ en AMD) | +20 % hebdo, +30 % quotidien |
-| Hetzner CPX21 | Ashburn (É.-U.) | 3 vCPU · 4 Go · 80 Go | ≈ 37 $ | +20 % ; 1 To de trafic |
-
-Hetzner n'est plus intéressant en Amérique du Nord : ses prix ont augmenté deux fois en 2026,
-et les gammes bon marché ne sont proposées qu'en Europe. De plus, les données sortiraient du
-Canada.
-
-## Stockage hors site comparé
-L'estimation est de quelques Go par an d'archive brute (station + fournisseurs), à confirmer
-après un mois de collecte.
-
-| Option | Prix | Pour | Contre |
-|---|---|---|---|
-| **Backblaze B2** | ≈ 6,95 $/To/mois, 10 Go gratuits | autre fournisseur, compatible S3, quasi gratuit à notre volume | hébergé aux É.-U. ou en UE |
-| OVHcloud Object Storage (Canada) | ≈ 8 $/To/mois, sortie gratuite | reste au Canada | même fournisseur que le VPS |
-| Disque chez l'un de nous | 0 $ | données chez nous | dépend d'une machine et d'une connexion domestiques |
-
-## Recommandation
-- **VPS : OVHcloud VPS-1 à Beauharnois.** C'est exactement le gabarit voulu, au Québec, pour
-  environ 4 fois moins cher que DigitalOcean. Il faut prendre l'option de sauvegarde
-  automatique si son prix est raisonnable.
-- **Hors site : Backblaze B2**, avec `restic` (chiffré côté client) : le `pg_dump` quotidien,
-  plus l'archive brute. Le chiffrement rend acceptable l'hébergement hors Canada.
-- **Coût total visé** : moins de 15 $ CAD par mois.
+Décision de l'issue #31. Elle sert de base à #64 (provisionner le VPS) et #66 (sauvegardes).
 
 ## Décision
-- [ ] Offre retenue : …
-- [ ] Commande passée par … ; accès SSH par clé pour les deux membres
-- [ ] Compte de stockage hors site créé, identifiants dans le gestionnaire de mots de passe
+- **VPS : celui de PatLeGrand, déjà en service.** Il a le gabarit du MVP (2 vCPU, 4 Go de RAM,
+  40 Go de disque) et ne coûte rien de plus. L'archive brute et Postgres sont stockés sur son disque.
+- **Copie hors site : automatique, chaque nuit**, chiffrée avec `restic` côté VPS. Elle contient
+  le `pg_dump` du jour et la nouvelle partie de l'archive brute. Une copie « de temps en temps »
+  ne suffit pas : une prévision passée ne se retélécharge pas, donc tout ce qui est perdu entre
+  deux copies l'est pour de bon.
+- **Destination de la copie : Backblaze B2.** Les 10 premiers Go sont gratuits, puis c'est
+  ≈ 6,95 $/To/mois. Il est compatible S3 et c'est un autre fournisseur que le VPS. Les données
+  sont chiffrées avant l'envoi, donc un hébergement hors Canada est acceptable.
+
+## VPS partagé : règles d'isolation
+Le VPS héberge déjà d'autres services :
+- Utilisateur système dédié `wsb`. Le projet tourne en conteneurs Docker Compose, dans son propre
+  réseau.
+- Postgres n'est jamais exposé à Internet : seul l'endpoint d'ingestion passe par le reverse
+  proxy en 443.
+- Limites mémoire par conteneur. 4 Go partagés, c'est juste : on surveille la RAM et le disque,
+  et on alerte au-delà de 80 % (#67).
+- Les secrets du projet vont dans son propre `.env`, séparé des autres services.
+
+## Alternatives écartées
+On a comparé un nouveau VPS le 2026-11-04 : OVHcloud VPS-1 à Beauharnois (≈ 6 $/mois),
+DigitalOcean à Toronto (24 $) et Hetzner à Ashburn (≈ 37 $). Ce sont des solutions de repli si le
+VPS partagé devient trop juste.
+
+## À faire
+- [ ] Accès SSH par clé pour devzr24 (utilisateur `wsb` ou compte personnel)
+- [ ] Compte Backblaze B2 ; ses identifiants et le mot de passe `restic` dans le gestionnaire
+- [ ] Restauration testée une fois depuis B2 (#66)
