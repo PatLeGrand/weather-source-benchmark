@@ -20,6 +20,7 @@ from wsb.providers.base import (
     RawPayload,
     SecretError,
     adapter_for,
+    check_archivable,
     missing_adapters,
     register,
 )
@@ -403,3 +404,173 @@ def test_register_sans_fournisseur_id() -> None:
 
     with pytest.raises(TypeError, match="fournisseur_id"):
         register(SansId)
+
+
+# --- garde à l'écriture de l'archive (#82) ----------------------------------------------
+
+
+def _brut(registre: Registre, fournisseur: str, url: str, body: bytes = b"{}") -> RawPayload:
+    source = next(s for s in registre.sources() if s.fournisseur_id == fournisseur)
+    return RawPayload(
+        source_id=source.id,
+        location_id="montreal",
+        fetched_at=T0,
+        url=url,
+        http_status=200,
+        body=body,
+    )
+
+
+OWM_URL = "https://api.openweathermap.org/data/2.5/forecast?lat=45.5&lon=-73.6"
+AUTRE_CLE = "autre-cle-9876543210"
+ENV = {"OWM_API_KEY": CLE, "WEATHERAPI_KEY": AUTRE_CLE}
+
+
+def test_garde_accepte_le_payload_d_un_fetch(registre: Registre) -> None:
+    [p] = _owm(registre, _ok).fetch(MTL)
+    check_archivable(p, registre, env=ENV)
+
+
+def test_garde_accepte_une_source_sans_cle(registre: Registre) -> None:
+    p = _brut(registre, "open-meteo", "https://api.open-meteo.com/v1/forecast?latitude=45.5")
+    check_archivable(p, registre, env=ENV)
+
+
+@pytest.mark.parametrize(
+    "requete",
+    [
+        "&appid=" + CLE,  # clé en clair
+        "&appid=xyz",  # valeur quelconque non masquée
+        "&APPID=***&appid=***",  # doublon (dont variante de casse)
+        "&APPID=xyz&appid=***",  # variante de casse non masquée
+        "",  # paramètre de la source absent
+        "&appid=***&key=xyz",  # paramètre d'un autre fournisseur non masqué
+        "&appid=***;key=xyz",  # séparateur `;`, que httpx ne découpe pas
+        "&appid=***&%61ppid=xyz",  # nom encodé en pourcentage
+    ],
+)
+def test_garde_refuse_un_parametre_d_auth_non_masque(registre: Registre, requete: str) -> None:
+    p = _brut(registre, "openweathermap", OWM_URL + requete)
+    with pytest.raises(SecretError) as exc:
+        check_archivable(p, registre, env={})
+    assert CLE not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.openweathermap.org/data/2.5/forecast?appid=***",
+        # Concaténé pour que gitleaks (url-credentials) ne voie pas un faux secret.
+        "https://moi:" + "x" * 6 + "@api.openweathermap.org/data/2.5/forecast?appid=***",
+        "https://api.openweathermap.org/data/2.5/forecast?appid=***#appid=xyz",
+        "https://@api.openweathermap.org/data/2.5/forecast?appid=***",
+    ],
+)
+def test_garde_refuse_http_et_identifiants(registre: Registre, url: str) -> None:
+    with pytest.raises(SecretError, match="HTTPS"):
+        check_archivable(_brut(registre, "openweathermap", url), registre, env={})
+
+
+@pytest.mark.parametrize("fournisseur", ["openweathermap", "open-meteo"])
+def test_garde_refuse_une_cle_connue_dans_le_corps(registre: Registre, fournisseur: str) -> None:
+    url = OWM_URL + "&appid=***" if fournisseur == "openweathermap" else "https://x.example/"
+    # La clé d'un autre fournisseur, échappée en JSON, dans le corps.
+    corps = json.dumps({"echo": "autre-cle-9876543210"}).encode()
+    p = _brut(registre, fournisseur, url, corps)
+    with pytest.raises(SecretError, match="WEATHERAPI_KEY") as exc:
+        check_archivable(p, registre, env=ENV)
+    assert "autre-cle" not in str(exc.value)
+
+
+def test_garde_refuse_une_cle_connue_ailleurs_dans_l_url(registre: Registre) -> None:
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***&q=" + CLE)
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(p, registre, env=ENV)
+
+
+def test_garde_refuse_une_source_inconnue(registre: Registre) -> None:
+    p = _brut(registre, "open-meteo", "https://x.example/").model_copy(
+        update={"source_id": "inconnu/x"}
+    )
+    with pytest.raises(SecretError, match="inconnue"):
+        check_archivable(p, registre, env={})
+
+
+def test_garde_refuse_une_url_illisible(registre: Registre) -> None:
+    p = _brut(registre, "open-meteo", "https://x.example:abc/")
+    with pytest.raises(SecretError, match="illisible"):
+        check_archivable(p, registre, env={})
+
+
+def test_garde_refuse_une_cle_encodee_dans_le_corps(registre: Registre) -> None:
+    corps = b"bad ?appid=ab%2Bc%2Fd%3D%3D%26e%20f"
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", corps)
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(p, registre, env={"OWM_API_KEY": CLE_SPECIALE})
+
+
+@pytest.mark.parametrize("cle", ["", "abc"])
+def test_garde_ignore_une_cle_vide_ou_trop_courte(registre: Registre, cle: str) -> None:
+    # Une clé trop courte matcherait n'importe quoi dans le corps ; `_get` la refuse déjà.
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", b'{"abc": 1}')
+    check_archivable(p, registre, env={"OWM_API_KEY": cle})
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [
+        CLE.upper().encode(),  # majuscules
+        b"cle%2dsecrete%2d0123456789",  # %xx minuscules
+        b"CLE%2DSECRETE%2D0123456789",  # %XX sur une clé en majuscules
+    ],
+)
+def test_garde_refuse_une_cle_transformee_dans_le_corps(registre: Registre, corps: bytes) -> None:
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", corps)
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(p, registre, env={"OWM_API_KEY": CLE})
+
+
+def test_garde_refuse_une_cle_en_majuscules_dans_le_chemin(registre: Registre) -> None:
+    url = f"https://api.openweathermap.org/data/2.5/{CLE.upper()}?lat=1&appid=***"
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(_brut(registre, "openweathermap", url), registre, env={"OWM_API_KEY": CLE})
+
+
+def test_garde_refuse_un_parametre_d_auth_dans_le_chemin(registre: Registre) -> None:
+    url = "https://api.openweathermap.org/data/2.5/forecast;appid=xyz?appid=***"
+    with pytest.raises(SecretError, match="chemin"):
+        check_archivable(_brut(registre, "openweathermap", url), registre, env={})
+
+
+def test_garde_cherche_la_cle_sans_ses_espaces(registre: Registre) -> None:
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", f"echo {CLE}".encode())
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(p, registre, env={"OWM_API_KEY": f" {CLE}\n"})
+
+
+def test_cle_bordee_d_espaces_refusee_avant_tout_appel(registre: Registre) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("aucun appel attendu")
+
+    with pytest.raises(SecretError, match="espaces"):
+        _owm(registre, handler, env={"OWM_API_KEY": CLE + "\n"}).fetch(MTL)
+
+
+def test_fetch_refuse_une_cle_renvoyee_en_majuscules(registre: Registre) -> None:
+    corps = f'{{"message": "bad key {CLE.upper()}"}}'.encode()
+    with pytest.raises(SecretError, match="archive"):
+        _owm(registre, lambda r: httpx.Response(401, content=corps)).fetch(MTL)
+
+
+def test_garde_refuse_une_cle_non_ascii_en_utf8_dans_le_corps(registre: Registre) -> None:
+    cle = "clé-secrète-0123456789"
+    corps = json.dumps({"x": cle}, ensure_ascii=False).encode()
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", corps)
+    with pytest.raises(SecretError, match="OWM_API_KEY"):
+        check_archivable(p, registre, env={"OWM_API_KEY": cle})
+
+
+def test_garde_accepte_un_gros_corps_sans_cle(registre: Registre) -> None:
+    corps = json.dumps({"hourly": list(range(200_000))}).encode()
+    p = _brut(registre, "openweathermap", OWM_URL + "&appid=***", corps)
+    check_archivable(p, registre, env=ENV)

@@ -19,11 +19,12 @@ import json
 import logging
 import math
 import os
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, ClassVar, Self
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, unquote_plus, urlsplit
 
 import httpx
 from pydantic import (
@@ -68,8 +69,9 @@ def _formes_du_secret(secret: str, parametre: str) -> set[str]:
     """Formes sous lesquelles une réponse peut renvoyer la clé : brute, encodée pour une URL
     (comme httpx ou un serveur l'écrirait), échappée en JSON.
 
-    Contrôle non exhaustif : une clé renvoyée en base64, en majuscules ou autrement
-    transformée n'est pas détectée (#82 ne doit pas le présenter comme complet)."""
+    `_contient_secret` les compare en plus sans casse et après décodage `%xx` / `+`.
+    Contrôle non exhaustif : une clé renvoyée en base64 ou autrement transformée n'est pas
+    détectée (limite documentée dans architecture-reference §11.3)."""
     encodee_httpx = str(httpx.URL("https://x/", params={parametre: secret}).query, "ascii")
     return {
         secret,
@@ -79,6 +81,22 @@ def _formes_du_secret(secret: str, parametre: str) -> set[str]:
         json.dumps(secret)[1:-1],
         json.dumps(secret).replace("/", "\\/")[1:-1],
     }
+
+
+def _contient_secret(secret: str, parametre: str, *textes: str | bytes) -> bool:
+    """La clé, sous une de ses formes, figure-t-elle dans un des textes ? Comparaison sans
+    casse, sur le texte tel quel et décodé (`%2d` minuscule, `+`). Les octets sont lus en
+    latin-1 : une clé ASCII s'y retrouve quel que soit l'encodage réel du corps."""
+    brutes = _formes_du_secret(secret, parametre)
+    # Une clé non ASCII écrite en UTF-8 dans le corps, vue à travers le décodage latin-1.
+    formes = {g.casefold() for f in brutes for g in (f, f.encode().decode("latin-1"))}
+    for texte in textes:
+        brut = texte.decode("latin-1") if isinstance(texte, bytes) else texte
+        for vue in (brut, unquote_plus(brut, encoding="latin-1")):
+            plie = vue.casefold()
+            if any(f in plie for f in formes):
+                return True
+    return False
 
 
 class _SansRequetesHttpx(logging.Filter):
@@ -287,6 +305,10 @@ class ProviderAdapter(ABC):
                 raise SecretError(f"{self.source.id} : variable {cle.variable_env} absente")
             if len(secret) < CLE_MIN:
                 raise SecretError(f"{self.source.id} : {cle.variable_env} trop courte")
+            if secret != secret.strip():
+                # Fréquent avec un .env mal formé : la clé partirait avec l'espace, et la
+                # recherche de la clé nue dans l'archive la manquerait.
+                raise SecretError(f"{self.source.id} : {cle.variable_env} bordée d'espaces")
             if cle.parametre in query:
                 raise SecretError(f"{self.source.id} : {cle.parametre} fourni hors de la clé")
         # url_base est sans requête (garanti par le registre) : rien n'est écrasé ici.
@@ -304,12 +326,10 @@ class ProviderAdapter(ABC):
             # L'exception porte l'URL réelle, clé comprise : on ne la propage pas.
             raise FetchError(f"{self.source.id} : {type(e).__name__}") from None
         masquee = str(httpx.URL(base, params={**query, **({cle.parametre: MASQUE} if cle else {})}))
-        if secret is not None:
-            formes = _formes_du_secret(secret, cle.parametre if cle else "")
-            if any(f in masquee for f in formes) or any(
-                f.encode() in response.content for f in formes
-            ):
-                raise SecretError(f"{self.source.id} : la clé apparaîtrait dans l'archive")
+        if secret is not None and _contient_secret(
+            secret, cle.parametre if cle else "", masquee, response.content
+        ):
+            raise SecretError(f"{self.source.id} : la clé apparaîtrait dans l'archive")
         return RawPayload(
             source_id=self.source.id,
             location_id=location.id,
@@ -318,6 +338,65 @@ class ProviderAdapter(ABC):
             http_status=response.status_code,
             body=response.content,
         )
+
+
+def check_archivable(
+    payload: RawPayload, registre: Registre, env: Mapping[str, str] = os.environ
+) -> None:
+    """Garde à l'écriture de l'archive brute (#39), indépendante de l'adaptateur qui a produit
+    le payload : `SecretError` si l'archiver pourrait y figer une clé.
+
+    - l'URL est en HTTPS, sans identifiants (même vides) ni fragment ;
+    - tout paramètre d'authentification déclaré au registre (nom comparé sans casse, plus
+      strict que le masquage par nom exact) vaut `MASQUE` ; celui de la source y figure une
+      seule fois, masqué ; aucun n'apparaît en paramètre de chemin (`;appid=`) ;
+    - aucune clé présente dans `env` n'apparaît dans l'URL ni dans le corps
+      (`_contient_secret`, non exhaustif). Ce contrôle-là dépend de `env` : sans les
+      variables de clé il ne voit rien, alors que les précédents s'appliquent toujours.
+
+    Les messages ne contiennent jamais la clé ni l'URL."""
+    try:
+        source = registre.source(payload.source_id)
+    except KeyError:
+        raise SecretError(f"{payload.source_id} : source inconnue du registre") from None
+    try:
+        url = httpx.URL(payload.url)
+        autorite = urlsplit(payload.url).netloc
+    except (httpx.InvalidURL, ValueError):
+        raise SecretError(f"{source.id} : URL archivée illisible") from None
+    if url.scheme != "https" or "@" in autorite or url.fragment:
+        raise SecretError(f"{source.id} : URL archivée non HTTPS, avec identifiants ou fragment")
+
+    # Découpage plus large que celui de httpx (`;` aussi) : un paramètre caché derrière un
+    # séparateur exotique est contrôlé quand même, sans dépendre de la clé dans `env`.
+    paires = [
+        (unquote_plus(nom), unquote_plus(valeur))
+        for morceau in re.split(r"[&;]", url.query.decode("ascii"))
+        if morceau
+        for nom, _, valeur in [morceau.partition("=")]
+    ]
+    cles = [f.cle for f in registre.fournisseurs.values() if f.cle is not None]
+    noms = {c.parametre.casefold() for c in cles}
+    for nom, valeur in paires:
+        if nom.casefold() in noms and valeur != MASQUE:
+            raise SecretError(f"{source.id} : paramètre {nom!r} non masqué")
+    chemin = unquote_plus(url.path).casefold()
+    for nom in noms:
+        if re.search(rf"[;&]{re.escape(nom)}=", chemin):
+            raise SecretError(f"{source.id} : paramètre {nom!r} dans le chemin")
+    propre = source.fournisseur.cle
+    if propre is not None:
+        nom_propre = propre.parametre.casefold()
+        valeurs = [v for n, v in paires if n.casefold() == nom_propre]
+        if valeurs != [MASQUE]:
+            raise SecretError(f"{source.id} : {propre.parametre} absent, dupliqué ou non masqué")
+
+    for c in cles:
+        secret = (env.get(c.variable_env) or "").strip()  # on cherche la clé nue
+        if len(secret) < CLE_MIN:
+            continue  # clé absente ici : rien à chercher ; trop courte : `_get` l'a refusée
+        if _contient_secret(secret, c.parametre, payload.url, payload.body):
+            raise SecretError(f"{source.id} : la clé {c.variable_env} apparaîtrait dans l'archive")
 
 
 def make_client(timeout_s: float = 30.0) -> httpx.Client:

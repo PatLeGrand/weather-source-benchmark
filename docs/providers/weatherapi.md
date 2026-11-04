@@ -60,4 +60,4 @@ Résolution spatiale : « 1 to 11 km resolution » (modèles globaux et haute r�
 - `wind_kph` est décrit comme une vitesse « maximum » : ne pas le comparer à la moyenne 10 min avant d'avoir tranché (voir Variables MVP).
 - `precip_mm` et `gust_kph` n'ont pas de fenêtre documentée : `semantique: inconnue`, `statut: a_confirmer`, donc non comparés (voir Sémantique de `precip_mm`).
 - Pas d'heure de run : horodater soi-même la collecte en UTC (voir Temps). Le plan gratuit plafonne à 3 jours ; le comportement de `days` > 3 n'est pas documenté (voir Horizon).
-- La clé passe dans l'URL (`key=`) : la masquer dans les logs et dans l'archive brute (voir Accès).
+- La clé passe dans l'URL (`key=`) : masquée (`key=***`) dans les logs et l'archive brute par le contrat commun (#82). Appeler en HTTPS seulement, même si HTTP est accepté.
