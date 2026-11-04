@@ -56,3 +56,12 @@ Sans `DATABASE_URL`, les tests de base de données sont sautés en local mais to
 (Postgres de service, migrations appliquées comme `make migrate`) : un « vert local » ne
 garantit pas une CI verte. Pour les lancer en local : Postgres, `DATABASE_URL`, `make migrate`.
 Hooks locaux, optionnels mais conseillés : `uv run pre-commit install`.
+
+## Environnement Docker
+- Première fois : `cp .env.example .env` (clés fournisseurs, identifiants et port de la base).
+- Démarrer : `make up` (Postgres 16, volume `pgdata`, `127.0.0.1:5432`) ; `make down` l'arrête.
+  `docker compose down -v` détruit les données de développement.
+- Tests dans le conteneur (migrations au démarrage, tests `db` inclus) : `make app-test`.
+  Autre commande : `docker compose run --rm app uv run wsb --help`.
+- Tests depuis l'hôte contre cette base : `export UV_ENV_FILE=.env`, `make migrate`, `make test`.
+- Port 5432 pris : `WSB_DB_PORT` et `DATABASE_URL` à ajuster dans `.env`.
