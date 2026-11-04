@@ -39,6 +39,10 @@ on y ajoute le numéro de l'**issue**, `(#23)`.
    à jour le gestionnaire, prévenir l'autre personne, vérifier les journaux d'usage du
    fournisseur. La retirer du fichier ou du commit ne suffit pas (l'historique et les clones la
    gardent) : seule la révocation compte, et on ne réécrit pas l'historique de `develop`/`main`.
+4. Le hook `gitleaks` (pre-commit) et la CI bloquent un secret. Vraie clé : la retirer du commit
+   et, si elle a été poussée, appliquer le point 3. Faux positif : dans les tests, utiliser une clé
+   factice qui n'a pas la forme d'une vraie (`cle-factice-owm`, pas 32 caractères hexadécimaux) ;
+   sinon, en dernier recours, ajouter son empreinte dans `.gitleaksignore` avec un commentaire.
 
 ## Tests et lint
 ```bash

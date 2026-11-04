@@ -11,7 +11,7 @@ def database_url() -> str:
     if not url:
         raise RuntimeError(
             "Variable d'environnement DATABASE_URL absente : "
-            "copier .env.example et l'exporter (ex. postgresql+psycopg://user:pass@hote:5432/base)."
+            "copier .env.example et l'exporter (ex. postgresql+psycopg://<utilisateur>:<mot_de_passe>@hote:5432/base)."
         )
     return url
 
