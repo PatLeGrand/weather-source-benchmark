@@ -138,7 +138,7 @@ class Fournisseur(_Strict):
     cle: Cle | None
     quota: Quota
     licence: Licence
-    source_heure_run: Literal["reponse", "meta_json", "aucune"]
+    source_heure_run: Literal["reponse", "meta_json", "parametre_requete", "aucune"]
     fiche: str
     note: str | None = None
     parametres: Parametres = {}

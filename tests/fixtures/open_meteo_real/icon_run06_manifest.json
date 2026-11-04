@@ -1,0 +1,10 @@
+[
+  {
+    "model": "icon_global",
+    "url": "https://single-runs-api.open-meteo.com/v1/forecast?latitude=45.5017&longitude=-73.5673&models=icon_global&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&run=2026-11-03T06%3A00&forecast_hours=120",
+    "http_status": 200,
+    "fetched_at": "2026-11-04T16:45:56.188165+00:00",
+    "bytes": 6469,
+    "hours": 120
+  }
+]

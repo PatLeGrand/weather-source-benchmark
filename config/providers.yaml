@@ -12,7 +12,7 @@
 #   cle                 null = sans clé. Sinon `variable_env` (nom, JAMAIS la valeur) et
 #                       `parametre` (nom du paramètre d'URL qui porte la clé, à masquer : #82).
 #   quota               limites publiées ; absentes = non documentées.
-#   source_heure_run    reponse | meta_json | aucune (→ horodater la collecte nous-mêmes).
+#   source_heure_run    reponse | meta_json | parametre_requete | aucune (→ horodater la collecte nous-mêmes).
 #   modele_sous_jacent  identifiant du modèle numérique, partagé entre fournisseurs qui
 #                       servent le même modèle (non indépendants, architecture §1.2-B) ;
 #                       null = inconnu ou mélange propriétaire.
@@ -36,7 +36,7 @@ fournisseurs:
 
   open-meteo:
     nom: Open-Meteo
-    url_base: https://api.open-meteo.com/v1/forecast
+    url_base: https://single-runs-api.open-meteo.com/v1/forecast
     cle: null
     quota: {par_minute: 600, par_heure: 5000, par_jour: 10000, par_mois: 300000}
     licence:
@@ -46,11 +46,12 @@ fournisseurs:
       stockage: non_documente
       redistribution: autorisee
       note: licences amont NOAA et CMC propres, DWD et ECMWF en CC-BY
-    source_heure_run: meta_json
+    source_heure_run: parametre_requete
     fiche: docs/providers/open-meteo.md
-    parametres: {wind_speed_unit: ms, timezone: GMT, timeformat: unixtime}
-    # Constaté le 2026-11-04 (Montréal) : les 8 variables sont servies, non nulles jusqu'à
-    # l'échéance maximale, par chacun des 7 modèles ci-dessous.
+    parametres: {wind_speed_unit: ms, temperature_unit: celsius, precipitation_unit: mm, timezone: GMT, timeformat: unixtime}
+    # Constat historique Forecast live (Montréal, 2026-11-04) : 8 variables servies.
+    # Single Runs a des limites par cycle et des nulls structurels : voir fiche et
+    # adaptateur (cycles intermédiaires ICON/IFS, rafale IFS025 bornée ci-dessous).
     variables:
       temperature_2m:       {champ: hourly.temperature_2m, unite_source: degC, semantique: instant, statut: confirme}
       relative_humidity_2m: {champ: hourly.relative_humidity_2m, unite_source: percent, semantique: instant, statut: confirme}
@@ -100,6 +101,10 @@ fournisseurs:
         pas: [{jusqu_a_h: 48, pas_h: 1}]
         cadence_snapshot_h: 6
       ecmwf_ifs025:
+        variables:
+          wind_gusts_10m: {champ: hourly.wind_gusts_10m, unite_source: m/s, semantique: max_heure_precedente,
+                          statut: confirme, echeance_max_h: 90,
+                          note: "Single Runs constaté 2026-11-04 : nulls intérieurs après 90 h ; non comparé au-delà (fixture contractuelle)"}
         nom: ECMWF IFS 0,25°
         modele_sous_jacent: ecmwf-ifs
         parametres: {models: ecmwf_ifs025}
