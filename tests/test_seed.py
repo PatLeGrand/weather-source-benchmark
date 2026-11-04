@@ -12,7 +12,8 @@ from wsb.seed import SeedError, seed
 
 pytestmark = pytest.mark.db
 
-TABLES = schema.metadata.sorted_tables
+# Tables du référentiel (#38) : celles qui portent `active`.
+TABLES = [t for t in schema.metadata.sorted_tables if "active" in t.c]
 
 
 def _etat(conn: Connection) -> dict[str, list[dict[str, Any]]]:

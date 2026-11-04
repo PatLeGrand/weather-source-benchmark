@@ -6,13 +6,16 @@ disparaît de la config n'est jamais supprimée (des mesures peuvent la référe
 """
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
     Date,
+    DateTime,
     Double,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     MetaData,
     SmallInteger,
@@ -20,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    func,
     true,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -41,7 +45,11 @@ APPARIEMENTS = ("valid_time", "fenetre")
 ZONE_TYPES = ("ville", "bassin", "region")
 ABRIS = ("ventile", "non_ventile", "aucun")
 DROITS = ("autorisee", "limitee", "interdite", "non_documente")
-SOURCES_HEURE_RUN = ("reponse", "meta_json", "aucune")
+SOURCES_HEURE_RUN = ("reponse", "meta_json", "parametre_requete", "aucune")
+
+_SLUG = "[a-z0-9]+([-_][a-z0-9]+)*"
+# Source d'un payload brut : « fournisseur/modèle » ou « station:<id> ».
+SOURCE_RE = f"^({_SLUG}/{_SLUG}|station:{_SLUG})$"
 
 
 def _in(col: str, values: tuple[str, ...]) -> str:
@@ -194,4 +202,37 @@ provider_models = Table(
     UniqueConstraint("provider_id", "code"),
     CheckConstraint("max_lead_h > 0", name="max_lead_h"),
     CheckConstraint("snapshot_every_h > 0", name="snapshot_every_h"),
+)
+
+
+# Archive brute (#39) : append-only. Un trigger refuse UPDATE, DELETE et TRUNCATE, et le rôle
+# applicatif `wsb_app` n'a que SELECT et INSERT (migration 0002). Le corps est dans un blob
+# gzip sous WSB_RAW_DIR, à `blob_path` ; la table en garde les métadonnées.
+raw_payloads = Table(
+    "raw_payloads",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("sha256", Text, nullable=False, unique=True),
+    Column("hash_version", SmallInteger, nullable=False),
+    # « fournisseur/modèle » du registre, ou « station:<id> ».
+    Column("source", Text, nullable=False),
+    Column("location", Text),  # code de location (fournisseurs) ; NULL pour la station
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    Column("ingested_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("url", Text, nullable=False),  # clé masquée
+    Column("http_status", SmallInteger, nullable=False),
+    Column("body_bytes", Integer, nullable=False),
+    # sha256 du corps brut (non compressé) : intégrité du blob. Différent de `sha256`, qui
+    # identifie le contenu pour le dédoublonnage selon les règles de chaque producteur.
+    Column("body_sha256", Text, nullable=False),
+    Column("blob_path", Text, nullable=False, unique=True),
+    # Non NULL : archivé mais ignoré par la normalisation (docs/collecte.md).
+    Column("quarantine_reason", Text),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
+    CheckConstraint("body_sha256 ~ '^[0-9a-f]{64}$'", name="body_sha256"),
+    CheckConstraint("hash_version > 0", name="hash_version"),
+    CheckConstraint(f"source ~ '{SOURCE_RE}'", name="source"),
+    CheckConstraint("http_status BETWEEN 100 AND 599", name="http_status"),
+    CheckConstraint("body_bytes >= 0", name="body_bytes"),
+    Index(None, "source", "fetched_at"),
 )

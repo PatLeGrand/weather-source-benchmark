@@ -91,14 +91,14 @@ et #45 (endpoint d'ingestion).
   - `{station_id, hash_version, records: [{id, received_at, clock_synced, monotonic_ns,
     boot_id, method, path, query, body}]}`.
 - **Insertion** append-only dans `raw_payloads`, avec `ON CONFLICT (sha256) DO NOTHING`
-  (correspondance proposée à #39) :
+  (table créée par #39, `wsb.archive`) :
   - `sha256` = hash recalculé par le VPS (égal à `id` dans le cas normal) ;
   - `source = station:<station_id>` ;
   - `fetched_at = received_at` ;
   - `url = path?query` masquée ;
   - `http_status = 200` (la réponse du collecteur à la console) ;
   - le blob gzip contient l'enregistrement complet ;
-  - **colonnes à ajouter dans #39**, fixées à l'insertion et jamais mises à jour :
+  - colonnes fixées à l'insertion et jamais mises à jour (#39) :
     `ingested_at`, et `quarantine_reason` (nulle dans le cas normal).
 - **Rien n'est jeté.** Un enregistrement dont le hash ne correspond pas, ou qui est
   invalide, est quand même archivé, avec `quarantine_reason` renseignée. Pour un
