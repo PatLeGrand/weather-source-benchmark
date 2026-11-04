@@ -1,10 +1,11 @@
 """Environnement Alembic : l'URL de la base est lue dans DATABASE_URL."""
 
-import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import pool
+
+from wsb.db import create_engine_utc, database_url
 
 config = context.config
 
@@ -15,19 +16,9 @@ if config.config_file_name is not None:
 target_metadata = None
 
 
-def _url() -> str:
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        raise RuntimeError(
-            "Variable d'environnement DATABASE_URL absente : "
-            "copier .env.example et l'exporter (ex. postgresql+psycopg://user:pass@hote:5432/base)."
-        )
-    return url
-
-
 def run_migrations_offline() -> None:
     context.configure(
-        url=_url(),
+        url=database_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -37,7 +28,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    engine = create_engine(_url(), poolclass=pool.NullPool)
+    engine = create_engine_utc(poolclass=pool.NullPool)
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
