@@ -13,12 +13,14 @@ from wsb.providers.base import (
     missing_adapters,
     register,
 )
+from wsb.providers.geomet import GeoMetAdapter
 from wsb.providers.open_meteo import OpenMeteoAdapter
 from wsb.providers.openweathermap import OpenWeatherMapAdapter
 
 __all__ = [
     "FetchError",
     "ForecastPoint",
+    "GeoMetAdapter",
     "Location",
     "OpenMeteoAdapter",
     "OpenWeatherMapAdapter",
@@ -31,5 +33,3 @@ __all__ = [
     "missing_adapters",
     "register",
 ]
-
-from wsb.providers import geomet as geomet

@@ -108,6 +108,7 @@ class GeoMetAdapter(ProviderAdapter):
         ):
             raise PayloadError("échéance GEM invalide")
         units = {"degC": "°C", "percent": "%", "Pa": "Pa", "m/s": "m/s", "deg": "°", "mm": "mm"}
-        if not props["title_en"].endswith(f"[{units[variable.unite_source]}]"):
+        title = props.get("title_en")
+        if not isinstance(title, str) or not title.endswith(f"[{units[variable.unite_source]}]"):
             raise PayloadError("unité WMS inattendue")
         return [self.point(payload, code, run, valid, props["value"])]

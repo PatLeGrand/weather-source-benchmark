@@ -27,6 +27,9 @@ def test_archive() -> None:
         adapter = GeoMetAdapter(load_registry().source(raw.source_id), client)
         points = adapter.parse(raw)
         assert points[0].issued_at == datetime.fromisoformat("2026-11-11T06:00:00+00:00")
+        assert points[0].variable == "temperature_2m"
+        assert points[0].unite_source == "degC"
+        assert points[0].valid_time == datetime.fromisoformat("2026-11-11T18:00:00+00:00")
         assert points[0].value == pytest.approx(5.8925109)
         for value in (None, True, "5", float("nan"), float("inf")):
             data = json.loads(raw.body)
@@ -75,6 +78,27 @@ def test_invalid_metadata(field: str) -> None:
     meta = json.loads((folder / "provenance.json").read_text())
     data = json.loads((folder / "rdps.json").read_bytes())
     data["features"][0]["properties"][field] = "invalid"
+    raw = RawPayload(
+        source_id="environnement-canada/rdps",
+        location_id="montreal",
+        fetched_at=datetime.fromisoformat(meta["fetched_at"]),
+        url=meta["url"],
+        http_status=200,
+        body=json.dumps(data).encode(),
+    )
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client,
+        pytest.raises(PayloadError),
+    ):
+        GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
+
+
+@pytest.mark.parametrize("title", [None, 42, True, [], {}])
+def test_title_type(title: object) -> None:
+    folder = Path("tests/fixtures/geomet")
+    meta = json.loads((folder / "provenance.json").read_text())
+    data = json.loads((folder / "rdps.json").read_bytes())
+    data["features"][0]["properties"]["title_en"] = title
     raw = RawPayload(
         source_id="environnement-canada/rdps",
         location_id="montreal",
