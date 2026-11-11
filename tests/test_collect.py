@@ -140,6 +140,20 @@ def test_quota_atteint_sans_appel(base: Connection) -> None:
     assert {k for k, _, _ in incidents(base)} == {"quota"}
 
 
+def test_panne_reseau_compte_chaque_tentative(base: Connection) -> None:
+    def coupe(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("réseau coupé", request=request)
+
+    http = httpx.Client(transport=httpx.MockTransport(coupe))
+    bilan = lancer(base, http)
+    assert bilan.incidents == 2
+    assert appels(base) == 6
+    assert {(k, m) for k, m, _ in incidents(base)} == {
+        ("fetch_error", "open-meteo/ecmwf_ifs025 : ConnectError"),
+        ("fetch_error", "open-meteo/gfs_global : ConnectError"),
+    }
+
+
 def test_secret_error_sans_retry(base: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_: object, **__: object) -> bool:
         raise SecretError("clé détectée")
@@ -148,6 +162,7 @@ def test_secret_error_sans_retry(base: Connection, monkeypatch: pytest.MonkeyPat
     http, vus = client()
     bilan = lancer(base, http)
     assert len(vus) == 2
+    assert appels(base) == 2
     assert bilan.incidents == 2
     assert {(k, m) for k, m, _ in incidents(base)} == {("secret", "clé détectée")}
 
@@ -160,6 +175,7 @@ def test_erreur_inattendue_ne_garde_que_le_type(
 
     monkeypatch.setattr("wsb.collect.archiver_payload", casse)
     bilan = lancer(base, client()[0])
+    assert appels(base) == 2
     assert bilan.incidents == 2
     assert {(k, m) for k, m, _ in incidents(base)} == {("erreur", "KeyError")}
 

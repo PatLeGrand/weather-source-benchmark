@@ -97,21 +97,10 @@ def _tenter(
     now: Callable[[], datetime],
     bilan: Bilan,
 ) -> None:
-    quota = source.fournisseur.quota.par_jour
-    minuit = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    with _transaction(db) as conn:
-        appels = conn.execute(
-            select(func.count())
-            .select_from(provider_calls)
-            .where(
-                provider_calls.c.provider_id == provider_id, provider_calls.c.called_at >= minuit
-            )
-        ).scalar_one()
-    if quota is not None and appels >= quota:
-        raise _QuotaError(f"{source.fournisseur_id} : quota journalier atteint")
     erreur: _HttpError | None = None
+    payloads = adapter_for(source, http, now=now).fetch(lieu)
     with _transaction(db) as conn:
-        for payload in adapter_for(source, http, now=now).fetch(lieu):
+        for payload in payloads:
             if archiver_payload(conn, payload, registre):
                 bilan.nouveaux += 1
             else:
@@ -150,9 +139,22 @@ def collecter(
         if s.fournisseur_id in ids and s.fournisseur_id not in bilan.sans_adaptateur
     ]
     courant = 0
+    quota: int | None = None
 
     def compter(_: httpx.Request) -> None:
         with _transaction(db) as conn:
+            if quota is not None:
+                minuit = now().replace(hour=0, minute=0, second=0, microsecond=0)
+                appels = conn.execute(
+                    select(func.count())
+                    .select_from(provider_calls)
+                    .where(
+                        provider_calls.c.provider_id == courant,
+                        provider_calls.c.called_at >= minuit,
+                    )
+                ).scalar_one()
+                if appels >= quota:
+                    raise _QuotaError(f"fournisseur {courant} : quota journalier atteint")
             conn.execute(insert(provider_calls).values(provider_id=courant, called_at=now()))
 
     http = client or make_client()
@@ -160,6 +162,7 @@ def collecter(
     try:
         for source in sources:
             courant = ids[source.fournisseur_id]
+            quota = source.fournisseur.quota.par_jour
             for lieu in lieux:
                 point = Location(id=lieu.code, lat=lieu.lat, lon=lieu.lon)
                 debut_heure = now().replace(minute=0, second=0, microsecond=0)
