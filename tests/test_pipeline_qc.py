@@ -110,10 +110,19 @@ def test_saut_maximal_entre_mesures_consecutives(
     assert sauts[0].details["delta"] == pytest.approx(10.5)
 
 
-def test_ecart_circulaire() -> None:
+def test_ecart_circulaire(plages: dict[str, tuple[float, float]]) -> None:
     assert ecart_circulaire(355.0, 5.0) == pytest.approx(10.0)
     assert ecart_circulaire(5.0, 355.0) == pytest.approx(10.0)
     assert ecart_circulaire(0.0, 180.0) == pytest.approx(180.0)
+    # Direction circulaire dans evaluer_serie : aucun faux saut à 180°, mais 360° est HORS_PLAGE.
+    dirs = [
+        obs("wind_direction_10m", H, 350.0, oid=1, window=DIX_MIN),
+        obs("wind_direction_10m", H + HEURE, 170.0, oid=2, window=DIX_MIN),
+        obs("wind_direction_10m", H + 2 * HEURE, 360.0, oid=3, window=DIX_MIN),
+    ]
+    evs = evaluer_serie(dirs, plages=plages_depuis_config())
+    assert [e.observation_id for e in evs if e.flag == "SAUT"] == []
+    assert [e.observation_id for e in evs if e.flag == "HORS_PLAGE"] == [3]
 
 
 def test_valeur_figee_et_exemption_du_zero(plages: dict[str, tuple[float, float]]) -> None:
@@ -133,12 +142,19 @@ def test_valeur_figee_et_exemption_du_zero(plages: dict[str, tuple[float, float]
     ]
     assert [e for e in evaluer_serie(coupure, plages=plages) if e.flag == "VALEUR_FIGEE"] == []
 
-    # Pluie = 0 pendant 24h et vent = 0 pendant 10h : temps sec et calme légitimes.
+    # Pluie = 0 (24h), vent = 0 (10h) et rafale = 0 (10h) : temps sec et calme légitimes.
     sec = [obs("precipitation_1h", H + i * HEURE, 0.0, oid=i + 1, window=HEURE) for i in range(24)]
     calme = [
         obs("wind_speed_10m", H + i * HEURE, 0.0, oid=100 + i, window=DIX_MIN) for i in range(10)
     ]
-    assert [e for e in evaluer_serie(sec + calme, plages=plages) if e.flag == "VALEUR_FIGEE"] == []
+    rafale_nulle = [
+        obs("wind_gusts_10m", H + i * HEURE, 0.0, oid=200 + i, window=HEURE) for i in range(10)
+    ]
+    assert [
+        e
+        for e in evaluer_serie(sec + calme + rafale_nulle, plages=plages)
+        if e.flag == "VALEUR_FIGEE"
+    ] == []
 
     # Pluie non nulle constante pendant 12h : capteur bloqué → VALEUR_FIGEE.
     pluie_bloquee = [
@@ -150,9 +166,13 @@ def test_valeur_figee_et_exemption_du_zero(plages: dict[str, tuple[float, float]
 
 def test_trou_de_donnees(plages: dict[str, tuple[float, float]]) -> None:
     # Mesures à H et H+4h → 3 heures manquantes (H+1h, H+2h, H+3h).
+    # Puis H+4h et H+6h → 1 heure manquante (window_start == window_end == H+5h).
+    # Un écart sub-2h (ex. 1h30) ne crée pas de fenêtre inversée.
     serie = [
         obs("pressure_msl", H, 1013.0, oid=1),
         obs("pressure_msl", H + 4 * HEURE, 1012.0, oid=2),
+        obs("pressure_msl", H + 6 * HEURE, 1011.0, oid=3),
+        obs("pressure_msl", H + 7 * HEURE + timedelta(minutes=30), 1011.0, oid=4),
     ]
     trous = [e for e in evaluer_serie(serie, plages=plages) if e.flag == "TROU"]
     assert trous == [
@@ -163,7 +183,15 @@ def test_trou_de_donnees(plages: dict[str, tuple[float, float]]) -> None:
             window_end=H + 3 * HEURE,
             flag="TROU",
             details={"heures_manquantes": 3},
-        )
+        ),
+        EvenementQC(
+            variable="pressure_msl",
+            observation_id=None,
+            window_start=H + 5 * HEURE,
+            window_end=H + 5 * HEURE,
+            flag="TROU",
+            details={"heures_manquantes": 1},
+        ),
     ]
 
 
@@ -194,6 +222,14 @@ def test_precip_solide_possible_froid_et_gel_72h(
         obs("precipitation_1h", H, 0.5, oid=22, window=HEURE),
     ]
     assert [e for e in evaluer_serie(s3, plages=plages) if e.flag == "PRECIP_SOLIDE_POSSIBLE"] == []
+
+    # Cas 4 : température aberrante HORS_PLAGE (-80 °C) ne déclenche pas un faux gel sur 72h.
+    s4 = [
+        obs("temperature_2m", H - 10 * HEURE, -80.0, oid=30, flags=("HORS_PLAGE",)),
+        obs("temperature_2m", H, 18.0, oid=31),
+        obs("precipitation_1h", H, 1.0, oid=32, window=HEURE),
+    ]
+    assert [e for e in evaluer_serie(s4, plages=plages) if e.flag == "PRECIP_SOLIDE_POSSIBLE"] == []
 
 
 def test_observation_valide_distingue_exclu_et_informatif() -> None:

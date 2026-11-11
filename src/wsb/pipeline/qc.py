@@ -130,10 +130,16 @@ def _fenetre_obs(obs: ObservationQC) -> tuple[datetime, datetime]:
     return obs.valid_time, obs.valid_time
 
 
+def _bornes_plage(p: Plage | tuple[float, float]) -> tuple[float, float]:
+    if isinstance(p, Plage):
+        return p.min, p.max
+    return p
+
+
 def evaluer_serie(
     obs_list: Sequence[ObservationQC],
     *,
-    plages: Mapping[str, tuple[float, float]],
+    plages: Mapping[str, Plage | tuple[float, float]],
     circulaires: frozenset[str] = frozenset({"wind_direction_10m"}),
 ) -> list[EvenementQC]:
     """Évalue tous les contrôles QC niveau 1 sur une série d'observations d'une station."""
@@ -144,11 +150,17 @@ def evaluer_serie(
         liste.sort(key=lambda o: o.valid_time)
 
     evenements: list[EvenementQC] = []
-    temperatures = par_var.get("temperature_2m", [])
+    t_plage = _bornes_plage(plages["temperature_2m"]) if "temperature_2m" in plages else None
+    temperatures = [
+        t
+        for t in par_var.get("temperature_2m", [])
+        if "HORS_PLAGE" not in t.qc_flags
+        and (t_plage is None or not hors_plage(t.value, t_plage[0], t_plage[1]))
+    ]
     temp_temps = [t.valid_time for t in temperatures]
 
     for code, serie in sorted(par_var.items()):
-        min_v, max_v = plages[code]
+        min_v, max_v = _bornes_plage(plages[code])
         est_circ = code in circulaires
         saut_max = SAUT_MAX_1H.get(code)
         fige_n, zero_exempt = FIGE_CONFIG.get(code, (6, False))
@@ -176,8 +188,8 @@ def evaluer_serie(
                 prec = serie[i - 1]
                 dt = obs.valid_time - prec.valid_time
 
-                # 2. Trou de données (écart > 1h entre deux mesures successives)
-                if dt > HEURE:
+                # 2. Trou de données (au moins une heure entière manquante entre deux mesures)
+                if dt >= 2 * HEURE:
                     heures_manquantes = int(dt // HEURE) - 1
                     evenements.append(
                         EvenementQC(
@@ -222,9 +234,6 @@ def evaluer_serie(
                 )
                 if not meme_valeur:
                     run_debut = i
-            else:
-                if zero_exempt and obs.value == 0.0:
-                    run_debut = 1
 
             longueur_run = i - run_debut + 1
             if not (zero_exempt and obs.value == 0.0) and longueur_run >= fige_n:
@@ -410,8 +419,8 @@ def controler_station(conn: Connection, station_id: int, code_station: str) -> i
                 }
             )
 
-    if a_inserer:
-        conn.execute(insert(qc_events).values(a_inserer))
+    for k in range(0, len(a_inserer), 2000):
+        conn.execute(insert(qc_events).values(a_inserer[k : k + 2000]))
     return len(a_inserer)
 
 
