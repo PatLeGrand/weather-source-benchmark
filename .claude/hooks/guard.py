@@ -7,7 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 
-ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR", Path(__file__).resolve().parents[2])).resolve()
+ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]).resolve()
 
 
 def protected(value: str, *, ancestors: bool = False) -> bool:
@@ -44,6 +44,7 @@ def main() -> None:
         # Ne pas résoudre un chemin avec un cwd ou une expansion inconnus.
         blocked = blocked or bool(re.search(r"(?:^|[;&|()\n])\s*(?:cd|pushd|popd)\b|[$`]", command))
         if re.search(r"\b(rm|rmdir|mv|rsync|chmod|chown)\b|-(?:delete|exec|execdir)\b", command):
+            blocked = blocked or bool(re.search(r"[*?\[\]{}]", command))
             blocked = blocked or any(
                 protected(token, ancestors=True) for token in tokens if not token.startswith("-")
             )
