@@ -1,31 +1,34 @@
 # Infrastructure VPS (#64)
 
-Cible : OVHcloud VPS-1 (Debian 12 ou Ubuntu 22.04+), décision dans [vps.md](vps.md). Tout est en UTC.
-Les fichiers sont dans `deploy/vps/` ; les scripts s'exécutent **sur le VPS**, jamais sur un poste local.
+VPS validé le 2026-11-11 : `169.58.142.183`, Ubuntu 24.04, compte sudo `ubuntu` par clé.
+Les scripts de `deploy/vps/` s'exécutent **sur le VPS**. L'hôte et PostgreSQL utilisent UTC.
 
-## Ce que fait `provision.sh`
-- Utilisateur non-root `wsb` (sudo sans mot de passe), connexion **par clé SSH seulement** ;
-  `root` et le mot de passe SSH sont refusés (`/etc/ssh/sshd_config.d/00-wsb.conf`).
-- Pare-feu `ufw` : entrant refusé sauf 22, 80, 443. `fail2ban` sur `sshd` (5 essais / 10 min → 1 h).
-- Fuseau UTC et NTP (`chrony`).
-- Docker + Compose (dépôt officiel) ; Postgres 16 (`compose.yaml`) sur le volume Docker dédié
-  `wsb_pgdata`, lié à `127.0.0.1:5432` seulement (Docker contourne `ufw` : ne jamais publier ce port).
-- Secrets : `/opt/wsb/.env` (0600) est généré sur le VPS avec un mot de passe aléatoire ; rien n'est
-  dans le dépôt. Le ranger aussi dans le gestionnaire de mots de passe.
+## Configuration
+- SSH par clé seulement, root refusé ; UFW autorise TCP 22/80/443 et fail2ban protège SSH.
+- NTP : `systemd-timesyncd`. Docker/Compose officiels ; PostgreSQL 16.15 épinglé par digest,
+  lié à `127.0.0.1:5432`, journaux bornés et volume externe `wsb_pgdata` dédié (`down -v` le conserve).
+- Secrets dans `/etc/wsb/.env` (root:root, 0600 ; dossier 0700), hors dépôt. Les variables
+  `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` sont générées seulement sans base existante.
+  `OWM_API_KEY` et `WEATHERAPI_KEY` sont ajoutées par saisie privée, sans affichage. Sauvegarder les secrets
+  dans le gestionnaire de mots de passe ; les clés météo sont destinées aux futurs services applicatifs.
 
-## Procédure
-1. Commander le VPS (hors dépôt), noter l'IP, vérifier l'accès `ssh root@<ip>` ou l'utilisateur initial.
-2. Rassembler les clés publiques de PatLeGrand et devzr24 dans un fichier `cles.pub` (une par ligne).
-3. Copier `deploy/vps/` et `cles.pub` sur le VPS, puis :
-   `sudo WSB_ADMIN_USER=wsb WSB_SSH_KEYS_FILE=./cles.pub ./provision.sh`
-   (relançable sans danger ; les clés refusées ou absentes stoppent le script avant de toucher SSH).
-4. **Sans fermer la session**, ouvrir `ssh wsb@<ip>` dans un second terminal.
-5. Vérifier : `sudo ./check.sh` (code ≠ 0 si un contrôle échoue). Tester aussi de l'extérieur :
-   `nmap -Pn -p 22,80,443,5432 <ip>` doit montrer 5432 filtré.
+## Procédure et relance
+1. Tester une connexion par clé et `sudo -n true`. Rassembler les clés publiques des administrateurs
+   dans `cles.pub`. Les clés fournies sont ajoutées sans retirer les clés déjà installées.
+2. Copier tout `deploy/vps/` et `cles.pub` dans un dossier temporaire du VPS, puis exécuter :
+   `sudo WSB_ADMIN_USER=ubuntu WSB_SSH_KEYS_FILE=./cles.pub ./provision.sh`.
+3. Sans fermer la session, tester `ssh ubuntu@169.58.142.183`, puis `sudo ./check.sh` sur le VPS.
+   Depuis l'extérieur, vérifier que 5432 est inaccessible. Ne pas afficher `docker compose config`
+   sans `--quiet` : ses variables interpolées contiennent les secrets.
+4. Pour gérer la base : `sudo docker compose --env-file /etc/wsb/.env --project-directory /opt/wsb ps`.
+   Une base existante sans fichier de secrets provoque un arrêt : restaurer les secrets, jamais les régénérer.
+   Un ancien `/opt/wsb/.env` doit être migré vers `/etc/wsb/.env` avant la première relance.
 
-Astuce : `ssh -o IdentitiesOnly=yes -i <cle> wsb@<ip>` ; plus de 5 clés dans l'agent déclenchent fail2ban.
-
-## Limites
-- **Préparé, pas déployé** : aucun VPS n'a été utilisé ; la procédure reste à valider sur la vraie cible.
-- Hors périmètre : Caddy et l'API (voir `deploy/README.md`), sauvegardes (#66), cron (#65), alertes (#67).
-- Les rôles Postgres applicatifs (`wsb_app`) sont créés par les migrations ; `wsb` est le compte propriétaire.
+## Cloud-init et validation réelle
+Le correctif ciblé `configure-cloud-init.py` retire le module `bootcmd` seulement si les trois commandes
+fournisseur connues sont présentes (réactivation SSH root et `pkill` avant le lancement de SSH). Les autres
+modules restent actifs ; aucun reset ni rejeu du premier démarrage. Un redémarrage applique ce correctif.
+Vérifié : SSH/sudo, UFW/fail2ban, UTC/NTP, base saine, secrets inchangés à la relance, persistance après
+redémarrage du conteneur et du VPS, HTTP 200 des deux API météo. Cloud-init termine sans erreur ; il reste
+un avertissement fournisseur non bloquant sur `chpasswd.list`. La clé du second administrateur reste à ajouter.
+Hors périmètre : Caddy/API, cron (#65), sauvegardes (#66), alertes (#67). Le volume n'est pas une sauvegarde.

@@ -1,9 +1,9 @@
-# Postgres 16 de production (#64). Copié dans /opt/wsb par provision.sh ; secrets dans /opt/wsb/.env (hors dépôt).
-# Même image que le compose.yaml de développement. Le port reste sur 127.0.0.1 : Docker contourne ufw.
+# Postgres 16 de production (#64). Copié dans /opt/wsb par provision.sh ; secrets dans /etc/wsb/.env (hors dépôt).
+# Image vérifiée sur le VPS. Le port reste sur 127.0.0.1 : Docker contourne ufw.
 name: wsb
 services:
   db:
-    image: postgres:16.15-bookworm@sha256:e8a07d2c7579b038938cdba6c539e580e5001caf9ea203d397b5cc83e76bd938
+    image: postgres:16.15-bookworm@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9
     restart: unless-stopped
     command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
     environment:
@@ -22,6 +22,12 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   # Volume dédié à Postgres, créé par provision.sh et externe : `down -v` ne l'efface pas.
