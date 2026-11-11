@@ -71,9 +71,9 @@ def normaliser(
     if depuis is not None:
         _purger(conn, depuis)
     bilan = Bilan()
-    unites = dict(conn.execute(select(variables.c.code, variables.c.unit)).tuples())
-    ids_variables = dict(conn.execute(select(variables.c.code, variables.c.id)).tuples())
-    ids_lieux = dict(conn.execute(select(locations.c.code, locations.c.id)).tuples())
+    unites = dict(conn.execute(select(variables.c.code, variables.c.unit)).tuples().all())
+    ids_variables = dict(conn.execute(select(variables.c.code, variables.c.id)).tuples().all())
+    ids_lieux = dict(conn.execute(select(locations.c.code, locations.c.id)).tuples().all())
     ids_sources = {
         f"{p}/{m}": ident
         for p, m, ident in conn.execute(
