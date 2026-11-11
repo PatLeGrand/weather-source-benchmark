@@ -389,3 +389,39 @@ pairs = Table(
     CheckConstraint("(lead_time_hours IS NULL) = (lead_bin IS NULL)", name="lead"),
     Index(None, "variable_id", "valid_time"),
 )
+
+# Agrégats de métriques (#61) : recalculables depuis `pairs`, versionnés par `algorithm_version`.
+# Sans intervalle de confiance en Phase 1 : les colonnes `ci_low` et `ci_high` restent NULL
+# et aucune conclusion de classement ne peut en être tirée.
+metric_aggregates = Table(
+    "metric_aggregates",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("lead_bin", Text, primary_key=True),
+    Column("period_start", DateTime(timezone=True), primary_key=True),
+    Column("period_end", DateTime(timezone=True), primary_key=True),
+    Column("n", Integer, nullable=False),
+    Column("me", Double, nullable=False),
+    Column("mae", Double, nullable=False),
+    Column("rmse", Double, nullable=False),
+    Column("sigma", Double, nullable=False),
+    Column("mae_debiaisee", Double, nullable=False),
+    Column("ci_low", Double),
+    Column("ci_high", Double),
+    CheckConstraint(
+        "lead_bin IN (" + ", ".join(f"'{b}'" for b in LEAD_BINS) + ")", name="lead_bin"
+    ),
+    CheckConstraint("period_start <= period_end", name="period"),
+    CheckConstraint("n > 0", name="n"),
+    CheckConstraint(
+        "mae >= 0 AND rmse >= 0 AND sigma >= 0 AND mae_debiaisee >= 0",
+        name="non_negative",
+    ),
+    CheckConstraint(
+        "(ci_low IS NULL) = (ci_high IS NULL) AND (ci_low IS NULL OR ci_low <= ci_high)",
+        name="ci",
+    ),
+    Index(None, "variable_id", "period_start", "period_end"),
+)

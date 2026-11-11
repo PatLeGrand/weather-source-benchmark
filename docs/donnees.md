@@ -59,3 +59,12 @@ ramené dans [-180, 180[ pour la direction). `lead_bin` : `0-6`, `6-24`, `24-48`
 (borne basse incluse). Sans émission publiée, échéance et tranche restent NULL.
 `qc_ok` = aucun flag excluant (flags initiaux + `qc_events` `qc-1`), rafraîchi à chaque
 passage ; c'est la seule colonne mise à jour. Relancer ne crée aucun doublon.
+
+## Métriques MVP (#61)
+Le module `wsb.pipeline.metriques` (`algorithm_version = "metriques-1"`) agrège les paires
+QC-valides (`qc_ok = true`, hors snapshots sans `lead_bin`) dans la table dérivée
+`metric_aggregates` (migration `0007`) par `(provider_model_id, variable_id, lead_bin,
+period_start, period_end)` : `n`, `me`, `mae`, `rmse`, `sigma` (`ddof=0`) et `mae_debiaisee`.
+Les colonnes `ci_low` et `ci_high` sont prévues mais restent NULL en Phase 1 : aucune conclusion
+de classement n'est tirée sans intervalle de confiance.
+
