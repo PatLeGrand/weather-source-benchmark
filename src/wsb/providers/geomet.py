@@ -19,20 +19,23 @@ class GeoMetAdapter(ProviderAdapter):
 
     def _hours(self) -> list[int]:
         hours: list[int] = []
-        start = 0
+        previous = None
         for segment in self.source.modele.pas:
+            start = 0 if previous is None else previous + segment.pas_h
             hours.extend(range(start, segment.jusqu_a_h + 1, segment.pas_h))
-            start = segment.jusqu_a_h + segment.pas_h
+            previous = segment.jusqu_a_h
         return hours
 
     def fetch(self, location: Location) -> list[RawPayload]:
         # Marge prudente après la fin de publication observée : 5 h GDPS, 4 h sinon.
         limit = self._now() - timedelta(hours=5 if self.source.modele_id == "gdps" else 4)
+        if not self.source.modele.runs_utc:
+            raise PayloadError("cycles GEM absents")
         run = limit.replace(minute=0, second=0, microsecond=0)
         while run.hour not in (self.source.modele.runs_utc or []):
             run -= timedelta(hours=1)
         result = []
-        for variable in self.source.variables_connues.values():
+        for variable in self.source.variables.values():
             for hour in self._hours():
                 if variable.echeance_max_h is not None and hour > variable.echeance_max_h:
                     continue
@@ -98,8 +101,10 @@ class GeoMetAdapter(ProviderAdapter):
         hour = (valid - run).total_seconds() / 3600
         if run.minute or run.second or run.hour not in (self.source.modele.runs_utc or []):
             raise PayloadError("cycle GEM invalide")
-        if hour not in self._hours() or (
-            variable.echeance_max_h is not None and hour > variable.echeance_max_h
+        if (
+            hour not in self._hours()
+            or (variable.echeance_max_h is not None and hour > variable.echeance_max_h)
+            or (hour == 0 and variable.semantique == "somme_heure_precedente")
         ):
             raise PayloadError("échéance GEM invalide")
         units = {"degC": "°C", "percent": "%", "Pa": "Pa", "m/s": "m/s", "deg": "°", "mm": "mm"}
