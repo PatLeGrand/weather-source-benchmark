@@ -1,8 +1,7 @@
 # Plateforme de comparaison et sélection de sources météorologiques
-## Document d'architecture — v1.0 (validation humaine restante)
+## Document d'architecture — v1.0 (validée)
 
-> Statut : **v1.0 documentée ; validation humaine restante par les deux membres**.
-> Aucun accord, nom de signataire ou date de validation n’est attesté ici.
+> Statut : **v1.0 validée le 2026-11-11 (UTC) par Patrick et Zohra**.
 > Le développement est en cours ; la sortie MVP reste à démontrer.
 
 ---

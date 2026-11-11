@@ -1,7 +1,6 @@
 # Architecture v1.0 — résumé
 
-**Statut : validation humaine restante par les deux membres.** Aucun accord, nom de
-signataire ou date de validation n’est attesté ici.
+**Statut : v1.0 validée le 2026-11-11 (UTC) par Patrick et Zohra.**
 
 ## Principe et fournisseurs
 La station VEVOR YT60234 fournit les observations locales. Les prévisions sont

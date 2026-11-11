@@ -10,7 +10,7 @@ consécutifs à > 98 % de complétude) reste à démontrer.
 Quatre fournisseurs : **Open-Meteo (multi-modèles), OpenWeatherMap, WeatherAPI et
 Environnement Canada**. Le **Pi collecte la station seulement** ; le **VPS héberge
 PostgreSQL, la collecte des prévisions, le pipeline et l’API prévue**.
-Architecture v1.0 documentée ; validation humaine des deux membres restante.
+Architecture **v1.0 validée le 2026-11-11 (UTC) par Patrick et Zohra**.
 
 📄 [Architecture en une page](docs/architecture.md) · 🌦️ [Station météo et collecte](docs/station.md) · 🤝 [Contribuer](CONTRIBUTING.md)
 
