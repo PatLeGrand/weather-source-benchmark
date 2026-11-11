@@ -60,12 +60,18 @@ class Collecteur:
 
 
 @pytest.fixture
-def collecteur(tmp_path: Path) -> Iterator[Collecteur]:
+def collecteur(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Collecteur]:
     chemin = tmp_path / "tampon.db"
     tampon = Tampon(chemin)
     try:
         with construire_serveur(
-            "127.0.0.1", 0, tampon, "maison", SuiviHorloge(), "boot-test"
+            "127.0.0.1",
+            0,
+            tampon,
+            "maison",
+            SuiviHorloge(),
+            "boot-test",
+            relais_wu=getattr(request, "param", False),
         ) as serveur:
             thread = threading.Thread(target=lambda: serveur.serve_forever(poll_interval=0.01))
             thread.start()
@@ -131,6 +137,7 @@ def test_limite_corps_acceptee(collecteur: Collecteur) -> None:
     assert len(collecteur.lignes()[0][1]) == TAILLE_MAX
 
 
+@pytest.mark.parametrize("collecteur", [False, True], indirect=True)
 @pytest.mark.parametrize("erreur", [OSError("fixture-secret"), MasquageError("fixture-secret")])
 def test_echec_sans_success_ni_secret(
     collecteur: Collecteur,
@@ -208,5 +215,107 @@ def test_cli_aide() -> None:
     # Rich colore l'aide sur GitHub Actions (GITHUB_ACTIONS + TERM) : les codes ANSI coupent
     # les noms d'options.
     aide = re.sub(r"\x1b\[[0-9;]*m", "", resultat.output)
-    for option in ["--tampon", "--station-id", "--hote", "--port", "--synchronous"]:
+    for option in ["--tampon", "--station-id", "--hote", "--port", "--synchronous", "--relais-wu"]:
         assert option in aide
+
+
+@pytest.mark.parametrize("collecteur", [True], indirect=True)
+@pytest.mark.parametrize("methode", ["GET", "POST"])
+def test_relais_apres_flush(
+    collecteur: Collecteur,
+    methode: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from http.server import BaseHTTPRequestHandler
+
+    import httpx
+
+    caplog.set_level(logging.DEBUG)
+    termine = threading.Event()
+    flush = threading.Event()
+    original = BaseHTTPRequestHandler.end_headers
+    appels: list[httpx.Request] = []
+
+    def entetes(self: BaseHTTPRequestHandler) -> None:
+        original(self)
+        original_flush = self.wfile.flush
+
+        def vider() -> None:
+            original_flush()
+            flush.set()
+
+        self.wfile.flush = vider  # type: ignore[method-assign]
+
+    def transport(req: httpx.Request) -> httpx.Response:
+        assert flush.is_set()
+        assert collecteur.tampon.en_attente() == 1
+        appels.append(req)
+        termine.set()
+        return httpx.Response(200)
+
+    client = httpx.Client
+    monkeypatch.setattr(BaseHTTPRequestHandler, "end_headers", entetes)
+    monkeypatch.setattr(
+        "wsb.station.serveur.httpx.Client",
+        lambda **kw: client(transport=httpx.MockTransport(transport), **kw),
+    )
+    cible = CHEMIN + "?ID=TEST&PASSWORD=fixture-secret&x=%2a+%20"
+    assert collecteur.envoyer(cible, methode, b"tempf=71.9")[0] == 200
+    assert termine.wait(2)
+    assert len(appels) == 1
+    assert appels[0].method == methode
+    assert appels[0].url.host == "weatherstation.wunderground.com"
+    assert appels[0].url.query == cible.partition("?")[2].encode()
+    assert appels[0].content == b"tempf=71.9"
+    collecteur.serveur.server_close()
+    assert "fixture-secret" not in caplog.text
+
+
+def test_relais_desactive(collecteur: Collecteur, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interdit(**_: object) -> None:
+        pytest.fail("relais actif par défaut")
+
+    monkeypatch.setattr("wsb.station.serveur.httpx.Client", interdit)
+    assert collecteur.envoyer()[0] == 200
+
+
+@pytest.mark.parametrize("collecteur", [True], indirect=True)
+def test_relais_lent_et_echec(
+    collecteur: Collecteur, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import httpx
+
+    entre = threading.Event()
+    liberer = threading.Event()
+    fini = threading.Event()
+    appels = []
+    client = httpx.Client
+
+    def transport(req: httpx.Request) -> httpx.Response:
+        appels.append(req)
+        assert req.extensions["timeout"] == dict.fromkeys(["connect", "read", "write", "pool"], 3.0)
+        entre.set()
+        liberer.wait(2)
+        fini.set()
+        raise httpx.ReadTimeout("fixture-secret")
+
+    monkeypatch.setattr(
+        "wsb.station.serveur.httpx.Client",
+        lambda **kw: client(transport=httpx.MockTransport(transport), **kw),
+    )
+    try:
+        assert collecteur.envoyer()[0] == 200
+        assert entre.wait(2)
+        assert collecteur.envoyer(CIBLES[-1])[0] == 200
+        assert len(appels) == 1
+        assert "occupé" in caplog.text
+    finally:
+        liberer.set()
+    assert fini.wait(2)
+    for _ in range(100):
+        if "ReadTimeout" in caplog.text:
+            break
+        time.sleep(0.01)
+    assert "ReadTimeout" in caplog.text
+    assert "fixture-secret" not in caplog.text

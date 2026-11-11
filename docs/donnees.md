@@ -49,3 +49,13 @@ qu'une fois close (un envoi reçu à H + 45 min ou après) ; les envois sans hor
 synchronisée ou en quarantaine sont ignorés. Relancer ne crée aucun doublon.
 Pression : seule `pressure_msl` (champ `baromin`) existe ; la pression station n'est pas
 transmise par la console. Vent calme : pas de direction, un `qc_events` `CALME`.
+
+## Appariement (#60)
+`wsb pair` (module `wsb.pipeline.appariement`, `algorithm_version = "appariement-1"`) remplit
+la table dérivée `pairs` (migration `0006`) : chaque observation est appariée à toutes les
+prévisions de la location de sa station, même variable et même `valid_time` ; fenêtres égales
+en plus pour les variables appariées par fenêtre. `error` = prévision − observation (écart
+ramené dans [-180, 180[ pour la direction). `lead_bin` : `0-6`, `6-24`, `24-48`, `48-72`, `72+`
+(borne basse incluse). Sans émission publiée, échéance et tranche restent NULL.
+`qc_ok` = aucun flag excluant (flags initiaux + `qc_events` `qc-1`), rafraîchi à chaque
+passage ; c'est la seule colonne mise à jour. Relancer ne crée aucun doublon.
