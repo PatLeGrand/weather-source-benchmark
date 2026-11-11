@@ -98,7 +98,8 @@ class Expediteur:
         except (ValueError, KeyError, TypeError):
             journal.warning("réponse illisible (statut 200)")
             return False
-        for q in donnees.get("quarantined") or []:
+        quarantaine = donnees.get("quarantined")
+        for q in quarantaine if isinstance(quarantaine, list) else []:
             if isinstance(q, dict):
                 journal.warning("mesure en quarantaine : %s (%s)", q.get("id"), q.get("reason"))
         a_marquer = envoyes.intersection(acquittes)
@@ -111,7 +112,7 @@ class Expediteur:
             journal.info("%d lignes acquittées purgées", n)
 
     def delai_echec(self) -> float:
-        base = min(BACKOFF_BASE * 2**self._echecs, BACKOFF_MAX)
+        base = min(BACKOFF_BASE * 2 ** min(self._echecs, 16), BACKOFF_MAX)
         return float(base * (0.5 + self._aleatoire() / 2))
 
     def executer(self, arret: threading.Event) -> None:

@@ -1,6 +1,7 @@
 """Expéditeur Pi → VPS (#44) : marquage, backoff, coupure d'une heure, bout en bout."""
 
 import json
+import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import asdict, replace
@@ -12,7 +13,9 @@ import pytest
 from conftest import TOKEN
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select
+from typer.testing import CliRunner
 
+from wsb.cli import app
 from wsb.schema import raw_payloads
 from wsb.station.enregistrement import Enregistrement, enregistrer
 from wsb.station.expediteur import BACKOFF_MAX, MAX_CORPS, Expediteur
@@ -127,6 +130,7 @@ def _echec(reponse: httpx.Response | Exception) -> Callable[[httpx.Request], htt
         httpx.Response(200, json={"acked": "x"}),
         httpx.Response(200, json={"acked": [1]}),
         httpx.Response(200, json={}),
+        httpx.Response(200, json={"acked": [], "quarantined": 1}),
         httpx.ConnectError("coupure"),
     ],
 )
@@ -271,3 +275,35 @@ def test_bout_en_bout(pg_client: tuple[TestClient, Engine, str], tmp_path: Path)
     assert Expediteur(t2, c, url, TOKEN, station).envoyer_un_lot() is True
     assert t2.en_attente() == 0
     assert compte() == 3
+
+
+def test_backoff_sans_debordement(tampon: Tampon) -> None:
+    e = exp(tampon, ack_tout, aleatoire=lambda: 1.0)
+    e._echecs = 5000
+    assert e.delai_echec() == BACKOFF_MAX
+
+
+def test_purge_au_demarrage(tampon: Tampon, tmp_path: Path) -> None:
+    vieille, recente, attente = remplir(tampon, 3)
+    tampon.marquer_envoyes([vieille.id], T0 - timedelta(days=31))
+    tampon.marquer_envoyes([recente.id], T0 - timedelta(days=29))
+    arret = threading.Event()
+
+    def h(request: httpx.Request) -> httpx.Response:
+        arret.set()
+        return httpx.Response(503)
+
+    exp(tampon, h).executer(arret)
+    with sqlite3.connect(tmp_path / "tampon.db") as cx:
+        restantes = {r[0] for r in cx.execute("SELECT id FROM mesures")}
+    assert restantes == {recente.id, attente.id}
+
+
+def test_cli_sans_jeton(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WSB_STATION_TOKEN", raising=False)
+    resultat = CliRunner().invoke(
+        app,
+        ["station-sender", "--tampon", str(tmp_path / "t.db"), "--url", URL, "--station-id", "s"],
+    )
+    assert resultat.exit_code == 1
+    assert not (tmp_path / "t.db").exists()
