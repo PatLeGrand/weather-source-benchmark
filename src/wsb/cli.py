@@ -192,3 +192,35 @@ def normalize_observations() -> None:
         f"{bilan.observations} observations, {bilan.calmes} heures calmes "
         f"({', '.join(bilan.stations) or 'aucune station active'})"
     )
+
+
+@app.command()
+def status(
+    jour: Annotated[str | None, typer.Option(help="Jour UTC YYYY-MM-DD (défaut : hier).")] = None,
+) -> None:
+    """Affiche la complétude d'une journée UTC entière, selon le référentiel actif."""
+    from datetime import UTC, date, datetime, timedelta
+
+    from wsb.completude import bilan_journalier
+    from wsb.db import create_engine_utc
+
+    try:
+        cible = date.fromisoformat(jour) if jour else datetime.now(UTC).date() - timedelta(days=1)
+    except ValueError:
+        raise typer.BadParameter("Jour attendu : YYYY-MM-DD", param_hint="--jour") from None
+    engine = create_engine_utc()
+    try:
+        with engine.connect() as conn:
+            bilans = bilan_journalier(conn, cible)
+    finally:
+        engine.dispose()
+    typer.echo(f"Complétude du {cible} UTC — référentiel actif, journée entière")
+    for b in bilans:
+        reception = b["derniere_reception"] or ("—" if b["type"] == "fournisseur" else "aucune")
+        lieu = f" {b['lieu']}" if b["lieu"] else ""
+        typer.echo(
+            f"{b['type']} {b['source']}{lieu} : "
+            f"{b['recus']}/{float(b['attendus']):.2f} ({b['pourcentage']:.2f} %) ; "
+            f"dernière réception : {reception} ; "
+            f"appels HTTP fournisseur (global) : {b['appels'] if b['appels'] is not None else '—'}"
+        )
