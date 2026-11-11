@@ -216,9 +216,11 @@ def status(
         engine.dispose()
     typer.echo(f"Complétude du {cible} UTC — référentiel actif, journée entière")
     for b in bilans:
+        reception = b["derniere_reception"] or ("—" if b["type"] == "fournisseur" else "aucune")
+        lieu = f" {b['lieu']}" if b["lieu"] else ""
         typer.echo(
-            f"{b['type']} {b['source']} {b['lieu'] or ''} : "
+            f"{b['type']} {b['source']}{lieu} : "
             f"{b['recus']}/{float(b['attendus']):.2f} ({b['pourcentage']:.2f} %) ; "
-            f"dernière réception : {b['derniere_reception'] or 'aucune'} ; "
-            f"appels HTTP fournisseur : {b['appels'] if b['appels'] is not None else '—'}"
+            f"dernière réception : {reception} ; "
+            f"appels HTTP fournisseur (global) : {b['appels'] if b['appels'] is not None else '—'}"
         )

@@ -18,13 +18,15 @@ def bilan_journalier(conn: Connection, jour: date) -> list[dict[str, Any]]:
     requete = text("""
         SELECT 'station' AS type, s.code AS source, NULL::text AS lieu,
                count(r.id) AS recus, 86400.0 / 78 AS attendus,
-               (SELECT max(x.ingested_at) FROM raw_payloads x
-                WHERE x.source = 'station:' || s.code AND x.ingested_at < :fin)
+               (SELECT max(x.fetched_at) FROM raw_payloads x
+                WHERE x.source = 'station:' || s.code AND x.fetched_at < :fin
+                  AND x.quarantine_reason IS NULL)
                    AS derniere_reception,
                NULL::bigint AS appels
         FROM stations s
         LEFT JOIN raw_payloads r ON r.source = 'station:' || s.code
             AND r.fetched_at >= :debut AND r.fetched_at < :fin
+            AND r.http_status = 200 AND r.quarantine_reason IS NULL
         WHERE s.active AND (s.commissioned_on IS NULL OR s.commissioned_on <= :jour)
         GROUP BY s.id, s.code
         UNION ALL
