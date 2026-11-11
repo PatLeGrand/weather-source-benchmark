@@ -34,7 +34,11 @@ def test_contract() -> None:
         assert httpx.URL(raw.url).params["key"] == "***"
         assert raw.body == BODY
         assert "fixture-only-key" not in raw.url
-        points = adapter_for(source, client).parse(raw)
+        def fail_network(request: httpx.Request) -> httpx.Response:
+            raise AssertionError("accès réseau interdit lors du parse")
+
+        with httpx.Client(transport=httpx.MockTransport(fail_network)) as offline_client:
+            points = adapter_for(source, offline_client).parse(raw)
         assert len(calls) == 1
         assert len(points) == 72 * 8
         assert all(p.issued_at is None for p in points)
