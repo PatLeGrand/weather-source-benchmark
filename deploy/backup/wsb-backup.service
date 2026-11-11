@@ -1,0 +1,12 @@
+[Unit]
+Description=Sauvegarde nocturne wsb vers B2 (#66)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsb-backup
+# L'archive brute est montée en lecture seule pour ce service.
+ReadOnlyPaths=/srv/wsb/raw
+Nice=10
+IOSchedulingClass=idle

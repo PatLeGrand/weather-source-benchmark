@@ -32,6 +32,7 @@ Décision de l'issue #31. Elle sert de base à #64 (provisionner le VPS) et #66 
   **Non acquis** : `restic` supprime ses fichiers de verrou à chaque commande, ce que cette clé
   interdit (avec l'Object Lock en plus, les verrous orphelins resteraient 30 jours). À trancher en
   #66 : réglage `restic`, Object Lock, règle de cycle de vie B2 ou autre outil.
+  **Tranché en #66** : masquage via rclone et cycle de vie de 30 jours, voir [sauvegardes.md](sauvegardes.md).
 - **Coût visé** : moins de 15 $ CAD par mois.
 
 ## Alternatives écartées
