@@ -61,7 +61,7 @@ class Lot(BaseModel):
 
     station_id: Annotated[str, Field(pattern=f"^{STATION_RE}$", max_length=100)]
     hash_version: int
-    records: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=500)]
+    records: Annotated[list[dict[str, Any]], Field(min_length=0, max_length=500)]
 
 
 def _canonique(value: Any) -> bytes:
@@ -219,6 +219,8 @@ def creer_app(
             if len(queue) >= 60:
                 raise HTTPException(429, "Débit dépassé", headers={"Retry-After": "60"})
             queue.append(now)
+        if not lot.records:
+            return {"acked": [], "quarantined": []}
         try:
             entrees = [_entree(lot, r, datetime.now(UTC)) for r in lot.records]
         except (MasquageError, ValueError, RecursionError):
