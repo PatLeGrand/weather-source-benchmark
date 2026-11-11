@@ -327,3 +327,23 @@ def job(
         typer.echo(f"{nom} : {lancer(nom, engine)}")
     finally:
         engine.dispose()
+
+
+@app.command("ingest-climate-normals")
+def ingest_climate_normals(
+    config_dir: Annotated[Path, typer.Option(help="Dossier des stations à charger.")] = CONFIG_DIR,
+) -> None:
+    """Charge les normales ECCC 1991-2020 pour les stations configurées (après seed)."""
+    from wsb.climatologie import ingerer
+    from wsb.db import create_engine_utc
+    from wsb.providers.base import make_client
+    from wsb.referentiel import load_referentiel
+
+    ref = load_referentiel(config_dir)
+    engine = create_engine_utc()
+    try:
+        with make_client(60) as client:
+            count = ingerer(engine, ref, client)
+    finally:
+        engine.dispose()
+    typer.echo(f"{count} normales mensuelles insérées ({len(ref.stations)} stations configurées)")

@@ -84,6 +84,7 @@ def normaliser(
     }
     requete = select(raw_payloads).where(
         ~raw_payloads.c.source.startswith("station:"),
+        raw_payloads.c.source != "eccc/normales-1991-2020",
         raw_payloads.c.quarantine_reason.is_(None),
         raw_payloads.c.http_status == 200,
     )
