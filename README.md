@@ -3,7 +3,14 @@
 
 Trouver, pour chaque zone et chaque variable météo, **la source de prévision la plus fiable** — en la comparant à des mesures réelles de nos stations, pas à sa réputation.
 
-**État :** phase 0, cadrage. Squelette Python en place, pas encore de logique métier.
+**État :** développement du MVP en cours : ingestion station et fournisseurs, archive,
+normalisation, QC et appariement présents dans le dépôt. La sortie MVP (30 jours
+consécutifs à > 98 % de complétude) reste à démontrer.
+
+Quatre fournisseurs : **Open-Meteo (multi-modèles), OpenWeatherMap, WeatherAPI et
+Environnement Canada**. Le **Pi collecte la station seulement** ; le **VPS héberge
+PostgreSQL, la collecte des prévisions, le pipeline et l’API prévue**.
+Architecture **v1.0 validée le 2026-11-11 (UTC) par Patrick et Zohra**.
 
 📄 [Architecture en une page](docs/architecture.md) · 🌦️ [Station météo et collecte](docs/station.md) · 🤝 [Contribuer](CONTRIBUTING.md)
 
