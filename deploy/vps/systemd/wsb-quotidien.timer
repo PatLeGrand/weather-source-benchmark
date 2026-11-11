@@ -1,10 +1,11 @@
-# Appariement puis métriques de la veille UTC, chaque jour à 01:20 UTC (après la
-# normalisation de 00:40, qui couvre la dernière heure de la veille). Rattrapé au démarrage.
+# Appariement puis métriques de J-1 à J-3, chaque jour à 04:20 UTC : après la normalisation
+# de 03:40, qui suit la collecte des derniers runs 18Z de la veille (ECMWF 18 + 9 h = 03:00).
+# Rattrapé au démarrage.
 [Unit]
 Description=wsb : appariement et metriques quotidiens
 
 [Timer]
-OnCalendar=*-*-* 01:20:00 UTC
+OnCalendar=*-*-* 04:20:00 UTC
 AccuracySec=1min
 Persistent=true
 Unit=wsb-job@quotidien.service

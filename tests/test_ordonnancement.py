@@ -4,11 +4,12 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, func, select
+from sqlalchemy import Connection, create_engine, delete, func, insert, select
 from typer.testing import CliRunner
 
 from wsb.cli import app
-from wsb.ordonnancement import JOBS, executer, sources_dues, veille_utc
+from wsb.db import create_engine_utc
+from wsb.ordonnancement import JOBS, executer, jour_utc, lancer, sources_dues
 from wsb.registry import load_registry
 from wsb.schema import job_runs
 
@@ -59,14 +60,23 @@ def test_sources_dues_independant_du_fuseau_et_de_la_minute() -> None:
         list(sources_dues(registre, JOUR.replace(tzinfo=None)))
 
 
-def test_veille_utc() -> None:
-    instant = datetime(2026, 11, 11, 1, 20, tzinfo=UTC)
-    debut, fin = veille_utc(instant)
+def test_jour_utc() -> None:
+    instant = datetime(2026, 11, 11, 4, 20, tzinfo=UTC)
+    debut, fin = jour_utc(instant)
     assert debut == datetime(2026, 11, 10, tzinfo=UTC)
     assert fin == datetime(2026, 11, 10, 23, 59, 59, 999999, tzinfo=UTC)
+    assert jour_utc(instant, 3)[0] == datetime(2026, 11, 8, tzinfo=UTC)
     # 2026-11-10 22:00 à UTC-5 = 2026-11-11 03:00 UTC : la veille UTC reste le 10.
     local = datetime(2026, 11, 10, 22, tzinfo=timezone(timedelta(hours=-5)))
-    assert veille_utc(local)[0] == debut
+    assert jour_utc(local)[0] == debut
+    with pytest.raises(ValueError, match="fuseau"):
+        jour_utc(instant.replace(tzinfo=None))
+
+
+def test_collecte_sans_source_due_n_appelle_rien() -> None:
+    # 04:00 UTC : aucune source du registre actuel n'est due (voir les heures de référence).
+    moteur = create_engine("postgresql+psycopg://")  # jamais connecté
+    assert JOBS["collecte"](moteur, JOUR.replace(hour=4)) == "aucune source due"
 
 
 def _lignes(conn: Connection) -> list[tuple[str, str, str | None, bool]]:
@@ -144,6 +154,37 @@ def test_chevauchement_saute_sans_executer(conn: Connection, autre: Connection) 
     assert statut == "saute"
     assert appele == []
     assert _lignes(conn) == [("essai", "saute", "verrou déjà pris", True)]
+
+
+@pytest.mark.db
+def test_ligne_en_cours_orpheline_soldee_au_lancement_suivant(conn: Connection) -> None:
+    conn.execute(insert(job_runs).values(job="essai", started_at=func.now(), status="en_cours"))
+    assert executer(conn, "essai", lambda: "ok") == "succes"
+    assert _lignes(conn) == [
+        ("essai", "echec", "processus interrompu", True),
+        ("essai", "succes", "ok", True),
+    ]
+
+
+@pytest.mark.db
+def test_lancer_persiste_le_statut_en_autocommit(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = "essai-lancer"
+    monkeypatch.setitem(JOBS, job, lambda _engine, maintenant: maintenant.tzname() or "")
+    engine = create_engine_utc(pg_url)
+    try:
+        assert lancer(job, engine) == "succes"
+        # Lu depuis une autre session : les statuts sont committés, pas seulement visibles.
+        with engine.connect() as c:
+            rows = c.execute(
+                select(job_runs.c.status, job_runs.c.detail).where(job_runs.c.job == job)
+            ).all()
+            assert [tuple(r) for r in rows] == [("succes", "UTC")]
+    finally:
+        with engine.begin() as c:
+            c.execute(delete(job_runs).where(job_runs.c.job == job))
+        engine.dispose()
 
 
 def test_cli_refuse_un_job_inconnu() -> None:

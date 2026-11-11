@@ -121,6 +121,9 @@ class Modele(_Strict):
 
     @model_validator(mode="after")
     def _cadence_vs_runs(self) -> Self:
+        # Planification (#65) : une grille horaire identique chaque jour UTC.
+        if 24 % self.cadence_snapshot_h and self.cadence_snapshot_h % 24:
+            raise ValueError(f"cadence {self.cadence_snapshot_h} h : diviseur ou multiple de 24")
         # Collecter plus souvent que les runs ne produit que des doublons.
         if self.runs_utc is not None:
             cycle = [*self.runs_utc, self.runs_utc[0] + 24]
