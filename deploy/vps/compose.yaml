@@ -1,0 +1,36 @@
+# Postgres 16 de production (#64). Copié dans /opt/wsb par provision.sh ; secrets dans /etc/wsb/.env (hors dépôt).
+# Image vérifiée sur le VPS. Le port reste sur 127.0.0.1 : Docker contourne ufw.
+name: wsb
+services:
+  db:
+    image: postgres:16.15-bookworm@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9
+    restart: unless-stopped
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?défini dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?défini dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:?défini dans .env}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # Volume dédié à Postgres, créé par provision.sh et externe : `down -v` ne l'efface pas.
+  pgdata:
+    external: true
+    name: wsb_pgdata
