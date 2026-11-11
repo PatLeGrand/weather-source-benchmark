@@ -14,6 +14,8 @@ from wsb.providers.base import (
     register,
 )
 
+DT_MAX = int(datetime(9999, 1, 1, tzinfo=UTC).timestamp())
+
 
 @register
 class OpenWeatherMapAdapter(ProviderAdapter):
@@ -78,9 +80,10 @@ class OpenWeatherMapAdapter(ProviderAdapter):
         step_s = step_h * 3600
         dates = []
         for item in items:
-            if not isinstance(item, dict) or type(item.get("dt")) is not int or item["dt"] % step_s:
-                raise PayloadError("dt invalide ou non aligné")
-            date = datetime.fromtimestamp(item["dt"], UTC)
+            dt = item.get("dt") if isinstance(item, dict) else None
+            if type(dt) is not int or not 0 < dt < DT_MAX or dt % step_s:
+                raise PayloadError("dt invalide, hors bornes ou non aligné")
+            date = datetime.fromtimestamp(dt, UTC)
             if item.get("dt_txt") != date.strftime("%Y-%m-%d %H:%M:%S"):
                 raise PayloadError("dt_txt incohérent avec dt")
             dates.append(date)

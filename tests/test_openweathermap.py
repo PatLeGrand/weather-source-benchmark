@@ -163,6 +163,8 @@ NEGATIVES = {
     "duplicate": duplicate,
     "dt_txt": set_("list", 3, "dt_txt", value="2026-11-04 12:00:00"),
     "dt_bool": set_("list", 3, "dt", value=True),
+    "dt_too_large": set_("list", 0, "dt", value=10**18 - 10**18 % 10800),
+    "dt_negative": set_("list", 0, "dt", value=-10800),
     "dt_unaligned": set_("list", 0, "dt", value=int(START.timestamp()) + 3600),
     "all_unaligned": shift(0, 1),
     "missing_gust": drop("list", 7, "wind", "gust"),
