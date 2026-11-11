@@ -1,8 +1,9 @@
 # Plateforme de comparaison et sélection de sources météorologiques
-## Document d'architecture — v0.1 (proposition, à valider)
+## Document d'architecture — v1.0 (validation humaine restante)
 
-> Statut : **proposition**. Aucune ligne de code n'a été écrite. Ce document doit être
-> validé (ou amendé) avant implémentation.
+> Statut : **v1.0 documentée ; validation humaine restante par les deux membres**.
+> Aucun accord, nom de signataire ou date de validation n’est attesté ici.
+> Le développement est en cours ; la sortie MVP reste à démontrer.
 
 ---
 
@@ -753,6 +754,10 @@ Conséquence : le plancher d'incertitude en température est d'**au moins ~1 °C
 d'écarts entre fournisseurs seront « ex æquo » (§12.4). Un second capteur de température
 dans un abri ventilé (§9.4) reste fortement recommandé.
 
+**Topologie cible :** le Raspberry Pi assure uniquement la collecte station, son tampon
+et sa transmission au VPS. Le VPS héberge PostgreSQL, l’archive brute, la collecte
+des prévisions, le pipeline et l’API prévue ; aucun pipeline analytique sur le Pi.
+
 ### Collecte : interception de l'envoi Weather Underground (décision)
 
 La console envoie ses mesures en HTTP GET selon le protocole PWS de Weather Underground
@@ -846,18 +851,19 @@ quitter la conversation.
 
 # 16. Roadmap
 
-## Phase 0 — Cadrage (1–2 semaines) — *aucun code de pipeline*
+## Phase 0 — Cadrage (1–2 semaines, jalon historique)
 - ~~Choix et commande de la station~~ — fait : VEVOR YT60234 installée (§13.3).
 - ~~Vérifier l'interception de l'envoi WU~~ — fait le 2026-10-21 (§13.3).
 - Saisir les métadonnées de la station (§8.1).
-- Étude de 6–8 fournisseurs : variables, échéances, quotas, coûts, **conditions
-  d'utilisation**, modèle sous-jacent. Sélection de 3–4 pour le MVP.
+- Quatre fournisseurs retenus : **Open-Meteo (multi-modèles), OpenWeatherMap,
+  WeatherAPI et Environnement Canada (GeoMet)** ; registre dans `config/providers.yaml`.
 - Validation de ce document.
 - **Livrable** : registre des fournisseurs + schéma de données figé.
 
 ## Phase 1 — MVP : *acquérir avant tout* (semaines 2–6) — la phase la plus importante
 - Schéma Postgres + migrations.
-- Collecteur station + 3 adaptateurs fournisseurs.
+- Collecteur station sur Pi + adaptateurs des quatre fournisseurs sur VPS.
+- PostgreSQL, archive et pipeline sur VPS ; API prévue sur VPS.
 - Archive brute + normalisation + QC de base.
 - Ordonnancement + monitoring de complétude + **sauvegardes**.
 - Moteur d'appariement.

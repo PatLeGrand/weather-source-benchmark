@@ -1,39 +1,36 @@
-# Architecture — résumé
+# Architecture v1.0 — résumé
 
-## Le principe
-Une station locale mesure la météo réelle. On archive les prévisions de plusieurs
-fournisseurs **au moment où elles sont émises**, on les compare ensuite aux mesures, et on
-calcule qui se trompe le moins — par zone, par variable et par horizon.
+**Statut : validation humaine restante par les deux membres.** Aucun accord, nom de
+signataire ou date de validation n’est attesté ici.
 
-## Le pipeline
-```
-Collecte (station + APIs) → Archive brute → Nettoyage/QC → Appariement → Erreurs → Classement
-```
-Tout est du code classique planifié (cron). **Aucune IA dans les calculs ni dans le choix
-du fournisseur.**
+## Principe et fournisseurs
+La station VEVOR YT60234 fournit les observations locales. Les prévisions sont
+archivées dès leur collecte puis comparées par zone, variable et horizon.
+Les quatre fournisseurs sont **Open-Meteo (multi-modèles), OpenWeatherMap,
+WeatherAPI et Environnement Canada (GeoMet)**. Une source comparée est un couple
+(fournisseur, modèle) : deux fournisseurs peuvent partager un modèle sous-jacent.
+Voir le [registre](../config/providers.yaml) et les [fiches fournisseurs](providers/open-meteo.md).
 
-## Où sert l'IA
-- **Un agent de veille** : cherche et évalue de nouveaux fournisseurs (avec sources), on valide.
-- **Claude Code** : aide au développement et à la revue de code.
+## Topologie cible
+- **Raspberry Pi : collecte station seulement**, réception locale des envois Weather
+  Underground, tampon et transmission au VPS ; pas de base ni de pipeline analytique.
+- **VPS : PostgreSQL, archive brute, collecte des prévisions, pipeline et API prévue**.
+  Le pipeline déterministe suit : normalisation → QC → appariement → erreurs → classement.
 
-## Les 3 points de vigilance
-1. **Archiver dès le jour 1** — une prévision non stockée ne se récupère jamais.
-2. **La station n'est pas parfaite** — un écart trop petit entre fournisseurs est déclaré « ex æquo ».
-3. **Plusieurs fournisseurs utilisent le même modèle** (GFS, ECMWF…) — on le trace.
+Python, PostgreSQL, Docker et FastAPI constituent la stack prévue. L’ingestion,
+l’archive, la normalisation, le QC et l’appariement sont présents dans le dépôt ;
+le déploiement et la sortie MVP ne sont pas attestés par ce document.
 
-## Le score de confiance
-« Confiance 91 % » = dans 91 % des tirages statistiques, ce fournisseur est le meilleur.
-Pas de conclusion sans assez de données.
+## Garanties métier
+Tout est en **UTC**. L’archive brute reste **immuable**, après masquage des secrets
+à l’entrée ; le QC marque les données sans supprimer le brut. Aucun secret dans le dépôt.
+Aucun LLM dans les erreurs, scores ou choix des fournisseurs. Aucun classement sans
+**intervalle de confiance** ; les écarts indiscernables restent ex æquo. La veille
+assistée par IA reste hors pipeline, soumise à validation humaine.
 
-## Stack
-Python · PostgreSQL · FastAPI · Grafana · Docker, sur une machine Linux allumée 24/7.
-Station **VEVOR YT60234** : ses données sont captées en interceptant localement son
-envoi vers Weather Underground.
-
-## Étapes
-| Phase | Contenu |
-|---|---|
-| 1 — MVP | Collecte fiable, 1 station, 3 fournisseurs, erreurs simples |
-| 2 | Statistiques rigoureuses, dashboard |
-| 3 | Plusieurs stations, agent de veille, API |
-| 4 | Machine learning, combinaison des fournisseurs |
+## Jalons
+Le MVP vise la collecte fiable d’une station et des quatre fournisseurs, l’archive,
+le QC, l’appariement et les erreurs descriptives. Son critère de sortie reste
+**30 jours consécutifs à > 98 % de complétude d’ingestion**, à démontrer.
+La rigueur statistique et les classements avec IC, puis le dashboard et l’extension
+multi-stations, sont des étapes ultérieures.
