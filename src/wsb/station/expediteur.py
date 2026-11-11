@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -106,6 +107,21 @@ class Expediteur:
         self._tampon.marquer_envoyes(a_marquer, self._horloge())
         return a_marquer == envoyes
 
+    def heartbeat(self) -> None:
+        try:
+            reponse = self._client.post(
+                self._url,
+                content=self._corps([], 1),
+                headers={
+                    "Authorization": f"Bearer {self._jeton}",
+                    "Content-Type": "application/json",
+                    "Date": format_datetime(self._horloge(), usegmt=True),
+                },
+            )
+            journal.warning("heartbeat : statut %s", reponse.status_code)
+        except httpx.HTTPError as e:
+            journal.warning("heartbeat échoué : %s", type(e).__name__)
+
     def _purger(self) -> None:
         n = self._tampon.purger(self._horloge() - RETENTION)
         if n:
@@ -117,8 +133,12 @@ class Expediteur:
 
     def executer(self, arret: threading.Event) -> None:
         """Boucle jusqu'à `arret` ; les attentes passent par `arret.wait`."""
+        prochain_heartbeat = time.monotonic() + 300
         prochaine_purge = self._horloge()
         while not arret.is_set():
+            if time.monotonic() >= prochain_heartbeat:
+                self.heartbeat()
+                prochain_heartbeat = time.monotonic() + 300
             if self._horloge() >= prochaine_purge:
                 self._purger()
                 prochaine_purge = self._horloge() + PURGE_INTERVALLE
@@ -127,5 +147,5 @@ class Expediteur:
             elif self.envoyer_un_lot():
                 self._echecs = 0
             else:
-                arret.wait(self.delai_echec())
+                arret.wait(min(self.delai_echec(), max(0, prochain_heartbeat - time.monotonic())))
                 self._echecs += 1

@@ -175,7 +175,7 @@ def test_backoff_et_gigue(tampon: Tampon) -> None:
     e = exp(tampon, _echec(httpx.Response(500)), aleatoire=lambda: 1.0)
     e.executer(Arret())
     assert attentes[:5] == [5, 10, 20, 40, 80]
-    assert max(attentes) == BACKOFF_MAX
+    assert 299 < max(attentes) <= 300
     e_min = exp(tampon, _echec(httpx.Response(500)), aleatoire=lambda: 0.0)
     assert e_min.delai_echec() == 2.5
 
