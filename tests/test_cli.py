@@ -1,3 +1,4 @@
+from click import unstyle
 from typer.testing import CliRunner
 
 import wsb
@@ -25,5 +26,6 @@ def test_normalize_options_invalides() -> None:
 def test_normalize_help() -> None:
     result = runner.invoke(app, ["normalize", "--help"], color=False)
     assert result.exit_code == 0
-    assert "--replay" in result.output
-    assert "--since" in result.output
+    output = unstyle(result.output)
+    assert "--replay" in output
+    assert "--since" in output
