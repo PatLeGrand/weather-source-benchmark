@@ -24,9 +24,11 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.sql.schema import SchemaItem
 
 # Noms de contraintes déterministes : la migration et le modèle restent comparables.
 metadata = MetaData(
@@ -235,4 +237,120 @@ raw_payloads = Table(
     CheckConstraint("http_status BETWEEN 100 AND 599", name="http_status"),
     CheckConstraint("body_bytes >= 0", name="body_bytes"),
     Index(None, "source", "fetched_at"),
+)
+
+
+# Données normalisées (#40). Les cinq tables sont en ajout seul (migration 0004).
+# Les flags initiaux restent sur l'observation ; les contrôles ultérieurs ajoutent des
+# qc_events, sans modifier la mesure. Les fenêtres sont étiquetées par leur fin UTC.
+def _mesure() -> list[SchemaItem]:
+    return [
+        Column("valid_time", DateTime(timezone=True), nullable=False),
+        Column("value", Double, nullable=False),
+        Column("window_start", DateTime(timezone=True)),
+        Column("window_end", DateTime(timezone=True)),
+        CheckConstraint(
+            "value > '-Infinity'::float8 AND value < 'Infinity'::float8", name="value_finite"
+        ),
+        CheckConstraint(
+            "(window_start IS NULL AND window_end IS NULL) OR "
+            "(window_start IS NOT NULL AND window_end IS NOT NULL "
+            "AND window_start < window_end AND window_end = valid_time)",
+            name="window",
+        ),
+    ]
+
+
+observations = Table(
+    "observations",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    UniqueConstraint("station_id", "variable_id", "valid_time"),
+    Index(None, "valid_time"),
+)
+
+forecast_runs = Table(
+    "forecast_runs",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    # Source fournisseur/modèle, y compris les modèles propriétaires non identifiés.
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), nullable=False),
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), nullable=False),
+    Column("issued_at", DateTime(timezone=True)),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint("issued_at <= fetched_at", name="issued_at"),
+    Index(
+        "uq_forecast_runs_known_run",
+        "provider_model_id",
+        "location_id",
+        "issued_at",
+        unique=True,
+        postgresql_where=text("issued_at IS NOT NULL"),
+    ),
+    # Sans heure de run publiée : on identifie le snapshot, jamais un faux run.
+    Index(
+        "uq_forecast_runs_snapshot",
+        "provider_model_id",
+        "location_id",
+        "fetched_at",
+        unique=True,
+        postgresql_where=text("issued_at IS NULL"),
+    ),
+)
+
+forecasts = Table(
+    "forecasts",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("run_id", BigInteger, ForeignKey("forecast_runs.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    # Calculé à l'insertion depuis forecast_runs. NULL si issued_at est inconnu.
+    Column("lead_time_hours", Double),
+    Column("probability", Double),  # fraction [0, 1], NULL pour une prévision déterministe
+    # Un run peut être complété par plusieurs payloads : provenance de chaque valeur.
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint(
+        "lead_time_hours >= 0 AND lead_time_hours < 'Infinity'::float8", name="lead_time_hours"
+    ),
+    CheckConstraint("probability BETWEEN 0 AND 1", name="probability"),
+    UniqueConstraint("run_id", "valid_time", "variable_id"),
+    Index(None, "valid_time"),
+)
+
+qc_events = Table(
+    "qc_events",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("observation_id", BigInteger, ForeignKey("observations.id")),
+    Column("window_start", DateTime(timezone=True), nullable=False),
+    Column("window_end", DateTime(timezone=True), nullable=False),
+    Column("flag", Text, nullable=False),
+    Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("algorithm_version", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("window_start <= window_end", name="window"),
+    Index(None, "station_id", "variable_id", "window_start"),
+)
+
+provider_incidents = Table(
+    "provider_incidents",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("location_id", SmallInteger, ForeignKey("locations.id")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id")),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("message", Text, nullable=False),  # jamais de secret ni d'URL non masquée
+    Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Index(None, "provider_id", "occurred_at"),
 )

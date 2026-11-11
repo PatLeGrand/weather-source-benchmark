@@ -188,7 +188,9 @@ def test_reponse_en_erreur_archivee(conn: Connection, tmp_path: Path) -> None:
     [
         update(raw_payloads).values(url="https://autre"),
         delete(raw_payloads),
-        text("TRUNCATE raw_payloads"),
+        # Les tables normalisées (#40) référencent désormais l'archive : CASCADE permet
+        # d'atteindre le trigger plutôt que le refus préalable dû aux clés étrangères.
+        text("TRUNCATE raw_payloads CASCADE"),
     ],
     ids=["update", "delete", "truncate"],
 )

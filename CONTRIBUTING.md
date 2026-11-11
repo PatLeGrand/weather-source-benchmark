@@ -70,4 +70,6 @@ Hooks locaux, optionnels mais conseillés : `uv run pre-commit install`.
   une entrée retirée de `config/` est désactivée en base, jamais supprimée.
 - Archive brute (`raw_payloads`) : ajout seul, un trigger refuse UPDATE/DELETE/TRUNCATE.
   Les services se connectent avec un rôle membre de `wsb_app` (SELECT + INSERT seulement).
+- Tables normalisées (#40) : mêmes protections ; schéma, fenêtres et rejeu dans
+  [Tables normalisées](docs/donnees.md).
 - Port 5432 pris : `WSB_DB_PORT` et `DATABASE_URL` à ajuster dans `.env`.
