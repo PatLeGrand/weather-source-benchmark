@@ -229,3 +229,20 @@ def status(
             f"dernière réception : {reception} ; "
             f"appels HTTP fournisseur (global) : {b['appels'] if b['appels'] is not None else '—'}"
         )
+
+
+@app.command()
+def pair() -> None:
+    """Apparie les observations aux prévisions de même location, variable et validité."""
+    from wsb.db import create_engine_utc
+    from wsb.pipeline.appariement import ALGORITHME, apparier
+
+    engine = create_engine_utc()
+    try:
+        with engine.begin() as conn:
+            bilan = apparier(conn)
+    finally:
+        engine.dispose()
+    typer.echo(
+        f"{ALGORITHME} : {bilan.nouvelles} nouvelles paires, {bilan.qc_modifiees} qc_ok mis à jour"
+    )

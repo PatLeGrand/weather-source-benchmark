@@ -1,0 +1,118 @@
+"""Appariement observations ↔ prévisions (#60).
+
+Chaque observation horaire est appariée à toutes les prévisions visant la même location (celle
+de sa station), la même variable et le même `valid_time` ; pour une variable appariée par
+fenêtre (`config/variables.yaml`), les fenêtres doivent aussi être égales. L'échéance ne sert
+pas à la jointure : elle stratifie (`lead_bin`). `qc_ok` reprend `observation_valide` du QC
+(#58). Idempotent : une paire existante n'est jamais dupliquée, seul `qc_ok` est rafraîchi.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import (
+    ARRAY,
+    Boolean,
+    ColumnElement,
+    Connection,
+    Text,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    literal_column,
+    not_,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import insert
+
+from wsb.pipeline import qc
+from wsb.schema import forecast_runs, forecasts, observations, pairs, qc_events, stations, variables
+
+ALGORITHME = "appariement-1"
+
+
+@dataclass(frozen=True)
+class Bilan:
+    nouvelles: int
+    qc_modifiees: int
+
+
+def tranche(lead: Any) -> ColumnElement[Any]:
+    return case(
+        (lead < 6, "0-6"),
+        (lead < 24, "6-24"),
+        (lead < 48, "24-48"),
+        (lead < 72, "48-72"),
+        (lead >= 72, "72+"),
+    )
+
+
+def _qc_ok() -> ColumnElement[bool]:
+    informatifs = cast(sorted(qc.FLAGS_INFORMATIFS), ARRAY(Text))
+    evenement_exclu = exists().where(
+        qc_events.c.observation_id == observations.c.id,
+        qc_events.c.algorithm_version == qc.ALGORITHME,
+        qc_events.c.flag.not_in(qc.FLAGS_INFORMATIFS),
+    )
+    return and_(observations.c.qc_flags.contained_by(informatifs), not_(evenement_exclu))
+
+
+def _erreur() -> ColumnElement[float]:
+    ecart = forecasts.c.value - observations.c.value
+    # Variable circulaire : écart ramené dans [-180, 180[.
+    return case(
+        (variables.c.circular, ecart - 360 * func.floor((ecart + 180) / 360)),
+        else_=ecart,
+    )
+
+
+def apparier(conn: Connection) -> Bilan:
+    """Calcule les paires de `ALGORITHME` ; l'appelant committe."""
+    source = (
+        select(
+            literal(ALGORITHME).label("algorithm_version"),
+            forecasts.c.id.label("forecast_id"),
+            observations.c.id.label("observation_id"),
+            observations.c.variable_id,
+            observations.c.valid_time,
+            forecasts.c.lead_time_hours,
+            tranche(forecasts.c.lead_time_hours).label("lead_bin"),
+            _erreur().label("error"),
+            _qc_ok().label("qc_ok"),
+        )
+        .select_from(observations)
+        .join(stations, stations.c.id == observations.c.station_id)
+        .join(variables, variables.c.id == observations.c.variable_id)
+        .join(forecast_runs, forecast_runs.c.location_id == stations.c.location_id)
+        .join(
+            forecasts,
+            and_(
+                forecasts.c.run_id == forecast_runs.c.id,
+                forecasts.c.variable_id == observations.c.variable_id,
+                forecasts.c.valid_time == observations.c.valid_time,
+            ),
+        )
+        .where(
+            or_(
+                variables.c.pairing == "valid_time",
+                and_(
+                    variables.c.pairing == "fenetre",
+                    forecasts.c.window_start == observations.c.window_start,
+                    forecasts.c.window_end == observations.c.window_end,
+                ),
+            )
+        )
+    )
+    ins = insert(pairs).from_select([c.name for c in source.selected_columns], source)
+    stmt = ins.on_conflict_do_update(
+        index_elements=list(pairs.primary_key.columns),
+        set_={"qc_ok": ins.excluded.qc_ok},
+        where=pairs.c.qc_ok.is_distinct_from(ins.excluded.qc_ok),
+    ).returning(literal_column("xmax = 0", Boolean))  # vrai si insérée, faux si mise à jour
+    inseres = conn.execute(stmt).scalars().all()
+    nouvelles = sum(inseres)
+    return Bilan(nouvelles=nouvelles, qc_modifiees=len(inseres) - nouvelles)
