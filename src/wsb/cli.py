@@ -280,3 +280,33 @@ def pair() -> None:
     typer.echo(
         f"{ALGORITHME} : {bilan.nouvelles} nouvelles paires, {bilan.qc_modifiees} qc_ok mis à jour"
     )
+
+
+@app.command()
+def report(
+    variable: Annotated[str, typer.Option(help="Code ou préfixe unique (temperature).")],
+    since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+) -> None:
+    """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time."""
+    from datetime import UTC, datetime
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline import rapport
+
+    try:
+        duree = rapport.parser_duree(since)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--since") from None
+    fin = datetime.now(UTC)
+    debut = fin - duree
+    engine = create_engine_utc()
+    try:
+        with engine.connect() as conn:
+            try:
+                var_id, code, circulaire = rapport.resoudre_variable(conn, variable)
+            except ValueError as e:
+                raise typer.BadParameter(str(e), param_hint="--variable") from None
+            lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
+    finally:
+        engine.dispose()
+    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin))
