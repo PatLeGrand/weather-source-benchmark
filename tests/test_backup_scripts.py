@@ -42,9 +42,15 @@ def test_check_flags_stale_backup(tmp_path: Path, age: timedelta) -> None:
     assert "SAUVEGARDE MANQUANTE" in result.stderr
 
 
-def test_check_flags_missing_or_garbled_stamp(tmp_path: Path) -> None:
+@pytest.mark.parametrize("content", [None, "", "pas une date\n", "2026-11-11\n"])
+def test_check_flags_missing_empty_or_garbled_stamp(tmp_path: Path, content: str | None) -> None:
+    if content is not None:
+        (tmp_path / "last-success").write_text(content)
     assert run_check(tmp_path).returncode == 1
-    (tmp_path / "last-success").write_text("pas une date\n")
+
+
+def test_check_flags_future_stamp(tmp_path: Path) -> None:
+    stamp(tmp_path, -timedelta(hours=2))
     assert run_check(tmp_path).returncode == 1
 
 

@@ -10,6 +10,7 @@ private() { [ "$(stat -c %a:%U "$1")" = "600:root" ] || die "$1 doit appartenir 
 private /etc/wsb/backup.conf
 private /etc/wsb/restic-password
 
+apt-get update -q
 apt-get install -y -q restic rclone
 install -m 755 "$HERE/backup.sh" /usr/local/sbin/wsb-backup
 install -m 755 "$HERE/check-backup.sh" /usr/local/sbin/wsb-backup-check

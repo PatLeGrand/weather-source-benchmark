@@ -9,6 +9,9 @@ La clé du VPS a `listBuckets, listFiles, readFiles, writeFiles`, **jamais `dele
 à rclone `--b2-hard-delete` par défaut ; nos scripts le retirent. Ses verrous sont alors masqués
 (*hide*) et non supprimés. Un VPS compromis ne peut que masquer des fichiers, et une version masquée
 reste récupérable pendant 30 jours. Règle de cycle de vie du bucket : `daysFromHidingToDeleting: 30`.
+En cas de compromission, depuis le poste admin et dans ces 30 jours : révoquer la clé du VPS, puis
+supprimer les marqueurs de masquage et les versions récentes suspectes (console B2, « Show versions »).
+Le contrôle ci-dessous est local : la fraîcheur des instantanés vue depuis B2 relève de #67.
 
 ## Mise en place (une fois, sur le VPS)
 1. B2 : créer le bucket privé avec la règle ci-dessus, puis la clé restreinte à ce bucket.
@@ -35,12 +38,16 @@ Ce signal sera repris par les alertes (#67).
 ## Restauration
 - **Test (sans risque)** : `sudo wsb-restore-test`. Le script restaure le dernier instantané dans
   `/var/tmp`, puis dans un Postgres jetable. Il compte les lignes par table et les compare à la base
-  vivante, puis vérifie le SHA-256 de chaque fichier brut restauré. Il finit par une ligne `RÉSULTAT`.
-  Sur une machine vierge (restic, rclone, Docker, même configuration), il restaure depuis B2 seul.
+  vivante, puis vérifie le SHA-256 de chaque fichier brut restauré. Il finit par une ligne `RÉSULTAT`
+  et efface la copie restaurée. Il faut autant d'espace libre que la sauvegarde : au-delà de quelques
+  mois d'archive, le lancer sur une machine vierge (restic, rclone, Docker, même configuration).
 - **Réelle** : `restic restore latest --host wsb-vps --tag nightly --target /` remet le dump et
   l'archive brute en place. Ensuite, avec `/etc/wsb/.env` restauré et la base démarrée (`provision.sh`),
-  rejouer `globals.sql` puis lancer `pg_restore --clean --if-exists -d "$POSTGRES_DB" wsb.dump` dans
-  le conteneur. Les observations de la station se rejouent depuis le Pi ([vps.md](vps.md)).
+  dans un shell root (`sudo -i`), avec `c="docker compose --env-file /etc/wsb/.env --project-directory /opt/wsb exec -T db"` :
+  `$c sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < /var/backups/wsb/globals.sql`, puis
+  `$c sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < /var/backups/wsb/wsb.dump`.
+  Les erreurs « role already exists » sont attendues. Les observations de la station se rejouent
+  depuis le Pi ([vps.md](vps.md)).
 
 ## Journal des tests de restauration
 Coller la ligne `RÉSULTAT`. Les écarts de lignes viennent de l'ingestion écrite depuis l'instantané.

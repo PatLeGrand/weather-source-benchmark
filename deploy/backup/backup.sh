@@ -25,13 +25,16 @@ compose() { docker compose --env-file "$ENV_FILE" --project-directory "$APP_DIR"
 # ce que permet la clé du VPS (sans deleteFiles).
 rst() { restic -o rclone.args="serve restic --stdio" "$@"; }
 
+exec 9>/run/lock/wsb-backup.lock
+flock -n 9 || die "sauvegarde déjà en cours."
 umask 077
 install -d -m 700 "$DUMP_DIR" "$STATE_DIR"
 # shellcheck disable=SC2016 # variables développées dans le conteneur
 compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z0' >"$DUMP_DIR/wsb.dump.tmp"
 # shellcheck disable=SC2016
 compose exec -T db sh -c 'pg_dumpall -U "$POSTGRES_USER" --globals-only' >"$DUMP_DIR/globals.sql.tmp"
-[ -s "$DUMP_DIR/wsb.dump.tmp" ] || die "dump vide."
+[ -s "$DUMP_DIR/globals.sql.tmp" ] || die "rôles vides."
+compose exec -T db pg_restore -l <"$DUMP_DIR/wsb.dump.tmp" >/dev/null || die "dump illisible."
 mv -f "$DUMP_DIR/wsb.dump.tmp" "$DUMP_DIR/wsb.dump"
 mv -f "$DUMP_DIR/globals.sql.tmp" "$DUMP_DIR/globals.sql"
 
