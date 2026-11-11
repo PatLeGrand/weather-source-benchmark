@@ -231,6 +231,40 @@ def status(
         )
 
 
+@app.command("normalize")
+def normalize(
+    replay: Annotated[
+        bool, typer.Option(help="Reconstruit les dérivées (rôle propriétaire requis).")
+    ] = False,
+    since: Annotated[
+        str | None, typer.Option(help="Borne valid_time UTC YYYY-MM-DD du replay.")
+    ] = None,
+) -> None:
+    """Normalise le brut archivé, puis exécute le QC dans une transaction unique."""
+    from datetime import UTC, date, datetime, time
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline.normalisation import normaliser
+    from wsb.registry import load_registry
+
+    if replay != (since is not None):
+        raise typer.BadParameter("--replay et --since YYYY-MM-DD doivent être utilisés ensemble")
+    try:
+        depuis = datetime.combine(date.fromisoformat(since), time(), UTC) if since else None
+    except ValueError:
+        raise typer.BadParameter("Date attendue : YYYY-MM-DD", param_hint="--since") from None
+    engine = create_engine_utc()
+    try:
+        with engine.begin() as conn:
+            bilan = normaliser(conn, load_registry(), depuis=depuis)
+    finally:
+        engine.dispose()
+    typer.echo(
+        f"{bilan.observations} observations, {bilan.previsions} prévisions, "
+        f"{bilan.evenements} événements QC"
+    )
+
+
 @app.command()
 def pair() -> None:
     """Apparie les observations aux prévisions de même location, variable et validité."""
