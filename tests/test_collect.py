@@ -91,6 +91,20 @@ def test_succes_archive_et_compte_les_appels(base: Connection) -> None:
     assert incidents(base) == []
 
 
+def test_seulement_restreint_aux_sources_dues(base: Connection) -> None:
+    http, vus = client()
+    bilan = collecter(
+        base,
+        registre(),
+        client=http,
+        now=lambda: NOW,
+        wait=wait_none(),
+        seulement={"open-meteo/gfs_global"},
+    )
+    assert bilan.nouveaux == 1
+    assert [r.url.params["models"] for r in vus] == ["gfs_global"]
+
+
 def test_relance_dans_la_meme_heure_ne_fait_rien(base: Connection) -> None:
     lancer(base, client()[0])
     avant = appels(base)

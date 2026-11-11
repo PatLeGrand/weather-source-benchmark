@@ -1,0 +1,12 @@
+# Toutes les heures à hh:10 UTC ; le job ne collecte que les sources dues à cette heure
+# (cadence du registre, décalée de la sortie des runs).
+[Unit]
+Description=wsb : collecte fournisseurs horaire
+
+[Timer]
+OnCalendar=*-*-* *:10:00 UTC
+AccuracySec=1min
+Unit=wsb-job@collecte.service
+
+[Install]
+WantedBy=timers.target

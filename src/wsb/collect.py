@@ -5,7 +5,7 @@ HTTP est comptée dans `provider_calls` et committée avant l'envoi : le quota d
 un plantage. Un échec devient un incident et la collecte continue. Rien n'est parsé ici.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -121,8 +121,12 @@ def collecter(
     client: httpx.Client | None = None,
     now: Callable[[], datetime] = _maintenant,
     wait: wait_base | None = None,
+    seulement: Collection[str] | None = None,
 ) -> Bilan:
-    """Collecte chaque source avec adaptateur et fournisseur actif, pour chaque lieu actif."""
+    """Collecte chaque source avec adaptateur et fournisseur actif, pour chaque lieu actif.
+
+    `seulement` restreint la collecte à ces identifiants de source (planification, #65).
+    """
     bilan = Bilan(sans_adaptateur=missing_adapters(registre))
     with _transaction(db) as conn:
         lieux = conn.execute(
@@ -136,7 +140,9 @@ def collecter(
     sources = [
         s
         for s in registre.sources()
-        if s.fournisseur_id in ids and s.fournisseur_id not in bilan.sans_adaptateur
+        if s.fournisseur_id in ids
+        and s.fournisseur_id not in bilan.sans_adaptateur
+        and (seulement is None or s.id in seulement)
     ]
     courant = 0
     quota: int | None = None

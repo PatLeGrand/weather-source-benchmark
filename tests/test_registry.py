@@ -189,6 +189,19 @@ def test_cadence_un_seul_run_par_jour(cadence: int, accepte: bool) -> None:
             Registre.model_validate(d)
 
 
+@pytest.mark.parametrize(
+    ("cadence", "accepte"), [(12, True), (24, True), (48, True), (18, False), (36, False)]
+)
+def test_cadence_compatible_avec_la_journee(cadence: int, accepte: bool) -> None:
+    d = registre_minimal()
+    _modele(d)["cadence_snapshot_h"] = cadence
+    if accepte:
+        Registre.model_validate(d)
+    else:
+        with pytest.raises(ValidationError, match="multiple de 24"):
+            Registre.model_validate(d)
+
+
 def test_modele_remplace_variable_heritee() -> None:
     d = registre_minimal()
     _modele(d)["variables"] = {"temperature_2m": _variable(unite_source="degF")}
