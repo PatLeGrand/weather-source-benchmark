@@ -62,6 +62,7 @@ def test_desaccumulation_trie_et_soustrait() -> None:
     points = [point(T + H, 5, T - H), point(T, 2, T - H)]
     bilan = normaliser(points, source("cumul_depuis_debut_du_run"), {V: "mm"})
     assert [n.value for n in bilan.previsions] == [2, 3]
+    assert [n.lead_time_hours for n in bilan.previsions] == [1, 2]
     assert [(n.window_start, n.window_end) for n in bilan.previsions] == [(T - H, T), (T, T + H)]
     assert not bilan.ecartes
 
@@ -118,8 +119,11 @@ def test_incoherence_adaptateur(update: dict, message: str) -> None:
         normaliser([point().model_copy(update=update)], source(), {V: "mm"})
 
 
-def test_doublon_apres_normalisation() -> None:
-    with pytest.raises(ValueError, match="doublon après normalisation"):
+# À sémantique fixe par variable, la translation temporelle est injective.
+# Deux variables restent distinctes dans la clé de sortie : aucun vrai doublon
+# après normalisation ne peut être construit avec une Source ordinaire.
+def test_doublon_entree() -> None:
+    with pytest.raises(ValueError, match="point en doublon"):
         normaliser([point(), point()], source("somme_heure_suivante"), {V: "mm"})
 
 
@@ -136,3 +140,61 @@ def test_ligne_forecast() -> None:
         "lead_time_hours": 4,
         "probability": None,
     }
+
+
+def test_premier_cumul_negatif() -> None:
+    bilan = normaliser([point(T, -1, T - H)], source("cumul_depuis_debut_du_run"), {V: "mm"})
+    assert bilan.previsions == []
+    assert bilan.ecartes == {"cumul_negatif": 1}
+
+
+def test_cumul_decroissant_invalide_la_base() -> None:
+    points = [point(T, 2, T - H), point(T + H, 1, T - H), point(T + 2 * H, 4, T - H)]
+    bilan = normaliser(points, source("cumul_depuis_debut_du_run"), {V: "mm"})
+    assert [n.value for n in bilan.previsions] == [2]
+    assert bilan.ecartes == {"cumul_decroissant": 1, "cumul_sans_base": 1}
+
+
+def test_cumuls_meme_heure_runs_distincts() -> None:
+    points = [point(T, 2, T - H), point(T, 3, T - 2 * H)]
+    bilan = normaliser(points, source("cumul_depuis_debut_du_run"), {V: "mm"})
+    assert [(n.issued_at, n.value) for n in bilan.previsions] == [(T - H, 2)]
+    assert bilan.ecartes == {"cumul_sans_base": 1}
+
+
+def test_cumuls_meme_heure_meme_run_rejetes_en_entree() -> None:
+    # Le garde-fou « cumul en doublon » est précédé par celui des entrées.
+    with pytest.raises(ValueError, match="point en doublon"):
+        normaliser([point(), point(value=2)], source("cumul_depuis_debut_du_run"), {V: "mm"})
+
+
+def test_max_heure_precedente() -> None:
+    bilan = normaliser([point()], source("max_heure_precedente"), {V: "mm"})
+    [n] = bilan.previsions
+    assert (n.window_start, n.window_end, n.valid_time) == (T - H, T, T)
+    assert n.lead_time_hours == 4
+    assert n.value == 1
+    assert not bilan.ecartes
+
+
+def test_unite_canonique_absente() -> None:
+    with pytest.raises(ValueError, match="unité canonique non déclarée"):
+        normaliser([point()], source(), {})
+
+
+def test_variable_du_catalogue_acceptee() -> None:
+    base = source()
+    fournisseur = base.fournisseur.model_copy(
+        update={"catalogue_variables": {V: base.variables[V]}}
+    )
+    modele = base.modele.model_copy(update={"variables": {}})
+    catalogue = base.model_copy(
+        update={"variables": {}, "modele": modele, "fournisseur": fournisseur}
+    )
+    assert V not in catalogue.variables
+    assert V not in catalogue.modele.variables
+    assert V in catalogue.variables_connues
+    bilan = normaliser([point()], catalogue, {V: "mm"})
+    assert len(bilan.previsions) == 1
+    assert bilan.previsions[0].value == 1
+    assert not bilan.ecartes
