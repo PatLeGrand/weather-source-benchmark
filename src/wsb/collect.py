@@ -140,6 +140,7 @@ def collecter(
     ]
     courant = 0
     quota: int | None = None
+    code = ""
 
     def compter(_: httpx.Request) -> None:
         with _transaction(db) as conn:
@@ -154,7 +155,7 @@ def collecter(
                     )
                 ).scalar_one()
                 if appels >= quota:
-                    raise _QuotaError(f"fournisseur {courant} : quota journalier atteint")
+                    raise _QuotaError(f"{code} : quota journalier atteint")
             conn.execute(insert(provider_calls).values(provider_id=courant, called_at=now()))
 
     http = client or make_client()
@@ -163,6 +164,7 @@ def collecter(
         for source in sources:
             courant = ids[source.fournisseur_id]
             quota = source.fournisseur.quota.par_jour
+            code = source.fournisseur_id
             for lieu in lieux:
                 point = Location(id=lieu.code, lat=lieu.lat, lon=lieu.lon)
                 debut_heure = now().replace(minute=0, second=0, microsecond=0)
