@@ -52,13 +52,18 @@ def station_collector(
     station_id: Annotated[str, typer.Option("--station-id", envvar="WSB_STATION_ID")],
     hote: Annotated[str, typer.Option("--hote")] = "0.0.0.0",
     port: Annotated[int, typer.Option("--port", min=0, max=65535)] = 80,
+    relais_wu: Annotated[
+        bool, typer.Option("--relais-wu", help="Retransmet à WU après réponse locale.")
+    ] = False,
     synchronous: Annotated[ModeSynchronous, typer.Option("--synchronous")] = ModeSynchronous.FULL,
 ) -> None:
     """Reçoit les envois WU et les conserve avant de répondre."""
     stockage = Tampon(tampon, synchronous=synchronous.value)
     suivi = SuiviHorloge()
     try:
-        with construire_serveur(hote, port, stockage, station_id, suivi, lire_boot_id()) as serveur:
+        with construire_serveur(
+            hote, port, stockage, station_id, suivi, lire_boot_id(), relais_wu=relais_wu
+        ) as serveur:
             suivi.start()
             with suppress(KeyboardInterrupt):
                 serveur.serve_forever()
