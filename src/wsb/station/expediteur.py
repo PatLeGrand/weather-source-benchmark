@@ -5,7 +5,6 @@ import json
 import logging
 import random
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -14,6 +13,7 @@ from itertools import takewhile
 
 import httpx
 
+from wsb.station.enregistrement import HASH_VERSION
 from wsb.station.tampon import Tampon
 
 journal = logging.getLogger(__name__)
@@ -111,14 +111,15 @@ class Expediteur:
         try:
             reponse = self._client.post(
                 self._url,
-                content=self._corps([], 1),
+                content=self._corps([], HASH_VERSION),
                 headers={
                     "Authorization": f"Bearer {self._jeton}",
                     "Content-Type": "application/json",
                     "Date": format_datetime(self._horloge(), usegmt=True),
                 },
             )
-            journal.warning("heartbeat : statut %s", reponse.status_code)
+            if reponse.status_code != 200:
+                journal.warning("heartbeat refusé : statut %s", reponse.status_code)
         except httpx.HTTPError as e:
             journal.warning("heartbeat échoué : %s", type(e).__name__)
 
@@ -132,13 +133,24 @@ class Expediteur:
         return float(base * (0.5 + self._aleatoire() / 2))
 
     def executer(self, arret: threading.Event) -> None:
+        fin_heartbeat = threading.Event()
+
+        def battre() -> None:
+            while not fin_heartbeat.wait(300):
+                self.heartbeat()
+
+        thread = threading.Thread(target=battre, daemon=True)
+        thread.start()
+        try:
+            self._executer(arret)
+        finally:
+            fin_heartbeat.set()
+            thread.join()
+
+    def _executer(self, arret: threading.Event) -> None:
         """Boucle jusqu'à `arret` ; les attentes passent par `arret.wait`."""
-        prochain_heartbeat = time.monotonic() + 300
         prochaine_purge = self._horloge()
         while not arret.is_set():
-            if time.monotonic() >= prochain_heartbeat:
-                self.heartbeat()
-                prochain_heartbeat = time.monotonic() + 300
             if self._horloge() >= prochaine_purge:
                 self._purger()
                 prochaine_purge = self._horloge() + PURGE_INTERVALLE
@@ -147,5 +159,5 @@ class Expediteur:
             elif self.envoyer_un_lot():
                 self._echecs = 0
             else:
-                arret.wait(min(self.delai_echec(), max(0, prochain_heartbeat - time.monotonic())))
+                arret.wait(self.delai_echec())
                 self._echecs += 1

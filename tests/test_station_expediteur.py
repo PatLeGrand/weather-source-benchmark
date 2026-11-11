@@ -175,7 +175,7 @@ def test_backoff_et_gigue(tampon: Tampon) -> None:
     e = exp(tampon, _echec(httpx.Response(500)), aleatoire=lambda: 1.0)
     e.executer(Arret())
     assert attentes[:5] == [5, 10, 20, 40, 80]
-    assert 299 < max(attentes) <= 300
+    assert max(attentes) == BACKOFF_MAX
     e_min = exp(tampon, _echec(httpx.Response(500)), aleatoire=lambda: 0.0)
     assert e_min.delai_echec() == 2.5
 
@@ -307,3 +307,19 @@ def test_cli_sans_jeton(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert resultat.exit_code == 1
     assert not (tmp_path / "t.db").exists()
+
+
+def test_heartbeat(tampon: Tampon) -> None:
+    vus: list[httpx.Request] = []
+
+    def h(request: httpx.Request) -> httpx.Response:
+        vus.append(request)
+        return httpx.Response(200)
+
+    exp(tampon, h).heartbeat()
+    assert json.loads(vus[0].content) == {
+        "station_id": "sta-test", "hash_version": 1, "records": []
+    }
+    assert vus[0].headers["authorization"] == f"Bearer {TOKEN}"
+    assert vus[0].headers["date"] == "Wed, 04 Nov 2026 12:00:00 GMT"
+    assert tampon.en_attente() == 0
