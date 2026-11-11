@@ -222,12 +222,16 @@ def test_cli_aide() -> None:
 @pytest.mark.parametrize("collecteur", [True], indirect=True)
 @pytest.mark.parametrize("methode", ["GET", "POST"])
 def test_relais_apres_flush(
-    collecteur: Collecteur, methode: str, monkeypatch: pytest.MonkeyPatch
+    collecteur: Collecteur,
+    methode: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from http.server import BaseHTTPRequestHandler
 
     import httpx
 
+    caplog.set_level(logging.DEBUG)
     termine = threading.Event()
     flush = threading.Event()
     original = BaseHTTPRequestHandler.end_headers
@@ -264,6 +268,8 @@ def test_relais_apres_flush(
     assert appels[0].url.host == "weatherstation.wunderground.com"
     assert appels[0].url.query == cible.partition("?")[2].encode()
     assert appels[0].content == b"tempf=71.9"
+    collecteur.serveur.server_close()
+    assert "fixture-secret" not in caplog.text
 
 
 def test_relais_desactive(collecteur: Collecteur, monkeypatch: pytest.MonkeyPatch) -> None:

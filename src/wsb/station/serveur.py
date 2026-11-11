@@ -22,6 +22,15 @@ URL_WU = "https://weatherstation.wunderground.com" + CHEMIN
 DELAI_RELAIS = 3.0
 
 
+class _SansRequetesHttpx(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.WARNING
+
+
+logging.getLogger("httpx").addFilter(_SansRequetesHttpx())
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
 class ServeurCollecte(ThreadingHTTPServer):
     """Threads démons, attendus à la fermeture avant de libérer SQLite."""
 
