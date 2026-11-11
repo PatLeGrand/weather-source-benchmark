@@ -54,10 +54,10 @@ class Bilan:
     ecartes: Counter[str] = field(default_factory=Counter)
 
 
-def _lead(issued_at: datetime | None, fin: datetime) -> float | None:
+def _lead(issued_at: datetime | None, valid_time: datetime) -> float | None:
     if issued_at is None:
         return None
-    return (fin - issued_at) / HEURE
+    return (valid_time - issued_at) / HEURE
 
 
 def _fenetre(semantique: Semantique, t: datetime) -> tuple[datetime | None, datetime | None]:
@@ -126,10 +126,15 @@ def normaliser(points: Sequence[ForecastPoint], source: Source, unites: Mapping[
     """
     bilan = Bilan()
     cumuls: list[tuple[ForecastPoint, float]] = []
+    entrees: set[tuple[str, str, datetime | None, datetime]] = set()
     for p in points:
+        cle_entree = (p.location_id, p.variable, p.issued_at, p.valid_time)
+        if cle_entree in entrees:
+            raise ValueError(f"{source.id} : point en doublon {cle_entree}")
+        entrees.add(cle_entree)
         if p.source_id != source.id:
             raise ValueError(f"point de {p.source_id} normalisé avec la source {source.id}")
-        servie = source.variables.get(p.variable)
+        servie = source.variables_connues.get(p.variable)
         if servie is None:
             raise ValueError(f"{source.id} : variable non déclarée {p.variable}")
         if p.unite_source != servie.unite_source:
@@ -139,7 +144,10 @@ def normaliser(points: Sequence[ForecastPoint], source: Source, unites: Mapping[
         if servie.semantique == "inconnue":
             bilan.ecartes["semantique_inconnue"] += 1
             continue
-        valeur = convert(p.value, p.unite_source, unites[p.variable])
+        cible = unites.get(p.variable)
+        if cible is None:
+            raise ValueError(f"{source.id} : unité canonique non déclarée pour {p.variable}")
+        valeur = convert(p.value, p.unite_source, cible)
         if servie.semantique == "cumul_depuis_debut_du_run":
             cumuls.append((p, valeur))
         else:
