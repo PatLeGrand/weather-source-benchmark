@@ -313,6 +313,31 @@ def report(
 
 
 @app.command()
+def precip(
+    since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+) -> None:
+    """Tables de contingence et POD/FAR/CSI/ETS des précipitations par seuil."""
+    from datetime import UTC, datetime
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline import precipitations, rapport
+
+    try:
+        duree = rapport.parser_duree(since)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--since") from None
+    fin = datetime.now(UTC)
+    debut = fin - duree
+    engine = create_engine_utc()
+    try:
+        with engine.connect() as conn:
+            lignes = precipitations.charger_lignes(conn, debut, fin)
+    finally:
+        engine.dispose()
+    typer.echo(precipitations.formater(precipitations.construire(lignes), debut, fin))
+
+
+@app.command()
 def job(
     nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien")],
 ) -> None:
