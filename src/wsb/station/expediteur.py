@@ -13,6 +13,7 @@ from itertools import takewhile
 
 import httpx
 
+from wsb.station.enregistrement import HASH_VERSION
 from wsb.station.tampon import Tampon
 
 journal = logging.getLogger(__name__)
@@ -106,6 +107,22 @@ class Expediteur:
         self._tampon.marquer_envoyes(a_marquer, self._horloge())
         return a_marquer == envoyes
 
+    def heartbeat(self) -> None:
+        try:
+            reponse = self._client.post(
+                self._url,
+                content=self._corps([], HASH_VERSION),
+                headers={
+                    "Authorization": f"Bearer {self._jeton}",
+                    "Content-Type": "application/json",
+                    "Date": format_datetime(self._horloge(), usegmt=True),
+                },
+            )
+            if reponse.status_code != 200:
+                journal.warning("heartbeat refusé : statut %s", reponse.status_code)
+        except httpx.HTTPError as e:
+            journal.warning("heartbeat échoué : %s", type(e).__name__)
+
     def _purger(self) -> None:
         n = self._tampon.purger(self._horloge() - RETENTION)
         if n:
@@ -116,6 +133,21 @@ class Expediteur:
         return float(base * (0.5 + self._aleatoire() / 2))
 
     def executer(self, arret: threading.Event) -> None:
+        fin_heartbeat = threading.Event()
+
+        def battre() -> None:
+            while not fin_heartbeat.wait(300):
+                self.heartbeat()
+
+        thread = threading.Thread(target=battre, daemon=True)
+        thread.start()
+        try:
+            self._executer(arret)
+        finally:
+            fin_heartbeat.set()
+            thread.join()
+
+    def _executer(self, arret: threading.Event) -> None:
         """Boucle jusqu'à `arret` ; les attentes passent par `arret.wait`."""
         prochaine_purge = self._horloge()
         while not arret.is_set():
