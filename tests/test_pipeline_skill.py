@@ -16,6 +16,7 @@ from wsb.pipeline.skill import (
     construire_cellules,
     formater,
     ne_bat_pas_persistance,
+    skill_mae_interdit,
     skill_score,
 )
 
@@ -70,6 +71,11 @@ def test_cellules_et_signal_a_6h() -> None:
     assert texte.splitlines()[0] == BANDEAU
     assert "Paires écartées faute d'observation à l'émission : 2" in texte
     assert texte.count("NE BAT PAS LA PERSISTANCE") == 1
+
+
+def test_precipitations_refusees() -> None:
+    assert skill_mae_interdit("precipitation_1h")
+    assert not skill_mae_interdit("temperature_2m")
 
 
 def test_cli_since_invalide() -> None:

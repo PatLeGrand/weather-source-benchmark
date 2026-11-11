@@ -94,6 +94,11 @@ def construire_cellules(lignes: Sequence[LigneSkill]) -> list[CelluleSkill]:
     return [CelluleSkill(*k, score=skill_score(groupes[k])) for k in cles]
 
 
+def skill_mae_interdit(variable: str) -> bool:
+    """Précipitations : le MAE récompense « 0 mm », réservées aux scores catégoriels."""
+    return variable.startswith("precipitation")
+
+
 def ne_bat_pas_persistance(cellule: CelluleSkill) -> bool:
     return cellule.lead_bin == TRANCHE_PERSISTANCE and not cellule.score.bat_reference
 

@@ -362,6 +362,11 @@ def skill(
                 var_id, code, circulaire = rapport.resoudre_variable(conn, variable)
             except ValueError as e:
                 raise typer.BadParameter(str(e), param_hint="--variable") from None
+            if sk.skill_mae_interdit(code):
+                raise typer.BadParameter(
+                    f"{code} : skill score MAE/RMSE interdit, utiliser les scores catégoriels",
+                    param_hint="--variable",
+                )
             lignes, exclues = sk.charger_persistance(
                 conn, var_id, debut, fin, circulaire=circulaire
             )
