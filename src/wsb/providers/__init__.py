@@ -14,12 +14,14 @@ from wsb.providers.base import (
     register,
 )
 from wsb.providers.open_meteo import OpenMeteoAdapter
+from wsb.providers.openweathermap import OpenWeatherMapAdapter
 
 __all__ = [
     "FetchError",
     "ForecastPoint",
     "Location",
     "OpenMeteoAdapter",
+    "OpenWeatherMapAdapter",
     "PayloadError",
     "ProviderAdapter",
     "RawPayload",
