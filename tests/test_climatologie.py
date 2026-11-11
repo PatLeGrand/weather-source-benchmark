@@ -2,7 +2,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import Engine, select
+from starlette.testclient import TestClient
 
 from wsb.climatologie import parser_normales, station_proche, url_csv, valeur_climatologique
 from wsb.providers.base import PayloadError
@@ -54,7 +55,9 @@ def test_selection_absente() -> None:
         station_proche(b"1991-2020 Canadian Climate Normals Locations nearest to farthest")
 
 
-def test_ingestion_archive_base_idempotence(pg_client, config_dir, tmp_path) -> None:
+def test_ingestion_archive_base_idempotence(
+    pg_client: tuple[TestClient, Engine, str], config_dir: Path, tmp_path: Path
+) -> None:
     import httpx
 
     from wsb.archive import lire_blob
