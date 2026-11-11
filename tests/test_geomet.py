@@ -83,6 +83,8 @@ def test_invalid_metadata(field: str) -> None:
         http_status=200,
         body=json.dumps(data).encode(),
     )
-    with httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client:
-        with pytest.raises(PayloadError):
-            GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client,
+        pytest.raises(PayloadError),
+    ):
+        GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
