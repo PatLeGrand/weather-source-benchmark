@@ -69,6 +69,8 @@ et #45 (endpoint d'ingestion). Mise en service : [API et TLS](../deploy/README.m
 4. **Expéditeur.** Il envoie les lignes non acquittées, de la plus ancienne à la
    plus récente, par lots de 500 au plus (~0,5 Mo). Il réduit le lot si le corps dépasse
    1 Mo.
+   - Commande : `wsb station-sender --tampon <db>` ; variables `WSB_INGEST_URL`,
+     `WSB_STATION_ID`, `WSB_STATION_TOKEN` (jeton, jamais en argument).
    - Backoff exponentiel de 5 s à 15 min, avec gigue, remis à zéro après un succès.
    - Rattrapage après 7 jours de coupure : environ 16 lots.
 5. **Taille.** Une ligne fait ~0,7 Ko, à confirmer sur une fixture de `capture-wu.log`.

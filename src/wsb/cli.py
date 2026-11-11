@@ -1,5 +1,7 @@
 """Point d'entrée en ligne de commande."""
 
+import os
+import threading
 from contextlib import suppress
 from enum import StrEnum
 from pathlib import Path
@@ -62,6 +64,35 @@ def station_collector(
                 serveur.serve_forever()
     finally:
         suivi.fermer()
+        stockage.fermer()
+
+
+@app.command("station-sender")
+def station_sender(
+    tampon: Annotated[Path, typer.Option("--tampon", help="Chemin du tampon SQLite.")],
+    url: Annotated[str, typer.Option("--url", envvar="WSB_INGEST_URL")],
+    station_id: Annotated[str, typer.Option("--station-id", envvar="WSB_STATION_ID")],
+) -> None:
+    """Envoie les mesures du tampon au VPS et rejoue jusqu'à l'accusé."""
+    import httpx
+
+    from wsb.station.expediteur import Expediteur
+
+    jeton = os.environ.get("WSB_STATION_TOKEN")
+    if not jeton:
+        typer.echo("Variable d'environnement WSB_STATION_TOKEN manquante.", err=True)
+        raise typer.Exit(1)
+    stockage = Tampon(tampon)
+    try:
+        with httpx.Client(timeout=30) as client:
+            try:
+                expediteur = Expediteur(stockage, client, url, jeton, station_id)
+            except ValueError as e:
+                typer.echo(str(e), err=True)
+                raise typer.Exit(1) from None
+            with suppress(KeyboardInterrupt):
+                expediteur.executer(threading.Event())
+    finally:
         stockage.fermer()
 
 
