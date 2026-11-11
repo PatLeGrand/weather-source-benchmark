@@ -21,7 +21,7 @@ Le brut reste immuable ; seul `sent_at`, l'état de transit, est renseigné apr�
 Deux processus utilisent le même tampon : `wsb station-collector --tampon <db>` et
 `wsb station-sender --tampon <db>`. Ils utilisent `WSB_STATION_ID` ; l'expéditeur lit aussi
 `WSB_INGEST_URL` et `WSB_STATION_TOKEN`. Le jeton reste hors dépôt et hors arguments CLI.
-Le relais vers WU est optionnel (`station-collector --relais-wu`) : asynchrone après la
+Le relais vers WU est optionnel (`wsb station-collector --relais-wu`) : asynchrone après la
 réponse locale, au mieux et sans rejeu ; il ne conditionne pas l'archivage.
 
 ## Transfert et acquittement
