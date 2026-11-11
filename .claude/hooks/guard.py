@@ -22,7 +22,7 @@ def protected(value: str, *, ancestors: bool = False) -> bool:
         or path.name == ".env"
         or (path.name.startswith(".env.") and path.name != ".env.example")
         or path.suffix in {".key", ".pem"}
-        or "secrets" in path.parts
+        or any(part == "secrets" or part.startswith("secrets.") for part in path.parts)
     )
 
 
@@ -42,13 +42,15 @@ def main() -> None:
         tokens = shlex.split(command, comments=True)
         blocked = any(protected(token) for token in tokens)
         # Ne pas résoudre un chemin avec un cwd ou une expansion inconnus.
-        blocked = blocked or bool(re.search(r"\bcd\b|[$`]|\b(?:pushd|popd)\b", command))
-        if re.search(r"\b(rm|rmdir|mv|find|rsync|chmod|chown)\b", command):
+        blocked = blocked or bool(re.search(r"(?:^|[;&|()\n])\s*(?:cd|pushd|popd)\b|[$`]", command))
+        if re.search(r"\b(rm|rmdir|mv|rsync|chmod|chown)\b|-(?:delete|exec|execdir)\b", command):
             blocked = blocked or any(
                 protected(token, ancestors=True) for token in tokens if not token.startswith("-")
             )
         blocked = blocked or bool(
-            re.search(r"data[/\\]+raw|\.env\b|secrets[/\\]|\.(?:key|pem)\b", command)
+            re.search(
+                r"data[/\\]+raw|\.env(?!\.example\b)\b|secrets(?:\.|[/\\])|\.(?:key|pem)\b", command
+            )
         )
     if blocked:
         print(
