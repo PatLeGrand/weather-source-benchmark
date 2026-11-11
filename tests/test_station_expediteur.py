@@ -318,7 +318,9 @@ def test_heartbeat(tampon: Tampon) -> None:
 
     exp(tampon, h).heartbeat()
     assert json.loads(vus[0].content) == {
-        "station_id": "sta-test", "hash_version": 1, "records": []
+        "station_id": "sta-test",
+        "hash_version": 1,
+        "records": [],
     }
     assert vus[0].headers["authorization"] == f"Bearer {TOKEN}"
     assert vus[0].headers["date"] == "Wed, 04 Nov 2026 12:00:00 GMT"

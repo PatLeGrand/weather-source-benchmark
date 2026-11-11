@@ -241,9 +241,11 @@ def test_lots_concurrents_sans_doublon(pg_client: tuple[TestClient, Engine, str]
 def test_heartbeat_sans_archive() -> None:
     engine = MagicMock(spec=Engine)
     with TestClient(creer_app(engine=engine, jetons={"sta-test": [HASH]})) as c:
-        r = c.post("/ingest/station", headers=AUTH, json={
-            "station_id": "sta-test", "hash_version": 1, "records": []
-        })
+        r = c.post(
+            "/ingest/station",
+            headers=AUTH,
+            json={"station_id": "sta-test", "hash_version": 1, "records": []},
+        )
     assert r.status_code == 200
     assert r.json() == {"acked": [], "quarantined": []}
     engine.begin.assert_not_called()
