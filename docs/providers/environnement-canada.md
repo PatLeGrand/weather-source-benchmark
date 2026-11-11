@@ -107,3 +107,10 @@ Le Datamart garde 30 jours ([dm]).
 [rdps-dm]: https://eccc-msc.github.io/open-data/msc-data/nwp_rdps/readme_rdps-datamart_en/
 [hrdps]: https://eccc-msc.github.io/open-data/msc-data/nwp_hrdps/readme_hrdps_en/
 [hrdps-dm]: https://eccc-msc.github.io/open-data/msc-data/nwp_hrdps/readme_hrdps-datamart_en/
+
+## Adaptateur #53
+WMS ponctuel retenu pour le MVP ; chaque réponse HTTP est archivée sans enveloppe.
+Sélection prudente du cycle : délai de 5 h GDPS, 4 h RDPS/HRDPS après le run UTC.
+Chaque couche et échéance native fait un appel ; pluie GDPS limitée à 84 h.
+Le run est relu depuis `dim_reference_time`, vérifié contre la requête archivée.
+La politique recommande Datamart pour les archives : cette tension reste une limite du MVP.

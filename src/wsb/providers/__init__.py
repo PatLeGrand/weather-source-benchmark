@@ -31,3 +31,5 @@ __all__ = [
     "missing_adapters",
     "register",
 ]
+
+from wsb.providers import geomet as geomet
