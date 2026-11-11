@@ -22,7 +22,9 @@ def source(semantique: str = "instant", unite: str = "mm") -> Source:
     return base.model_copy(update={"variables": {V: variable}})
 
 
-def point(t: datetime = T, value: float = 1.0, issued: datetime | None = T - 4 * H):
+def point(
+    t: datetime = T, value: float = 1.0, issued: datetime | None = T - 4 * H
+) -> ForecastPoint:
     return ForecastPoint(
         source_id=source().id,
         location_id="montreal",
@@ -114,7 +116,7 @@ def test_conversion_unite() -> None:
         ({"unite_source": "m"}, "registre"),
     ],
 )
-def test_incoherence_adaptateur(update: dict, message: str) -> None:
+def test_incoherence_adaptateur(update: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         normaliser([point().model_copy(update=update)], source(), {V: "mm"})
 
