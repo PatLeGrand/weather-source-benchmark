@@ -354,3 +354,14 @@ provider_incidents = Table(
     Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     Index(None, "provider_id", "occurred_at"),
 )
+
+# Un appel HTTP fournisseur par ligne, enregistré avant l'envoi (#54) : compteur de quota
+# persistant, compté par jour UTC. Ajout seul, comme les journaux de #40.
+provider_calls = Table(
+    "provider_calls",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("called_at", DateTime(timezone=True), nullable=False),
+    Index(None, "provider_id", "called_at"),
+)

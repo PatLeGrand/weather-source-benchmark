@@ -150,3 +150,27 @@ def ingestion_server(
         access_log=False,
         proxy_headers=False,
     )
+
+
+@app.command("collect-providers")
+def collect_providers() -> None:
+    """Collecte une fois chaque source ayant un adaptateur, pour chaque lieu actif."""
+    import wsb.providers  # noqa: F401  # enregistre les adaptateurs
+    from wsb.collect import collecter
+    from wsb.db import create_engine_utc
+    from wsb.registry import load_registry
+
+    engine = create_engine_utc()
+    try:
+        bilan = collecter(engine, load_registry())
+    finally:
+        engine.dispose()
+
+    if bilan.sans_adaptateur:
+        typer.echo(f"Sans adaptateur : {', '.join(bilan.sans_adaptateur)}")
+    typer.echo(
+        f"{bilan.nouveaux} archivés, {bilan.connus} déjà connus, "
+        f"{bilan.sautes} sautés, {bilan.incidents} incidents"
+    )
+    if bilan.incidents:
+        raise typer.Exit(1)
