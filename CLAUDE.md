@@ -40,5 +40,19 @@ en squash, release `develop → main` en merge commit.
 Skill `kanban` : l'orchestrateur déplace la carte de l'issue selon l'avancement et se
 l'attribue dès qu'il code dessus.
 
-## État
-Phase 0 — cadrage. Pas encore de code.
+## Structure et commandes
+- `src/wsb/` : CLI, ingestion, fournisseurs, stations, archive et base.
+- `tests/` : tests ; `migrations/` : Alembic ; `config/` : configuration.
+- `docs/` : documentation courte ; `.claude/` : agents, skills et hooks.
+- Installation : `uv sync --group dev`.
+- Vérification : `make lint`, `make typecheck`, `make test`.
+- Base locale : `make up`, `make migrate`, `make seed`.
+
+## Tests et protections
+Toute métrique est testée contre une valeur de référence connue.
+Les hooks dans `.claude/hooks/` protègent `data/raw/` et les fichiers de secrets.
+Le garde shell refuse conservativement toute référence explicite à ces chemins,
+y compris en lecture ; utiliser l'outil Read pour consulter un fichier protégé.
+Les changements de répertoire et expansions shell sont aussi refusés par prudence.
+Après édition d'un `.py`, le hook lance `ruff check` et `mypy` sans modifier les fichiers.
+Ces gardes sont une défense locale, pas une sandbox contre du code arbitraire.
