@@ -26,6 +26,7 @@ from sqlalchemy import Connection, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from wsb.archive import lire_blob
+from wsb.pipeline.qc import hors_plage
 from wsb.schema import observations, qc_events, raw_payloads, stations, variables
 from wsb.units import f_to_c, inhg_to_hpa, mph_to_ms
 
@@ -136,24 +137,36 @@ class _Pluie:
     temps: list[datetime]
     payloads: list[int]
     deltas: list[int]  # centièmes de pouce
+    rainin_mm: list[float | None]
     anormales: set[datetime]
     incompletes: set[datetime]
 
 
 def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
     """Étape 2 de la règle `cumul_journalier_differencie` sur la série continue."""
-    serie = [(e.recu, d, e.payload_id) for e in echs if (d := _centiemes(e)) is not None]
-    p = _Pluie([t for t, _, _ in serie], [pid for _, _, pid in serie], [], set(), set())
+    serie = [(e, d) for e in echs if (d := _centiemes(e)) is not None]
+    p = _Pluie(
+        [e.recu for e, _ in serie],
+        [e.payload_id for e, _ in serie],
+        [],
+        [
+            v_in * 25.4 if (v_in := _nombre(e, "rainin")) is not None and v_in >= 0 else None
+            for e, _ in serie
+        ],
+        set(),
+        set(),
+    )
     baisses: list[tuple[datetime, bool]] = []  # (instant, l'heure de la baisse est suspecte)
     r: int | None = None
-    for i, (t, d, _) in enumerate(serie):
+    for i, (e, d) in enumerate(serie):
+        t = e.recu
         if r is None:
             delta, r = 0, d
         elif d >= r:
             delta, r = d - r, d
         else:
             suivant = serie[i + 1] if i + 1 < len(serie) else None
-            if suivant is not None and suivant[0] - t > ECART_MAX:
+            if suivant is not None and suivant[0].recu - t > ECART_MAX:
                 suivant = None
             if suivant is not None and suivant[1] >= r:
                 delta = 0
@@ -161,9 +174,9 @@ def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
             elif suivant is not None and _remise_locale(t, fuseau) and d <= REMISE_MAX_CENTIEMES:
                 delta, r = d, d
                 baisses.append((t, False))
-                if t - serie[i - 1][0] > ECART_REMISE:
+                if t - serie[i - 1][0].recu > ECART_REMISE:
                     # Pluie perdue entre l'échantillon précédent et la remise à zéro.
-                    p.incompletes.update({_heure(serie[i - 1][0]), _heure(t)})
+                    p.incompletes.update({_heure(serie[i - 1][0].recu), _heure(t)})
             else:
                 delta, r = 0, d
                 baisses.append((t, True))
@@ -172,7 +185,7 @@ def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
         p.deltas.append(delta)
         if i and delta:
             mm = delta * 0.254
-            heures = (t - serie[i - 1][0]).total_seconds() / 3600
+            heures = (t - serie[i - 1][0].recu).total_seconds() / 3600
             if mm > DELTA_INTENSITE_MM and mm > INTENSITE_MAX_MM_H * heures:
                 p.anormales.add(_heure(t))
     for t, suspecte in baisses:
@@ -197,6 +210,19 @@ def _ligne_pluie(p: _Pluie, h: datetime) -> Ligne | None:
     if trou or h in p.incompletes:
         flags.append("INCOMPLETE")
     mm = sum(p.deltas[lo:hi]) * 254 / 1000
+    # Contrôle informatif contre `rainin` à H (échantillon le plus proche dans [H-5min, H+5min]).
+    proches_rain = [
+        (abs(p.temps[j] - h), p.temps[j], r_mm)
+        for j in range(
+            bisect_left(p.temps, h - TOLERANCE),
+            bisect_right(p.temps, h + TOLERANCE),
+        )
+        if (r_mm := p.rainin_mm[j]) is not None
+    ]
+    if proches_rain:
+        _, _, rainin_h = min(proches_rain)
+        if abs(rainin_h - mm) > max(0.5, 0.2 * mm):
+            flags.append("PLUIE_INCOHERENTE")
     return Ligne("precipitation_1h", h, mm, h - HEURE, h, tuple(flags), p.payloads[hi - 1])
 
 
@@ -328,26 +354,42 @@ def normaliser_station(
         h += HEURE
     lignes, calmes = deriver(echs, heures, ZoneInfo(fuseau) if fuseau else None)
 
-    ids: dict[str, int] = {c: i for c, i in conn.execute(select(variables.c.code, variables.c.id))}
+    var_rows = conn.execute(
+        select(
+            variables.c.code,
+            variables.c.id,
+            variables.c.valid_min,
+            variables.c.valid_max,
+            variables.c.circular,
+        )
+    ).all()
+    ids: dict[str, int] = {r.code: r.id for r in var_rows}
+    bornes: dict[str, tuple[float, float, bool]] = {
+        r.code: (float(r.valid_min), float(r.valid_max), bool(r.circular)) for r in var_rows
+    }
     n = 0
     if lignes:
+        valeurs = []
+        for li in lignes:
+            vmin, vmax, circ = bornes[li.variable]
+            flags = list(li.qc_flags)
+            if "HORS_PLAGE" not in flags and hors_plage(li.value, vmin, vmax, circulaire=circ):
+                flags.append("HORS_PLAGE")
+            valeurs.append(
+                {
+                    "station_id": station_id,
+                    "variable_id": ids[li.variable],
+                    "valid_time": li.valid_time,
+                    "value": li.value,
+                    "window_start": li.window_start,
+                    "window_end": li.window_end,
+                    "qc_flags": flags,
+                    "payload_id": li.payload_id,
+                }
+            )
         inseres = conn.execute(
             pg_insert(observations)
-            .values(
-                [
-                    {
-                        "station_id": station_id,
-                        "variable_id": ids[li.variable],
-                        "valid_time": li.valid_time,
-                        "value": li.value,
-                        "window_start": li.window_start,
-                        "window_end": li.window_end,
-                        "qc_flags": list(li.qc_flags),
-                        "payload_id": li.payload_id,
-                    }
-                    for li in lignes
-                ]
-            )
+            .values(valeurs)
             .on_conflict_do_nothing(index_elements=["station_id", "variable_id", "valid_time"])
             .returning(observations.c.id)
         ).all()
