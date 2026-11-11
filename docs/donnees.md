@@ -40,3 +40,12 @@ Le moteur QC (#58) devra combiner les flags initiaux et les événements de sa v
 filtrer les mesures. Le mécanisme de recalcul versionné (#59) reste à définir : il ne peut
 pas purger ces tables avec le rôle applicatif. Cette migration ne normalise aucune donnée
 (#56 et #57).
+
+## Normalisation des observations (#56)
+`wsb normalize-observations` (module `wsb.pipeline.observations`) transforme les envois
+station archivés en lignes horaires selon `config/variables.yaml` : heure de réception UTC,
+unités canoniques, `payload_id` du dernier échantillon utilisé. Une heure H n'est calculée
+qu'une fois close (un envoi reçu à H + 45 min ou après) ; les envois sans horloge
+synchronisée ou en quarantaine sont ignorés. Relancer ne crée aucun doublon.
+Pression : seule `pressure_msl` (champ `baromin`) existe ; la pression station n'est pas
+transmise par la console. Vent calme : pas de direction, un `qc_events` `CALME`.

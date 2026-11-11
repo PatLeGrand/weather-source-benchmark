@@ -174,3 +174,21 @@ def collect_providers() -> None:
     )
     if bilan.incidents:
         raise typer.Exit(1)
+
+
+@app.command("normalize-observations")
+def normalize_observations() -> None:
+    """Normalise les heures closes des stations actives vers `observations`."""
+    from wsb.db import create_engine_utc
+    from wsb.pipeline.observations import normaliser
+
+    engine = create_engine_utc()
+    try:
+        with engine.begin() as conn:
+            bilan = normaliser(conn)
+    finally:
+        engine.dispose()
+    typer.echo(
+        f"{bilan.observations} observations, {bilan.calmes} heures calmes "
+        f"({', '.join(bilan.stations) or 'aucune station active'})"
+    )
