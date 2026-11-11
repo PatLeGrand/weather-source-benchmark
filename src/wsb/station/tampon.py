@@ -1,14 +1,16 @@
 """Tampon SQLite local du Pi (décision #30) : append-only, seule `sent_at` est écrite plus tard.
 
 Le contenu d'une ligne ne change jamais ; les triggers le garantissent même face à un
-UPDATE ou un DELETE écrit à la main. La purge des lignes acquittées appartient à #44."""
+UPDATE ou un DELETE écrit à la main. Les lignes acquittées anciennes sont purgées ici (#44)."""
 
 import sqlite3
 import threading
+from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from wsb.station.enregistrement import Enregistrement
+from wsb.station.enregistrement import Enregistrement, horodatage
 
 VERSION_SCHEMA = 1
 
@@ -131,6 +133,58 @@ class Tampon:
                 "SELECT count(*) FROM mesures WHERE sent_at IS NULL"
             ).fetchone()[0]
             return n
+
+    def a_envoyer(self, limite: int) -> list[Enregistrement]:
+        """Les `limite` plus anciennes lignes non acquittées."""
+        requete = (
+            f"SELECT {', '.join(_COLONNES)} FROM mesures WHERE sent_at IS NULL "
+            "ORDER BY received_at, id LIMIT ?"
+        )
+        with self._verrou:
+            lignes = self._cx.execute(requete, (limite,)).fetchall()
+        return [
+            Enregistrement(
+                id=r[0],
+                hash_version=r[1],
+                station_id=r[2],
+                received_at=r[3],
+                clock_synced=bool(r[4]),
+                monotonic_ns=r[5],
+                boot_id=r[6],
+                method=r[7],
+                path=r[8],
+                query=r[9],
+                body=r[10],
+            )
+            for r in lignes
+        ]
+
+    def marquer_envoyes(self, ids: Iterable[str], instant: datetime) -> int:
+        """Date l'accusé des lignes données, sans jamais écraser un `sent_at` existant."""
+        quand = horodatage(instant)
+        with self._verrou:
+            self._cx.execute("BEGIN IMMEDIATE")
+            try:
+                n = sum(
+                    self._cx.execute(
+                        "UPDATE mesures SET sent_at = ? WHERE id = ? AND sent_at IS NULL",
+                        (quand, i),
+                    ).rowcount
+                    for i in ids
+                )
+            except BaseException:
+                self._cx.execute("ROLLBACK")
+                raise
+            self._cx.execute("COMMIT")
+            return n
+
+    def purger(self, avant: datetime) -> int:
+        """Supprime les lignes acquittées avant `avant` ; les non acquittées restent."""
+        limite = horodatage(avant)
+        with self._verrou:
+            return self._cx.execute(
+                "DELETE FROM mesures WHERE sent_at IS NOT NULL AND sent_at < ?", (limite,)
+            ).rowcount
 
     def fermer(self) -> None:
         with self._verrou:

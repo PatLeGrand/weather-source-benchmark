@@ -2,6 +2,7 @@
 
 import sqlite3
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,9 @@ E = Enregistrement(
     query="ID=TEST01&PASSWORD=***",
     body="",
 )
+
+
+EST = timezone(timedelta(hours=-5))
 
 
 @pytest.fixture
@@ -99,3 +103,62 @@ def test_schema_inconnu_refuse(chemin: Path) -> None:
     sqlite3.connect(chemin).execute("PRAGMA user_version = 99")
     with pytest.raises(TamponError, match="99"):
         Tampon(chemin)
+
+
+def _t(jour: int, heure: int = 0) -> datetime:
+    return datetime(2026, 11, jour, heure, tzinfo=UTC)
+
+
+def _remplir(t: Tampon, n: int) -> list[Enregistrement]:
+    lignes = [
+        replace(E, id=f"{i:064x}", received_at=f"2026-11-01T00:00:{n - i:02d}.000000Z")
+        for i in range(n)
+    ]
+    for e in lignes:
+        t.inserer(e)
+    return lignes
+
+
+def test_a_envoyer_ordre_limite_et_exclusion(chemin: Path) -> None:
+    t = Tampon(chemin)
+    lignes = _remplir(t, 4)
+    attendu = sorted(lignes, key=lambda e: e.received_at)
+    assert t.a_envoyer(10) == attendu
+    assert t.a_envoyer(2) == attendu[:2]
+    t.marquer_envoyes([attendu[0].id], _t(2))
+    assert t.a_envoyer(10) == attendu[1:]
+
+
+def test_marquer_envoyes_ecrase_jamais(chemin: Path) -> None:
+    t = Tampon(chemin)
+    a, b = _remplir(t, 2)
+    assert t.marquer_envoyes([a.id, "inconnu"], _t(2)) == 1
+    assert t.marquer_envoyes([a.id, b.id], _t(3)) == 1
+    t.fermer()
+    rows = sqlite3.connect(chemin).execute("SELECT id, sent_at FROM mesures ORDER BY id").fetchall()
+    assert rows == [(a.id, "2026-11-02T00:00:00.000000Z"), (b.id, "2026-11-03T00:00:00.000000Z")]
+
+
+NON_UTC = [datetime(2026, 11, 2), datetime(2026, 11, 2, tzinfo=EST)]  # noqa: DTZ001
+
+
+@pytest.mark.parametrize("instant", NON_UTC)
+def test_instant_non_utc_refuse(chemin: Path, instant: datetime) -> None:
+    t = Tampon(chemin)
+    (a,) = _remplir(t, 1)
+    with pytest.raises(ValueError):
+        t.marquer_envoyes([a.id], instant)
+    with pytest.raises(ValueError):
+        t.purger(instant)
+    assert t.en_attente() == 1
+
+
+def test_purger(chemin: Path) -> None:
+    t = Tampon(chemin)
+    vieille, recente, en_attente = _remplir(t, 3)
+    t.marquer_envoyes([vieille.id], _t(1))
+    t.marquer_envoyes([recente.id], _t(20))
+    assert t.purger(_t(10)) == 1
+    t.fermer()
+    ids = {r[0] for r in sqlite3.connect(chemin).execute("SELECT id FROM mesures")}
+    assert ids == {recente.id, en_attente.id}

@@ -10,20 +10,15 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from alembic import command
-from alembic.config import Config
+from conftest import HASH, TOKEN
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import Engine, func, select
 
 from wsb.archive import archiver_station, lire_blob
-from wsb.db import create_engine_utc
 from wsb.ingestion import MAX_BODY, _charger_jetons, creer_app
 from wsb.schema import raw_payloads
 from wsb.station.enregistrement import enregistrer
 
-TOKEN = "jeton-factice-pour-tests"
-HASH = hashlib.sha256(TOKEN.encode()).hexdigest()
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
@@ -88,31 +83,6 @@ def test_configuration_jetons_invalide(tmp_path: Path, config: object) -> None:
     p.write_text(json.dumps(config))
     with pytest.raises(ValueError):
         _charger_jetons(p)
-
-
-@pytest.fixture
-def pg_client(pg_url: str, tmp_path: Path) -> Iterator[tuple[TestClient, Engine, str]]:
-    # Base jetable dédiée : les vrais commits HTTP ne polluent pas les autres tests.
-    name = f"wsb_ingestion_{uuid4().hex}"
-    admin = create_engine_utc(pg_url, isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = create_engine_utc(
-        make_url(pg_url).set(database=name).render_as_string(hide_password=False)
-    )
-    try:
-        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-        with engine.begin() as conn:
-            cfg.attributes["connection"] = conn
-            command.upgrade(cfg, "head")
-        station = f"test-{uuid4().hex}"
-        with TestClient(creer_app(engine=engine, jetons={station: [HASH]}, racine=tmp_path)) as c:
-            yield c, engine, station
-    finally:
-        engine.dispose()
-        with admin.connect() as conn:
-            conn.execute(text(f'DROP DATABASE "{name}"'))
-        admin.dispose()
 
 
 @pytest.mark.db

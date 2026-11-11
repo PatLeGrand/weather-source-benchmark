@@ -1,15 +1,25 @@
 """Fixtures partagées : connexion PostgreSQL et configuration de test."""
 
+import hashlib
 import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import Connection
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.engine import make_url
 
 from wsb.db import create_engine_utc
+from wsb.ingestion import creer_app
 from wsb.registry import CONFIG_DIR
+
+TOKEN = "jeton-factice-pour-tests"
+HASH = hashlib.sha256(TOKEN.encode()).hexdigest()
 
 ZONES_YAML = """\
 version: 1
@@ -71,3 +81,28 @@ def conn(pg_url: str) -> Iterator[Connection]:
         finally:
             tx.rollback()
     engine.dispose()
+
+
+@pytest.fixture
+def pg_client(pg_url: str, tmp_path: Path) -> Iterator[tuple[TestClient, Engine, str]]:
+    # Base jetable dédiée : les vrais commits HTTP ne polluent pas les autres tests.
+    name = f"wsb_ingestion_{uuid4().hex}"
+    admin = create_engine_utc(pg_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    engine = create_engine_utc(
+        make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    )
+    try:
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        with engine.begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "head")
+        station = f"test-{uuid4().hex}"
+        with TestClient(creer_app(engine=engine, jetons={station: [HASH]}, racine=tmp_path)) as c:
+            yield c, engine, station
+    finally:
+        engine.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE "{name}"'))
+        admin.dispose()
