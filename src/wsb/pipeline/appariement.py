@@ -72,6 +72,7 @@ def _erreur() -> ColumnElement[float]:
 
 def apparier(conn: Connection) -> Bilan:
     """Calcule les paires de `ALGORITHME` ; l'appelant committe."""
+    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("wsb-appariement"))))
     source = (
         select(
             literal(ALGORITHME).label("algorithm_version"),
