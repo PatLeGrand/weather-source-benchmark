@@ -18,7 +18,14 @@ from wsb.seed import seed
 pytestmark = pytest.mark.db
 T = datetime(2026, 11, 4, 12, tzinfo=UTC)
 H = timedelta(hours=1)
-TABLES = (s.observations, s.forecast_runs, s.forecasts, s.qc_events, s.provider_incidents)
+TABLES = (
+    s.observations,
+    s.forecast_runs,
+    s.forecasts,
+    s.qc_events,
+    s.provider_incidents,
+    s.provider_calls,
+)
 
 
 @pytest.fixture
@@ -84,6 +91,7 @@ def lignes(conn: Connection, config_dir: Path) -> dict[str, dict[str, Any]]:
             kind="http_error",
             message="HTTP 503",
         ),
+        "provider_calls": dict(provider_id=source.provider_id, called_at=T),
     }
 
 
@@ -113,7 +121,7 @@ def test_ajout_seul(
     conn.execute(insert(table).values(lignes[table.name]))
     if role:
         conn.execute(text("SET LOCAL ROLE wsb_app"))
-    colonne = "flag" if table is s.qc_events else "payload_id"
+    colonne = {"qc_events": "flag", "provider_calls": "called_at"}.get(table.name, "payload_id")
     sql = {
         "UPDATE": f"UPDATE {table.name} SET {colonne} = {colonne}",
         "DELETE": f"DELETE FROM {table.name}",

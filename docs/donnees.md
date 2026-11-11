@@ -14,6 +14,8 @@ les connexions `create_engine_utc` les lisent en UTC. Le référentiel vient de 
   observation facultative. Un trou de données peut être signalé sans observation.
 - `provider_incidents` : fournisseur, date, type, message masqué, détails JSON ; lieu et
   payload facultatifs pour pouvoir signaler une panne avant réception d'une réponse.
+- `provider_calls` (migration `0005`, #54) : un appel HTTP fournisseur par ligne, enregistré
+  avant l'envoi ; compteur de quota persistant, compté par jour UTC.
 
 Les fenêtres sont soit toutes deux absentes (instantané), soit strictement croissantes avec
 `window_end = valid_time` (fin de fenêtre). Les valeurs non finies sont refusées ; les valeurs
@@ -28,7 +30,7 @@ le lieu et `fetched_at`. Son échéance reste NULL. Sinon un trigger calcule les
 fractionnaires depuis l'émission, refuse une échéance fournie incohérente ou une validité
 antérieure à l'émission. Les deux tables de mesures ont un index sur `valid_time`.
 
-Les cinq tables sont en **ajout seul** : triggers refusant UPDATE/DELETE/TRUNCATE et rôle
+Ces tables sont en **ajout seul** : triggers refusant UPDATE/DELETE/TRUNCATE et rôle
 `wsb_app` limité à SELECT/INSERT, comme l'archive brute. Au rejeu, utiliser
 `INSERT … ON CONFLICT DO NOTHING`, jamais un upsert qui modifie une ligne.
 Le downgrade refuse toute table non vide.
