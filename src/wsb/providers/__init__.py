@@ -1,5 +1,6 @@
 """Adaptateurs fournisseurs. Chaque module d'adaptateur est importé ici pour s'enregistrer."""
 
+from wsb.providers import weatherapi as weatherapi
 from wsb.providers.base import (
     FetchError,
     ForecastPoint,

@@ -35,7 +35,7 @@ Hauteurs (2 m, 10 m) : non documentées (même page).
 - `time_epoch` (« Time as epoch ») et `time` (« Date and time », chaîne sans fuseau) — https://www.weatherapi.com/docs/forecast-api/
 - `time` est en **heure locale du point** : dans l'exemple Swagger, `time = "2022-07-22 00:00"` et `time_epoch = 1658462400`, soit 04:00 UTC — https://app.swaggerhub.com/apis-docs/WeatherAPI.com/WeatherAPI/1.0.2
 - **Utiliser `time_epoch` (UTC)**. Ignorer `time`, `localtime` et `date`.
-- **Heure d'émission du run : non documentée.** La réponse ne contient que `current.last_updated(_epoch)`, l'heure de la dernière observation temps réel (« Local time when the real time data was updated »). Ce n'est pas l'heure d'un run — https://www.weatherapi.com/docs/realtime-api/. Ce qu'on peut faire : prendre l'heure de collecte comme heure d'émission approchée.
+- **Heure d'émission du run : non documentée.** La réponse ne contient que `current.last_updated(_epoch)`, l'heure de la dernière observation temps réel (« Local time when the real time data was updated »). Ce n'est pas l'heure d'un run — https://www.weatherapi.com/docs/realtime-api/. L’adaptateur rend issued_at=None ; aucune substitution par la collecte.
 
 ## Sémantique de `precip_mm` horaire
 **Non documentée.** La description est « Precipitation amount in millimeters », sans indiquer si le cumul couvre l'heure précédente ou l'heure suivante — https://www.weatherapi.com/docs/forecast-api/. Le Swagger n'ajoute rien. On garde `semantique: inconnue`, `statut: a_confirmer` : pas de normalisation vers ]H−1h, H] ni de comparaison avant une vérification empirique (par exemple, comparer `precip_mm` horaire et `totalprecip_mm` journalier en heure locale, ou observer le décalage face à la station).
@@ -59,5 +59,8 @@ Résolution spatiale : « 1 to 11 km resolution » (modèles globaux et haute r�
 - `time` est en heure locale sans fuseau : n'utiliser que `time_epoch` (voir Temps).
 - `wind_kph` est décrit comme une vitesse « maximum » : ne pas le comparer à la moyenne 10 min avant d'avoir tranché (voir Variables MVP).
 - `precip_mm` et `gust_kph` n'ont pas de fenêtre documentée : `semantique: inconnue`, `statut: a_confirmer`, donc non comparés (voir Sémantique de `precip_mm`).
-- Pas d'heure de run : horodater soi-même la collecte en UTC (voir Temps). Le plan gratuit plafonne à 3 jours ; le comportement de `days` > 3 n'est pas documenté (voir Horizon).
+- Pas d'heure de run : issued_at=None, collecte séparée en UTC (voir Temps). Le plan gratuit plafonne à 3 jours ; le comportement de `days` > 3 n'est pas documenté (voir Horizon).
 - La clé passe dans l'URL (`key=`) : masquée (`key=***`) dans les logs et l'archive brute par le contrat commun (#82). Appeler en HTTPS seulement, même si HTTP est accepté.
+
+## Adaptateur #52
+Module isolé weatherapi.py, retirable avec sa seule ligne d’import. Fournisseur conservé pour les tests par décision utilisateur ; cache limité à 24 h, incompatibilité avec l’archive immuable non résolue. Valeurs natives, aucune conversion ni fenêtre de pluie inventée.
