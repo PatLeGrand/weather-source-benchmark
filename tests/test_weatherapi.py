@@ -34,6 +34,7 @@ def test_contract() -> None:
         assert httpx.URL(raw.url).params["key"] == "***"
         assert raw.body == BODY
         assert "fixture-only-key" not in raw.url
+
         def fail_network(request: httpx.Request) -> httpx.Response:
             raise AssertionError("accès réseau interdit lors du parse")
 
