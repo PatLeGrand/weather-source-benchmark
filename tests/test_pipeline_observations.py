@@ -126,6 +126,28 @@ def test_pluie_remise_a_zero_a_minuit_local() -> None:
     assert res[h - HEURE_1].value == 0 and res[h - HEURE_1].qc_flags == ()
 
 
+def test_pluie_remise_a_zero_espacee_de_plus_de_5_min_et_pluie_apres_minuit() -> None:
+    minuit = datetime(2026, 7, 2, 4, 0, 30, tzinfo=UTC)  # 00:00:30 à Toronto
+    h = minuit.replace(minute=0, second=0)  # heure close à minuit local
+    pts = [*reguliere(h - 2 * HEURE_1, minuit - 7 * M, 50), (minuit, 2)]
+    pts += reguliere(minuit + PAS, minuit + 2 * HEURE_1, 2)
+    res = pluie(pts, [h, h + HEURE_1, h + 2 * HEURE_1])
+    assert res[h].qc_flags == ("INCOMPLETE",)
+    assert res[h + HEURE_1].value == pytest.approx(2 * 0.254)
+    # Δ = d en b reste dans la zone suspecte de ±30 min.
+    assert res[h + HEURE_1].qc_flags == ("COMPTEUR_ANORMAL", "INCOMPLETE")
+    assert res[h + 2 * HEURE_1].qc_flags == ()
+
+
+def test_pluie_sans_fuseau_toute_baisse_confirmee_est_anormale() -> None:
+    minuit = datetime(2026, 7, 2, 4, 0, 30, tzinfo=UTC)
+    pts = reguliere(minuit - 2 * HEURE_1, minuit - M, 50) + reguliere(minuit, minuit + HEURE_1, 0)
+    echs = [ech(t, i, dailyrainin=f"{d / 100:.2f}") for i, (t, d) in enumerate(pts)]
+    h = minuit.replace(minute=0, second=0) + HEURE_1
+    ligne = une(deriver(echs, [h], None)[0], "precipitation_1h", h)
+    assert (ligne.value, ligne.qc_flags) == (0, ("COMPTEUR_ANORMAL",))
+
+
 def test_pluie_baisse_hors_minuit_ne_cree_pas_de_pluie() -> None:
     pts = reguliere(H - 2 * HEURE_1, H - 30 * M, 50) + reguliere(H - 29 * M, H + HEURE_1, 0)
     res = pluie(pts, [H])

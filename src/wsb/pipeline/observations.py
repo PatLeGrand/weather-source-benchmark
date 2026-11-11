@@ -162,7 +162,8 @@ def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
                 delta, r = d, d
                 baisses.append((t, False))
                 if t - serie[i - 1][0] > ECART_REMISE:
-                    p.incompletes.add(_heure(t))
+                    # Pluie perdue entre l'échantillon précédent et la remise à zéro.
+                    p.incompletes.update({_heure(serie[i - 1][0]), _heure(t)})
             else:
                 delta, r = 0, d
                 baisses.append((t, True))
@@ -259,8 +260,11 @@ def deriver(
                     flags = ("INCOMPLETE",) if len(vals) < MIN_1H else ()
                     maxi = conv(max(v for _, v in vals))
                     lignes.append(Ligne(code, h, maxi, h - HEURE, h, flags, vals[-1][0].payload_id))
-            elif (ligne := _ligne_pluie(pluie, h)) is not None:
-                lignes.append(ligne)
+            elif regle == "cumul_journalier_differencie":
+                if (ligne := _ligne_pluie(pluie, h)) is not None:
+                    lignes.append(ligne)
+            else:
+                raise ValueError(f"règle station inconnue : {regle}")
     return lignes, calmes
 
 
@@ -308,6 +312,8 @@ def normaliser_station(
     maintenant: datetime | None = None,
 ) -> tuple[int, int]:
     """Insère les heures closes non encore normalisées ; renvoie (observations, calmes)."""
+    # Un seul normaliseur par station à la fois : qc_events n'a pas de clé unique.
+    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"wsb-obs:{code}"))))
     dernier = conn.execute(
         select(func.max(observations.c.valid_time)).where(observations.c.station_id == station_id)
     ).scalar_one()
