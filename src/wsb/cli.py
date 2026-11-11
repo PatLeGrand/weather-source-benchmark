@@ -339,7 +339,7 @@ def precip(
 
 @app.command()
 def job(
-    nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien")],
+    nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien | alertes")],
 ) -> None:
     """Job planifié (#65), sous verrou, avec statut journalisé dans `job_runs`."""
     from wsb.db import create_engine_utc

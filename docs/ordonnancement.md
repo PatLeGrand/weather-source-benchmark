@@ -8,6 +8,7 @@ Timers systemd du VPS (`deploy/vps/systemd/`), horaires en UTC. Chaque timer lan
 | `collecte` | toutes les heures, hh:10 | sources dues à cette heure seulement |
 | `normalisation` | toutes les heures, hh:40 | normalisation et QC (#59) |
 | `quotidien` | 04:20, rattrapé au démarrage | appariement (#60) puis métriques de J-1 à J-3 (#61) |
+| `alertes` | toutes les 5 min | alertes Discord (`docs/alertes.md`, #67) |
 
 04:20 laisse passer les derniers runs 18Z de la veille (ECMWF : 18 h + 9 h = 03:00, collecté à
 03:10, normalisé à 03:40). Recalculer trois jours absorbe les données tardives.
@@ -38,7 +39,8 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin wsb
 sudo chown -R wsb:wsb /srv/wsb/raw
 sudo install -m 0644 deploy/vps/systemd/wsb-* /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer
+sudo systemctl enable --now wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer \
+  wsb-alertes.timer
 systemctl list-timers 'wsb-*'
 ```
 Test manuel : `sudo systemctl start wsb-job@normalisation.service`.

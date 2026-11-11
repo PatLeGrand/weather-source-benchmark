@@ -448,3 +448,19 @@ job_runs = Table(
     ),
     Index(None, "job", "started_at"),
 )
+
+# Alertes de monitoring (#67) : une ligne par épisode d'une condition, soldée (`resolved_at`)
+# au rétablissement, jamais supprimée. Au plus un épisode ouvert par clé.
+alerts = Table(
+    "alerts",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("cle", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("opened_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True)),
+    CheckConstraint("resolved_at IS NULL OR resolved_at >= opened_at", name="fin"),
+    Index(
+        "ux_alerts_cle_ouverte", "cle", unique=True, postgresql_where=text("resolved_at IS NULL")
+    ),
+)

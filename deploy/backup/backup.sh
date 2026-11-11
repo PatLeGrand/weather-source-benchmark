@@ -28,7 +28,9 @@ rst() { restic -o rclone.args="serve restic --stdio" "$@"; }
 exec 9>/run/lock/wsb-backup.lock
 flock -n 9 || die "sauvegarde déjà en cours."
 umask 077
-install -d -m 700 "$DUMP_DIR" "$STATE_DIR"
+install -d -m 700 "$DUMP_DIR"
+# Témoin lisible par le compte wsb : le job `alertes` (#67) contrôle sa fraîcheur.
+install -d -m 755 "$STATE_DIR"
 # shellcheck disable=SC2016 # variables développées dans le conteneur
 compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z0' >"$DUMP_DIR/wsb.dump.tmp"
 # shellcheck disable=SC2016
@@ -41,5 +43,6 @@ mv -f "$DUMP_DIR/globals.sql.tmp" "$DUMP_DIR/globals.sql"
 rst backup --host wsb-vps --tag nightly "$DUMP_DIR" "$RAW_DIR"
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE_DIR/last-success.tmp"
+chmod 644 "$STATE_DIR/last-success.tmp"
 mv -f "$STATE_DIR/last-success.tmp" "$STATE_DIR/last-success"
 echo "OK sauvegarde terminée $(cat "$STATE_DIR/last-success")"
