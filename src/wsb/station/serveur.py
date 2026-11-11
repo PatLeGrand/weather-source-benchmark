@@ -8,6 +8,8 @@ import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
+
 from wsb.station.enregistrement import enregistrer
 from wsb.station.horloge import SuiviHorloge
 from wsb.station.tampon import Tampon
@@ -16,6 +18,8 @@ _LOG = logging.getLogger(__name__)
 CHEMIN = "/weatherstation/updateweatherstation.php"
 TAILLE_MAX = 64 * 1024
 DELAI_SOCKET = 10.0
+URL_WU = "https://weatherstation.wunderground.com" + CHEMIN
+DELAI_RELAIS = 3.0
 
 
 class ServeurCollecte(ThreadingHTTPServer):
@@ -55,9 +59,46 @@ class ServeurCollecte(ThreadingHTTPServer):
 
 
 def construire_serveur(
-    hote: str, port: int, tampon: Tampon, station_id: str, suivi: SuiviHorloge, boot_id: str
+    hote: str,
+    port: int,
+    tampon: Tampon,
+    station_id: str,
+    suivi: SuiviHorloge,
+    boot_id: str,
+    relais_wu: bool = False,
 ) -> ThreadingHTTPServer:
     """Construit un serveur, y compris sur un port éphémère (0)."""
+
+    place_relais = threading.BoundedSemaphore(1)
+
+    def relayer(methode: str, query: str, corps: bytes, content_type: str) -> None:
+        try:
+            with (
+                httpx.Client(timeout=DELAI_RELAIS, trust_env=False) as client,
+                client.stream(
+                    methode,
+                    URL_WU + ("?" + query if query else ""),
+                    content=corps,
+                    headers={"Content-Type": content_type},
+                ) as reponse,
+            ):
+                reponse.raise_for_status()
+        except Exception as erreur:
+            _LOG.warning("Relais WU : %s", type(erreur).__name__)
+        finally:
+            place_relais.release()
+
+    def lancer_relais(methode: str, query: str, corps: bytes, content_type: str) -> None:
+        if not place_relais.acquire(blocking=False):
+            _LOG.warning("Relais WU : occupé")
+            return
+        try:
+            threading.Thread(
+                target=relayer, args=(methode, query, corps, content_type), daemon=True
+            ).start()
+        except Exception as erreur:
+            place_relais.release()
+            _LOG.warning("Relais WU : %s", type(erreur).__name__)
 
     class Gestionnaire(BaseHTTPRequestHandler):
         timeout = DELAI_SOCKET  # un client muet ne bloque pas un thread indéfiniment
@@ -68,6 +109,7 @@ def construire_serveur(
             self.send_header("Content-Length", str(len(contenu)))
             self.end_headers()
             self.wfile.write(contenu)
+            self.wfile.flush()
 
         def _recevoir(self) -> None:
             recu_le = datetime.now(UTC)
@@ -107,6 +149,14 @@ def construire_serveur(
             except Exception as erreur:
                 _LOG.error("%s", type(erreur).__name__)
                 self._repondre(500, b"Internal server error\n")
+                return
+            if relais_wu:
+                lancer_relais(
+                    self.command,
+                    query,
+                    corps,
+                    self.headers.get("Content-Type", "application/x-www-form-urlencoded"),
+                )
 
         do_GET = do_POST = _recevoir
 
