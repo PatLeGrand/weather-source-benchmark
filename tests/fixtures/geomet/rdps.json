@@ -1,0 +1,27 @@
+{
+
+  "type": "FeatureCollection",
+  "layer": "RDPS_10km_AirTemp_2m",
+  "features": [
+    
+    {
+      "type": "Feature",
+      "id": "RDPS_10km_AirTemp_2m(-73.569403,45.492726)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+            -73.5694,45.4927
+        ]
+      },
+      "properties": {
+        "value": 5.8925109,
+        "class": "5 10",
+        "title_en": "RDPS - Air temperature at 2m above ground [°C]",
+        "title_fr": "SRPD - Température de l'air à 2m au dessus de la surface [°C]",
+        "time": "2026-11-11T18:00:00Z",
+        "dim_reference_time": "2026-11-11T06:00:00Z"
+      }
+    }
+  ]
+
+}
