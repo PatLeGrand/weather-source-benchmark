@@ -93,19 +93,27 @@ def _desaccumuler(
     sortie: list[PrevisionNormalisee] = []
     precedent: tuple[ForecastPoint, float] | None = None
     for p, c in serie:
+        if c < -EPSILON_CUMUL:
+            # Cumul négatif : ni émis ni gardé comme base.
+            bilan.ecartes["cumul_negatif"] += 1
+            precedent = None
+            continue
         if precedent is None:
             if p.issued_at is not None and p.valid_time - p.issued_at == HEURE:
-                sortie.append(_prevision(p, "cumul_depuis_debut_du_run", c))
+                sortie.append(_prevision(p, "cumul_depuis_debut_du_run", max(c, 0.0)))
             else:
                 bilan.ecartes["cumul_sans_base"] += 1
+        elif p.valid_time == precedent[0].valid_time:
+            raise ValueError(f"{p.source_id} : cumul en doublon à {p.valid_time.isoformat()}")
         elif p.valid_time - precedent[0].valid_time != HEURE:
             bilan.ecartes["cumul_pas_non_horaire"] += 1
+        elif c - precedent[1] < -EPSILON_CUMUL:
+            # On ne sait pas lequel des deux cumuls est faux : la série repart d'une base neuve.
+            bilan.ecartes["cumul_decroissant"] += 1
+            precedent = None
+            continue
         else:
-            delta = c - precedent[1]
-            if delta < -EPSILON_CUMUL:
-                bilan.ecartes["cumul_decroissant"] += 1
-            else:
-                sortie.append(_prevision(p, "cumul_depuis_debut_du_run", max(delta, 0.0)))
+            sortie.append(_prevision(p, "cumul_depuis_debut_du_run", max(c - precedent[1], 0.0)))
         precedent = (p, c)
     return sortie
 
