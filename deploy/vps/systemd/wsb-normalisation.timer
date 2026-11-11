@@ -1,0 +1,11 @@
+# Normalisation et QC toutes les heures à hh:40 UTC, après la collecte.
+[Unit]
+Description=wsb : normalisation et QC horaires
+
+[Timer]
+OnCalendar=*-*-* *:40:00 UTC
+AccuracySec=1min
+Unit=wsb-job@normalisation.service
+
+[Install]
+WantedBy=timers.target

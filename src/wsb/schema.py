@@ -425,3 +425,26 @@ metric_aggregates = Table(
     ),
     Index(None, "variable_id", "period_start", "period_end"),
 )
+
+# Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :
+# `en_cours` jusqu'à la fin (une ligne restée `en_cours` signale un processus tué), `saute`
+# quand le verrou anti-chevauchement est déjà pris. `detail` : bilan court ou type d'erreur.
+JOB_STATUTS = ("en_cours", "succes", "echec", "saute")
+
+job_runs = Table(
+    "job_runs",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("job", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("status", Text, nullable=False),
+    Column("detail", Text),
+    CheckConstraint("status IN (" + ", ".join(f"'{s}'" for s in JOB_STATUTS) + ")", name="status"),
+    CheckConstraint(
+        "(status = 'en_cours') = (finished_at IS NULL) "
+        "AND (finished_at IS NULL OR finished_at >= started_at)",
+        name="fin",
+    ),
+    Index(None, "job", "started_at"),
+)

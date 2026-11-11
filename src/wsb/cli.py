@@ -310,3 +310,20 @@ def report(
     finally:
         engine.dispose()
     typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin))
+
+
+@app.command()
+def job(
+    nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien")],
+) -> None:
+    """Job planifié (#65), sous verrou, avec statut journalisé dans `job_runs`."""
+    from wsb.db import create_engine_utc
+    from wsb.ordonnancement import JOBS, lancer
+
+    if nom not in JOBS:
+        raise typer.BadParameter(f"job inconnu : {nom}", param_hint="NOM")
+    engine = create_engine_utc()
+    try:
+        typer.echo(f"{nom} : {lancer(nom, engine)}")
+    finally:
+        engine.dispose()
