@@ -29,9 +29,11 @@ class WeatherAPIAdapter(ProviderAdapter):
         rows = []
         for day in days:
             hours = day["hour"]
-            if not isinstance(hours, list) or not 23 <= len(hours) <= 25:
+            if not isinstance(hours, list) or len(hours) != 24:
                 raise PayloadError("journée horaire incomplète")
             rows.extend(hours)
+        if len(rows) != self.source.modele.echeance_max_h:
+            raise PayloadError("horizon WeatherAPI incomplet ou inattendu")
         dates = []
         for row in rows:
             epoch = row["time_epoch"]
