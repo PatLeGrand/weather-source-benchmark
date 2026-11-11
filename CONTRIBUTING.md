@@ -55,6 +55,8 @@ make format      # applique le formatage
 Sans `DATABASE_URL`, les tests de base de données sont sautés en local mais tournent en CI
 (Postgres de service, migrations appliquées comme `make migrate`) : un « vert local » ne
 garantit pas une CI verte. Pour les lancer en local : Postgres, `DATABASE_URL`, `make migrate`.
+Les tests HTTP d'ingestion créent une base jetable par cas pour vérifier de vrais commits :
+le compte de test doit avoir `CREATEDB` (déjà le cas en CI).
 Hooks locaux, optionnels mais conseillés : `uv run pre-commit install`.
 
 ## Environnement Docker
