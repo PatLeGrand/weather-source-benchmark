@@ -77,3 +77,43 @@ def test_archives_et_creneaux(conn: Connection, config_dir: Path) -> None:
     )
     assert fournisseur["recus"] == 1
     assert fournisseur["appels"] == 1
+
+
+def test_status_affichage(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = MagicMock()
+    monkeypatch.setattr("wsb.db.create_engine_utc", lambda: engine)
+    calcul = MagicMock(
+        return_value=[
+            {
+                "type": "station",
+                "source": "sta-test",
+                "lieu": None,
+                "recus": 0,
+                "attendus": 86400 / 78,
+                "pourcentage": 0,
+                "derniere_reception": None,
+                "appels": None,
+            },
+            {
+                "type": "fournisseur",
+                "source": "test/modele",
+                "lieu": "lieu-test",
+                "recus": 4,
+                "attendus": 4,
+                "pourcentage": 100,
+                "derniere_reception": None,
+                "appels": 4,
+            },
+        ]
+    )
+    monkeypatch.setattr("wsb.completude.bilan_journalier", calcul)
+    result = CliRunner().invoke(app, ["status", "--jour", "2026-11-01"])
+    assert result.exit_code == 0
+    assert calcul.call_args.args[1] == date(2026, 11, 1)
+    assert "station sta-test :" in result.output
+    fournisseur = next(
+        ligne for ligne in result.output.splitlines() if ligne.startswith("fournisseur")
+    )
+    assert "dernière réception : —" in fournisseur
+    assert "appels HTTP fournisseur (global) : 4" in fournisseur
+    engine.dispose.assert_called_once()
