@@ -10,11 +10,11 @@ check() { # check "description" commande...
 }
 sshd_has() { sshd -T 2>/dev/null | grep -qix "$1"; }
 ufw_has() { ufw status | grep -Eq "^$1/tcp +ALLOW"; }
-ufw_only_web_ssh() { [ "$(ufw status | grep -Ec '^[0-9]+/tcp +ALLOW +Anywhere$')" -eq 3 ]; }
-pg_local_only() { ss -ltnH 'sport = :5432' | grep -q '127.0.0.1:5432' && ! ss -ltnH 'sport = :5432' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):5432'; }
+ufw_only_web_ssh() { ! ufw status | grep ' ALLOW ' | grep -Eqv '^(22|80|443)(/tcp)?( |$)'; }
+pg_local_only() { ss -ltnH 'sport = :5432' | awk '{print $4}' | grep -Eqx '127\.0\.0\.1:5432' && ! ss -ltnH 'sport = :5432' | awk '{print $4}' | grep -Eqvx '(127\.0\.0\.1|\[::1\]):5432'; }
 pg_version() { docker compose --project-directory "$APP_DIR" exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "show server_version"' | grep -q '^16\.'; }
 pg_utc() { docker compose --project-directory "$APP_DIR" exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "show timezone"' | grep -qx UTC; }
-env_private() { [ "$(stat -c %a "$APP_DIR/.env")" = 600 ]; }
+env_private() { [ "$(stat -c %a:%U "$APP_DIR/.env")" = "600:${WSB_ADMIN_USER:-wsb}" ]; }
 
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root (sudo)." >&2; exit 2; }
 

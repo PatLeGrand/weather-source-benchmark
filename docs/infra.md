@@ -23,6 +23,8 @@ Les fichiers sont dans `deploy/vps/` ; les scripts s'exécutent **sur le VPS**, 
 5. Vérifier : `sudo ./check.sh` (code ≠ 0 si un contrôle échoue). Tester aussi de l'extérieur :
    `nmap -Pn -p 22,80,443,5432 <ip>` doit montrer 5432 filtré.
 
+Astuce : `ssh -o IdentitiesOnly=yes -i <cle> wsb@<ip>` ; plus de 5 clés dans l'agent déclenchent fail2ban.
+
 ## Limites
 - **Préparé, pas déployé** : aucun VPS n'a été utilisé ; la procédure reste à valider sur la vraie cible.
 - Hors périmètre : Caddy et l'API (voir `deploy/README.md`), sauvegardes (#66), cron (#65), alertes (#67).

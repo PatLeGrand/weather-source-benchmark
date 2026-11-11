@@ -23,7 +23,7 @@ case "${ID:-}" in debian | ubuntu) ;; *) die "Debian ou Ubuntu requis (trouvé :
 
 # Valider les clés AVANT de toucher à SSH : on ne coupe pas le mot de passe sans clé exploitable.
 nkeys=0
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in '' | '#'*) continue ;; esac
   printf '%s\n' "$line" | ssh-keygen -l -f - >/dev/null 2>&1 || die "clé publique invalide : ${line:0:40}…"
   nkeys=$((nkeys + 1))
@@ -38,6 +38,7 @@ apt-get install -y -q ufw fail2ban python3-systemd chrony openssh-server ca-cert
 log "heure : UTC + NTP (chrony)"
 timedatectl set-timezone UTC
 systemctl enable --now chrony
+chronyc waitsync 6 0.1 >/dev/null 2>&1 || echo "NTP pas encore synchronisé (relancer check.sh dans une minute)"
 
 log "utilisateur $ADMIN_USER (non-root, sudo) et clés SSH"
 id "$ADMIN_USER" >/dev/null 2>&1 || adduser --disabled-password --gecos "" "$ADMIN_USER"
@@ -61,7 +62,8 @@ KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 EOF
 sshd -t || { rm -f /etc/ssh/sshd_config.d/00-wsb.conf; die "configuration sshd invalide, retirée."; }
-systemctl reload ssh 2>/dev/null || systemctl reload sshd
+# try-reload : sans effet si le service est inactif (socket-activation Ubuntu 24.04), la config est alors lue à la connexion.
+systemctl try-reload-or-restart ssh 2>/dev/null || systemctl try-reload-or-restart sshd 2>/dev/null || true
 
 log "fail2ban (sshd)"
 cat >/etc/fail2ban/jail.d/wsb.local <<'EOF'
@@ -101,11 +103,13 @@ install -d -m 750 -o "$ADMIN_USER" -g "$ADMIN_USER" /etc/wsb
 install -m 644 -o "$ADMIN_USER" -g "$ADMIN_USER" "$HERE/compose.yaml" "$APP_DIR/compose.yaml"
 if [ ! -f "$APP_DIR/.env" ]; then
   # Mot de passe généré ici : n'existe que sur le VPS (à ranger aussi dans le gestionnaire de mots de passe).
-  umask 077
-  printf 'POSTGRES_USER=wsb\nPOSTGRES_DB=wsb\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >"$APP_DIR/.env"
-  chown "$ADMIN_USER:$ADMIN_USER" "$APP_DIR/.env"
-  log "$APP_DIR/.env créé (0600)"
+  (umask 077 && printf 'POSTGRES_USER=wsb\nPOSTGRES_DB=wsb\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >"$APP_DIR/.env")
+  log "$APP_DIR/.env créé"
 fi
+chown "$ADMIN_USER:$ADMIN_USER" "$APP_DIR/.env"
+chmod 600 "$APP_DIR/.env"
+# Volume externe : `docker compose down -v` ne peut pas supprimer la base.
+docker volume create wsb_pgdata >/dev/null
 docker compose --project-directory "$APP_DIR" up -d --wait
 
 echo "Provisionnement terminé. Vérifier : sudo $HERE/check.sh"
