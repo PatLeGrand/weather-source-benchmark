@@ -89,3 +89,12 @@ notre propre `fetched_at`.
    peuvent renvoyer la même prévision. On dédoublonne par contenu à la normalisation ; l'archive
    brute reste intacte. https://openweathermap.org/full-price
 5. One Call 4.0 : chaque page `next`/`prev` compte comme un appel. https://openweathermap.org/api/one-call-4
+
+## Adaptateur
+`src/wsb/providers/openweathermap.py` : un appel par lieu (`lat`, `lon`, `units=metric` du registre),
+corps archivé tel quel, erreurs HTTP comprises. Pas de `cnt` ; le quota relève du collecteur.
+- `issued_at` vaut `None` : pas d'heure de run, jamais `fetched_at`.
+- Relecture : l'URL archivée doit porter `units=metric` (le corps n'a pas d'unités) ; 40 pas
+  de 3 h UTC consécutifs, `dt_txt` cohérent avec `dt`, `cod == "200"`, `cnt == len(list)`.
+- `precipitation_1h` : `rain.3h` + `snow.3h`, objet absent = 0, au `dt` fourni, sans répartition
+  horaire (normalisation #57). Tout écart lève `PayloadError`, sans extraction partielle.
