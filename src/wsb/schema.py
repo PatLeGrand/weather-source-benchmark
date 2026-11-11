@@ -365,3 +365,27 @@ provider_calls = Table(
     Column("called_at", DateTime(timezone=True), nullable=False),
     Index(None, "provider_id", "called_at"),
 )
+
+# Données dérivées (#60) : recalculables depuis observations et forecasts, versionnées par
+# `algorithm_version`. Pas en ajout seul : seul `qc_ok` est rafraîchi quand le QC évolue.
+LEAD_BINS = ("0-6", "6-24", "24-48", "48-72", "72+")
+
+pairs = Table(
+    "pairs",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("forecast_id", BigInteger, ForeignKey("forecasts.id"), primary_key=True),
+    Column("observation_id", BigInteger, ForeignKey("observations.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("valid_time", DateTime(timezone=True), nullable=False),
+    # NULL si l'émission du run est inconnue (snapshot) : la paire n'entre dans aucune tranche.
+    Column("lead_time_hours", Double),
+    Column("lead_bin", Text),
+    Column("error", Double, nullable=False),  # prévision - observation
+    Column("qc_ok", Boolean, nullable=False),
+    CheckConstraint(
+        "lead_bin IN (" + ", ".join(f"'{b}'" for b in LEAD_BINS) + ")", name="lead_bin"
+    ),
+    CheckConstraint("(lead_time_hours IS NULL) = (lead_bin IS NULL)", name="lead"),
+    Index(None, "variable_id", "valid_time"),
+)
