@@ -338,6 +338,44 @@ def precip(
 
 
 @app.command()
+def skill(
+    variable: Annotated[str, typer.Option(help="Code ou préfixe unique (temperature).")],
+    since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+) -> None:
+    """Skill score MAE/RMSE face à la persistance, par source, station et échéance."""
+    from datetime import UTC, datetime
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline import rapport
+    from wsb.pipeline import skill as sk
+
+    try:
+        duree = rapport.parser_duree(since)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--since") from None
+    fin = datetime.now(UTC)
+    debut = fin - duree
+    engine = create_engine_utc()
+    try:
+        with engine.connect() as conn:
+            try:
+                var_id, code, circulaire = rapport.resoudre_variable(conn, variable)
+            except ValueError as e:
+                raise typer.BadParameter(str(e), param_hint="--variable") from None
+            if sk.skill_mae_interdit(code):
+                raise typer.BadParameter(
+                    f"{code} : skill score MAE/RMSE interdit, utiliser les scores catégoriels",
+                    param_hint="--variable",
+                )
+            lignes, exclues = sk.charger_persistance(
+                conn, var_id, debut, fin, circulaire=circulaire
+            )
+    finally:
+        engine.dispose()
+    typer.echo(sk.formater(sk.construire_cellules(lignes), code, debut, fin, exclues))
+
+
+@app.command()
 def job(
     nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien | alertes")],
 ) -> None:
