@@ -224,3 +224,39 @@ def _chemin_sur(racine: Path, blob_path: str) -> Path:
 def lire_blob(blob_path: str, racine: Path | None = None) -> bytes:
     """Corps brut d'un payload archivé, depuis son `blob_path`."""
     return gzip.decompress(_chemin_sur(racine or raw_dir(), blob_path).read_bytes())
+
+
+def archiver_climatologie(
+    conn: Connection, payload: RawPayload, *, racine: Path | None = None
+) -> bool:
+    """Archive les réponses publiques ECCC sans étendre le registre de prévisions."""
+    from urllib.parse import urlsplit
+
+    url = urlsplit(payload.url)
+    if (
+        payload.source_id != "eccc/normales-1991-2020"
+        or url.scheme != "https"
+        or url.netloc != "climate.weather.gc.ca"
+        or url.path
+        not in {
+            "/climate_normals/station_select_1991_2020_e.html",
+            "/climate_normals/results_1991_2020_e.html",
+            "/climate_normals/bulk_data_e.html",
+        }
+        or url.fragment
+    ):
+        raise ValueError("source de normales ECCC invalide")
+    return _archiver(
+        conn,
+        racine or raw_dir(),
+        Entree(
+            sha256=payload.sha256,
+            hash_version=payload.hash_version,
+            source=payload.source_id,
+            location=payload.location_id,
+            fetched_at=payload.fetched_at,
+            url=payload.url,
+            http_status=payload.http_status,
+            body=payload.body,
+        ),
+    )

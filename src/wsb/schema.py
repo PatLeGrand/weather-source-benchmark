@@ -449,6 +449,25 @@ job_runs = Table(
     Index(None, "job", "started_at"),
 )
 
+
+climate_normals = Table(
+    "climate_normals",
+    metadata,
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("month", SmallInteger, primary_key=True),
+    Column("value", Double, nullable=False),
+    Column("climate_id", Text, nullable=False),
+    Column("station_name", Text, nullable=False),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    Column("selection_payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint("month BETWEEN 1 AND 12", name="month"),
+    CheckConstraint(
+        "value > '-Infinity'::float8 AND value < 'Infinity'::float8", name="value_finite"
+    ),
+)
+
+
 # Alertes de monitoring (#67) : une ligne par épisode d'une condition, soldée (`resolved_at`)
 # au rétablissement, jamais supprimée. Au plus un épisode ouvert par clé.
 alerts = Table(
