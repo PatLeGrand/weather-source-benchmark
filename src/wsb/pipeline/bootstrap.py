@@ -11,20 +11,23 @@ Méthode (déterministe, sans LLM) :
   (Lahiri 1999 ; Nordman 2009) et qu'une longueur fixe est plus simple à documenter.
 - **Longueur de bloc** : règle de Politis et White (2004), correction de Patton, Politis et
   White (2009), variante circulaire, appliquée aux séries par instant de `e`, `|e|` et `e²` ;
-  on garde la plus grande, avec un plancher de 24 h converti en instants via le pas médian.
+  on garde la plus grande, avec un plancher de 24 h.
+- **Grille régulière** : les instants sont placés sur une grille de pas médian ; les lacunes
+  restent des créneaux vides, si bien qu'un bloc de `L` créneaux couvre toujours `L * pas`
+  de temps réel et ne relie jamais deux instants séparés par un trou.
 - **IC percentile** à 95 % : respecte les transformations et reste dans le domaine (MAE,
   RMSE ≥ 0). Le BCa n'est pas retenu : son accélération par jackknife n'est pas définie
   simplement pour des données dépendantes (il faudrait un jackknife par blocs).
 - **Différence appariée** entre deux sources : mêmes instants tirés pour A et B, sur
   l'intersection exacte de leurs `valid_time`.
-- **Données insuffisantes** : moins de `N_MIN` paires ou moins de 3 blocs d'instants →
+- **Données insuffisantes** : moins de `N_MIN` paires ou une grille de moins de 3 blocs →
   `insufficient_data`, aucun intervalle n'est produit.
 """
 
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import numpy as np
@@ -36,6 +39,7 @@ N_MIN = 200
 BLOCS_MIN = 3
 PLANCHER_BLOC = timedelta(hours=24)
 REPLICATS = 1000
+REPLICATS_MIN = 200  # en deçà, les quantiles 2,5 % / 97,5 % reposent sur trop peu de tirages
 GRAINE = 141
 _TAILLE_LOT = 2_000_000  # éléments de la matrice de poids par lot de réplicats
 
@@ -136,52 +140,75 @@ def longueur_bloc_politis_white(x: Sequence[float] | Tableau) -> float:
     return float(min(b, b_max))
 
 
-def _secondes(instants: Sequence[datetime]) -> NDArray[np.int64]:
+_EPOQUE = datetime(1970, 1, 1, tzinfo=UTC)
+_MICRO = timedelta(microseconds=1)
+
+
+def _microsecondes(instants: Sequence[datetime]) -> NDArray[np.int64]:
+    """Instants UTC en microsecondes depuis l'époque (précision exacte, sans flottant)."""
     if any(t.tzinfo is None for t in instants):
         raise ValueError("les valid_time doivent être horodatés avec fuseau (UTC)")
-    return np.array([round(t.timestamp()) for t in instants], dtype=np.int64)
+    return np.array([(t - _EPOQUE) // _MICRO for t in instants], dtype=np.int64)
 
 
 def _sommes_par_instant(
-    secondes: NDArray[np.int64], erreurs: Erreurs
+    instants: NDArray[np.int64], erreurs: Erreurs
 ) -> tuple[NDArray[np.int64], Tableau]:
     """Instants triés uniques et matrice `(n_instants, 4)` : `(N, Σe, Σ|e|, Σe²)`."""
     e = np.asarray(erreurs, dtype=np.float64)
-    if e.shape != secondes.shape:
+    if e.shape != instants.shape:
         raise ValueError("valid_time et erreurs doivent avoir la même longueur")
     if not np.all(np.isfinite(e)):
         raise ValueError("les erreurs doivent être finies")
-    uniques, inverse = np.unique(secondes, return_inverse=True)
+    uniques, inverse = np.unique(instants, return_inverse=True)
     sommes = np.zeros((uniques.size, 4))
     np.add.at(sommes, inverse, np.column_stack([np.ones_like(e), e, np.abs(e), e * e]))
     return uniques, sommes
 
 
-def _metriques(sommes: Tableau) -> tuple[Tableau, Tableau, Tableau]:
-    """`(ME, MAE, RMSE)` depuis des sommes de forme `(..., 4)`."""
-    n = sommes[..., 0]
-    return sommes[..., 1] / n, sommes[..., 2] / n, np.sqrt(sommes[..., 3] / n)
+def _grille(instants: NDArray[np.int64], *sommes: Tableau) -> tuple[int, list[Tableau]]:
+    """Place les instants sur une grille régulière de pas médian ; les lacunes restent vides.
 
-
-def choisir_bloc(
-    instants: NDArray[np.int64], sommes: Sequence[Tableau], plancher: timedelta = PLANCHER_BLOC
-) -> int:
-    """Max des longueurs Politis-White des séries par instant (`e`, `|e|`, `e²`), plancher compris.
-
-    Le plancher (24 h par défaut) est converti en instants avec le pas médian entre instants.
+    Les blocs sont ainsi contigus dans le temps réel : un bloc de `L` créneaux couvre toujours
+    `L * pas`, même si la série a des trous (créneaux à `N = 0`, sans poids).
     """
-    pas = float(np.median(np.diff(instants))) if instants.size > 1 else 3600.0
-    b_plancher = math.ceil(plancher.total_seconds() / pas) if pas > 0 else 1
-    estimations = [
-        longueur_bloc_politis_white(s[:, j] / s[:, 0]) for s in sommes for j in (1, 2, 3)
-    ]
+    pas = int(np.median(np.diff(instants)))
+    creneaux = (instants - instants[0]) // pas
+    grilles = []
+    for s in sommes:
+        g = np.zeros((int(creneaux[-1]) + 1, 4))
+        np.add.at(g, creneaux, s)
+        grilles.append(g)
+    return pas, grilles
+
+
+def _metriques(sommes: Tableau) -> tuple[Tableau, Tableau, Tableau]:
+    """`(ME, MAE, RMSE)` depuis des sommes de forme `(..., 4)` (NaN si `N = 0`)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n = sommes[..., 0]
+        return sommes[..., 1] / n, sommes[..., 2] / n, np.sqrt(sommes[..., 3] / n)
+
+
+def choisir_bloc(pas: int, grilles: Sequence[Tableau], plancher: timedelta = PLANCHER_BLOC) -> int:
+    """Max des longueurs Politis-White des séries par créneau (`e`, `|e|`, `e²`), plancher compris.
+
+    `pas` en microsecondes ; le plancher (24 h par défaut) est converti en créneaux.
+    """
+    b_plancher = math.ceil((plancher // _MICRO) / pas)
+    estimations = [1.0]
+    for g in grilles:
+        pleins = g[g[:, 0] > 0]
+        if pleins.shape[0] >= 2:
+            estimations += [
+                longueur_bloc_politis_white(pleins[:, j] / pleins[:, 0]) for j in (1, 2, 3)
+            ]
     return max(1, b_plancher, math.ceil(max(estimations)))
 
 
 def poids_bootstrap(
     n: int, bloc: int, replicats: int, rng: np.random.Generator
 ) -> Iterator[Tableau]:
-    """Lots de poids `(lot, n)` : nombre de tirages de chaque instant par réplicat (CBB)."""
+    """Lots de poids `(lot, n)` : nombre de tirages de chaque créneau par réplicat (CBB)."""
     n_blocs = math.ceil(n / bloc)
     decalages = np.arange(bloc)
     lot = max(1, _TAILLE_LOT // max(n, n_blocs * bloc))
@@ -196,14 +223,15 @@ def poids_bootstrap(
 
 
 def _ic(valeurs: Tableau, niveau: float) -> Intervalle:
+    """IC percentile ; un réplicat sans aucune paire (NaN) est ignoré."""
     a = (1.0 - niveau) / 2.0
-    bas, haut = np.quantile(valeurs, [a, 1.0 - a])
+    bas, haut = np.nanquantile(valeurs, [a, 1.0 - a])
     return Intervalle(float(bas), float(haut))
 
 
 def _verifier(replicats: int, niveau: float) -> None:
-    if replicats < 1:
-        raise ValueError("le nombre de réplicats doit être positif")
+    if replicats < REPLICATS_MIN:
+        raise ValueError(f"au moins {REPLICATS_MIN} réplicats sont nécessaires")
     if not 0.0 < niveau < 1.0:
         raise ValueError("le niveau doit être dans ]0, 1[")
 
@@ -220,18 +248,18 @@ def intervalles(
 ) -> IntervallesCellule:
     """IC percentile du ME, du MAE et du RMSE d'une cellule par bootstrap circulaire par blocs."""
     _verifier(replicats, niveau)
-    instants, sommes = _sommes_par_instant(_secondes(valid_times), erreurs)
+    instants, sommes = _sommes_par_instant(_microsecondes(valid_times), erreurs)
     n = len(erreurs)
-    vide = IntervallesCellule("insufficient_data", n, instants.size, None, replicats, graine)
     if n < n_min or instants.size < 2:
-        return vide
-    bloc = choisir_bloc(instants, [sommes], plancher)
-    if instants.size < BLOCS_MIN * bloc:
+        return IntervallesCellule("insufficient_data", n, instants.size, None, replicats, graine)
+    pas, (grille,) = _grille(instants, sommes)
+    bloc = choisir_bloc(pas, [grille], plancher)
+    if grille.shape[0] < BLOCS_MIN * bloc:
         return IntervallesCellule("insufficient_data", n, instants.size, bloc, replicats, graine)
 
     rng = np.random.default_rng(graine)
     reps = np.concatenate(
-        [w @ sommes for w in poids_bootstrap(instants.size, bloc, replicats, rng)]
+        [w @ grille for w in poids_bootstrap(grille.shape[0], bloc, replicats, rng)]
     )
     me, mae, rmse = _metriques(reps)
     return IntervallesCellule(
@@ -266,24 +294,25 @@ def difference_appariee(
     sinon `a_meilleur` / `b_meilleur`. Aucune correction de comparaisons multiples ici.
     """
     _verifier(replicats, niveau)
-    inst_a, som_a = _sommes_par_instant(_secondes(valid_times_a), erreurs_a)
-    inst_b, som_b = _sommes_par_instant(_secondes(valid_times_b), erreurs_b)
+    inst_a, som_a = _sommes_par_instant(_microsecondes(valid_times_a), erreurs_a)
+    inst_b, som_b = _sommes_par_instant(_microsecondes(valid_times_b), erreurs_b)
     communs, ia, ib = np.intersect1d(inst_a, inst_b, assume_unique=True, return_indices=True)
     som_a, som_b = som_a[ia], som_b[ib]
     n_a, n_b = int(som_a[:, 0].sum()), int(som_b[:, 0].sum())
     if min(n_a, n_b) < n_min or communs.size < 2:
         return Difference("insufficient_data", n_a, n_b, communs.size, None, replicats, graine)
-    bloc = choisir_bloc(communs, [som_a, som_b], plancher)
-    if communs.size < BLOCS_MIN * bloc:
+    pas, (grille_a, grille_b) = _grille(communs, som_a, som_b)
+    bloc = choisir_bloc(pas, [grille_a, grille_b], plancher)
+    if grille_a.shape[0] < BLOCS_MIN * bloc:
         return Difference("insufficient_data", n_a, n_b, communs.size, bloc, replicats, graine)
 
     me_a, mae_a, rmse_a = _metriques(som_a.sum(axis=0))
     me_b, mae_b, rmse_b = _metriques(som_b.sum(axis=0))
     rng = np.random.default_rng(graine)
     lots_a, lots_b = [], []
-    for w in poids_bootstrap(communs.size, bloc, replicats, rng):
-        lots_a.append(w @ som_a)
-        lots_b.append(w @ som_b)
+    for w in poids_bootstrap(grille_a.shape[0], bloc, replicats, rng):
+        lots_a.append(w @ grille_a)
+        lots_b.append(w @ grille_b)
     r_me_a, r_mae_a, r_rmse_a = _metriques(np.concatenate(lots_a))
     r_me_b, r_mae_b, r_rmse_b = _metriques(np.concatenate(lots_b))
 
@@ -294,6 +323,7 @@ def difference_appariee(
         statut = "tied"
     else:
         statut = "a_meilleur" if d_mae < 0 else "b_meilleur"
+    valides = np.isfinite(r_mae_a)  # A et B partagent les mêmes créneaux, donc les mêmes NaN
     return Difference(
         statut,
         n_a,
@@ -308,5 +338,5 @@ def difference_appariee(
         ic_mae=ic_mae,
         ic_rmse=_ic(r_rmse_a - r_rmse_b, niveau),
         ic_biais_abs=_ic(np.abs(r_me_a) - np.abs(r_me_b), niveau),
-        p_a_meilleur=float(np.mean(r_mae_a < r_mae_b)),
+        p_a_meilleur=float(np.mean(r_mae_a[valides] < r_mae_b[valides])),
     )

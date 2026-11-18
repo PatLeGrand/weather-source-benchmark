@@ -158,12 +158,23 @@ class Incertitude:
     comparaisons: list[tuple[str, str, str, bs.Difference]]  # (lead_bin, A, B, différence)
     replicats: int
     graine: int
+    plancher: float
 
 
 def construire_incertitude(
-    lignes: Sequence[Ligne], *, replicats: int = bs.REPLICATS, graine: int = bs.GRAINE
+    lignes: Sequence[Ligne],
+    *,
+    replicats: int = bs.REPLICATS,
+    graine: int = bs.GRAINE,
+    plancher: float = 0.0,
 ) -> Incertitude:
-    """Bootstrap par blocs sur l'intersection : IC par cellule et paires de sources par tranche."""
+    """Bootstrap par blocs sur l'intersection : IC par cellule et paires de sources par tranche.
+
+    `plancher` : plancher d'incertitude de la station (unité de la variable) ; un écart de MAE
+    plus petit donne `tied`. Pas encore stocké en base : fourni par l'appelant.
+    """
+    if plancher < 0:
+        raise ValueError("le plancher d'incertitude doit être positif ou nul")
     groupes: dict[tuple[str, str], list[Ligne]] = {}
     for li in intersection(lignes):
         groupes.setdefault((li.source, li.lead_bin), []).append(li)
@@ -192,9 +203,10 @@ def construire_incertitude(
                     erreurs(cb),
                     replicats=replicats,
                     graine=graine,
+                    plancher_incertitude=plancher,
                 )
                 comparaisons.append((lbin, a, b, d))
-    return Incertitude(cellules, comparaisons, replicats, graine)
+    return Incertitude(cellules, comparaisons, replicats, graine, plancher)
 
 
 def _fmt_ic(i: bs.Intervalle | None, signe: str = "") -> str:
@@ -285,5 +297,11 @@ def formater(
             for lbin, a, b, d in incertitude.comparaisons
         ]
         entetes_d = ("lead_bin", "A - B", "instants", "statut", "ΔMAE", "IC ΔMAE", "P(A<B)")
-        sortie += ["", NOTE_FDR, *_tableau(entetes_d, corps_d, {2, 4, 6})]
+        note_plancher = (
+            f"Plancher d'incertitude de la station : {incertitude.plancher:g} "
+            "(écart de MAE en deçà → tied)"
+            if incertitude.plancher > 0
+            else "Plancher d'incertitude de la station non fourni : statut fondé sur l'IC seul"
+        )
+        sortie += ["", NOTE_FDR, note_plancher, *_tableau(entetes_d, corps_d, {2, 4, 6})]
     return "\n".join(sortie)

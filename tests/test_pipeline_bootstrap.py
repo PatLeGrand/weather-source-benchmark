@@ -5,7 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
+from wsb.cli import app
 from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.rapport import (
     NOTE_FDR,
@@ -136,8 +138,34 @@ def test_entrees_invalides() -> None:
         bs.intervalles([datetime(2026, 1, 1)] * 300, [0.0] * 300)  # noqa: DTZ001
     with pytest.raises(ValueError, match="finies"):
         bs.intervalles(horaires(300), [math.nan] * 300)
-    with pytest.raises(ValueError, match="réplicats"):
-        bs.intervalles(horaires(300), [0.0] * 300, replicats=0)
+    for trop_peu in (0, 1, bs.REPLICATS_MIN - 1):
+        with pytest.raises(ValueError, match="réplicats"):
+            bs.intervalles(horaires(300), [0.0] * 300, replicats=trop_peu)
+        with pytest.raises(ValueError, match="réplicats"):
+            bs.difference_appariee(
+                horaires(300), [0.0] * 300, horaires(300), [0.0] * 300, replicats=trop_peu
+            )
+
+
+def test_instants_sous_la_seconde_non_fusionnes() -> None:
+    # Deux sources décalées de 0,4 s n'ont aucun valid_time commun : rien n'est apparié.
+    decales = [t + timedelta(milliseconds=400) for t in horaires(300)]
+    d = bs.difference_appariee(horaires(300), [1.0] * 300, decales, [2.0] * 300)
+    assert (d.statut, d.n_instants, d.n_a) == ("insufficient_data", 0, 0)
+
+
+def test_lacune_traitee_comme_temps_reel() -> None:
+    # 200 h, lacune de 20 jours, 200 h : la grille horaire couvre 880 créneaux, dont 480 vides.
+    temps = horaires(200) + [T0 + (680 + i) * H for i in range(200)]
+    e = ar1(400, 0.5, 1.0, np.random.default_rng(17))
+    r = bs.intervalles(temps, e)
+    assert (r.statut, r.n_instants, r.bloc) == ("ok", 400, 24)
+    assert r.mae is not None and r.mae.contient(float(np.mean(np.abs(e))))
+    # 60 instants horaires (5 paires chacun) étalés sur 70 h : moins de 3 blocs de 24 h.
+    temps_courts = [T0 + i * H for i in range(30)] + [T0 + (40 + i) * H for i in range(30)]
+    temps_courts = [t for t in temps_courts for _ in range(5)]
+    r = bs.intervalles(temps_courts, np.zeros(300))
+    assert (r.statut, r.bloc) == ("insufficient_data", 24)
 
 
 def test_plusieurs_paires_par_instant_regroupees() -> None:
@@ -247,5 +275,18 @@ def test_rapport_avec_incertitude() -> None:
     texte = formater(construire_rapport(lignes), "temperature_2m", T0, T0 + n * H, inc)
     assert texte.splitlines()[0].startswith("IC 95 % : bootstrap circulaire par blocs")
     assert "B = 200, graine = 1" in texte.splitlines()[0]
-    assert NOTE_FDR in texte
+    assert NOTE_FDR in texte and "Plancher d'incertitude de la station non fourni" in texte
     assert "insufficient_data" in texte and "a_meilleur" in texte
+
+    # Un plancher supérieur à l'écart observé rend la comparaison indiscernable.
+    avec_plancher = construire_incertitude(lignes, replicats=200, graine=1, plancher=5.0)
+    assert avec_plancher.comparaisons[0][3].statut == "tied"
+    texte = formater(construire_rapport(lignes), "temperature_2m", T0, T0 + n * H, avec_plancher)
+    assert "Plancher d'incertitude de la station : 5" in texte
+
+
+def test_cli_replicats_insuffisants() -> None:
+    res = CliRunner().invoke(
+        app, ["report", "--variable", "temperature", "--since", "30d", "--replicats", "10"]
+    )
+    assert res.exit_code == 2
