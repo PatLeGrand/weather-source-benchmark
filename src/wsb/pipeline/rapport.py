@@ -3,8 +3,9 @@
 Les fournisseurs ne sont comparés que sur l'intersection exacte des échantillons : dans chaque
 tranche d'échéance, une paire n'est retenue que si chaque source présente dans la tranche
 dispose d'au moins une paire QC-valide à la même `(location, valid_time)`. Les métriques sont
-celles du moteur #61 (`calculer_metriques`). Sans intervalle de confiance en Phase 1 : le
-rapport porte un bandeau interdisant toute conclusion de classement.
+celles du moteur #61 (`calculer_metriques`). Sans intervalle de confiance, le rapport porte un
+bandeau interdisant toute conclusion de classement ; avec `incertitude` (#141), il affiche les
+IC 95 % bootstrap par blocs et les différences appariées entre sources de chaque tranche.
 """
 
 import re
@@ -15,6 +16,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Connection, or_, select
 
 from wsb.pipeline import appariement
+from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.metriques import Metriques, calculer_metriques, erreur_circulaire
 from wsb.schema import (
     LEAD_BINS,
@@ -27,6 +29,7 @@ from wsb.schema import (
 )
 
 BANDEAU = "Sans intervalle de confiance : aucune conclusion de classement"
+NOTE_FDR = "Comparaisons sans correction FDR (Benjamini-Hochberg) : indicatives"
 
 
 @dataclass(frozen=True)
@@ -147,11 +150,88 @@ def construire_rapport(lignes: Sequence[Ligne]) -> list[LigneRapport]:
     ]
 
 
-def formater(lignes: Sequence[LigneRapport], variable: str, debut: datetime, fin: datetime) -> str:
-    """Tableau texte précédé du bandeau obligatoire."""
+@dataclass(frozen=True)
+class Incertitude:
+    """IC par `(source, lead_bin)` et différences appariées `A - B` par tranche."""
+
+    cellules: dict[tuple[str, str], bs.IntervallesCellule]
+    comparaisons: list[tuple[str, str, str, bs.Difference]]  # (lead_bin, A, B, différence)
+    replicats: int
+    graine: int
+
+
+def construire_incertitude(
+    lignes: Sequence[Ligne], *, replicats: int = bs.REPLICATS, graine: int = bs.GRAINE
+) -> Incertitude:
+    """Bootstrap par blocs sur l'intersection : IC par cellule et paires de sources par tranche."""
+    groupes: dict[tuple[str, str], list[Ligne]] = {}
+    for li in intersection(lignes):
+        groupes.setdefault((li.source, li.lead_bin), []).append(li)
+
+    def temps(cle: tuple[str, str]) -> list[datetime]:
+        return [li.valid_time for li in groupes[cle]]
+
+    def erreurs(cle: tuple[str, str]) -> list[float]:
+        return [li.error for li in groupes[cle]]
+
+    cellules = {
+        cle: bs.intervalles(temps(cle), erreurs(cle), replicats=replicats, graine=graine)
+        for cle in groupes
+    }
+    ordre = {b: i for i, b in enumerate(LEAD_BINS)}
+    comparaisons = []
+    for lbin in sorted({b for _, b in groupes}, key=lambda b: (ordre.get(b, len(ordre)), b)):
+        sources = sorted(s for s, b in groupes if b == lbin)
+        for i, a in enumerate(sources):
+            for b in sources[i + 1 :]:
+                ca, cb = (a, lbin), (b, lbin)
+                d = bs.difference_appariee(
+                    temps(ca),
+                    erreurs(ca),
+                    temps(cb),
+                    erreurs(cb),
+                    replicats=replicats,
+                    graine=graine,
+                )
+                comparaisons.append((lbin, a, b, d))
+    return Incertitude(cellules, comparaisons, replicats, graine)
+
+
+def _fmt_ic(i: bs.Intervalle | None, signe: str = "") -> str:
+    return "—" if i is None else f"[{i.bas:{signe}.3f}, {i.haut:{signe}.3f}]"
+
+
+def _tableau(entetes: Sequence[str], corps: Sequence[Sequence[str]], droite: set[int]) -> list[str]:
+    largeurs = [max(len(r[i]) for r in (entetes, *corps)) for i in range(len(entetes))]
+
+    def ligne(cols: Sequence[str]) -> str:
+        return "  ".join(
+            c.rjust(w) if i in droite else c.ljust(w)
+            for i, (c, w) in enumerate(zip(cols, largeurs, strict=True))
+        ).rstrip()
+
+    return [ligne(entetes), ligne(["-" * w for w in largeurs])] + [ligne(r) for r in corps]
+
+
+def formater(
+    lignes: Sequence[LigneRapport],
+    variable: str,
+    debut: datetime,
+    fin: datetime,
+    incertitude: Incertitude | None = None,
+) -> str:
+    """Tableau texte ; sans `incertitude`, précédé du bandeau « aucune conclusion »."""
     fmt = "%Y-%m-%d %H:%MZ"
+    if incertitude is None:
+        premiere = BANDEAU
+    else:
+        premiere = (
+            f"IC {round(100 * bs.NIVEAU)} % : bootstrap circulaire par blocs "
+            "(≥ 24 h, Politis-White), "
+            f"percentile, B = {incertitude.replicats}, graine = {incertitude.graine}"
+        )
     tete = [
-        BANDEAU,
+        premiere,
         f"Variable {variable} — fenêtre {debut:{fmt}} → {fin:{fmt}} (UTC), "
         "intersection des valid_time par tranche",
     ]
@@ -170,15 +250,40 @@ def formater(lignes: Sequence[LigneRapport], variable: str, debut: datetime, fin
         )
         for li in lignes
     ]
-    largeurs = [max(len(r[i]) for r in (entetes, *corps)) for i in range(len(entetes))]
-    droite = {2, 3, 4, 5}
+    sortie = [*tete, "", *_tableau(entetes, corps, {2, 3, 4, 5})]
+    if incertitude is None:
+        return "\n".join(sortie)
 
-    def ligne(cols: Sequence[str]) -> str:
-        return "  ".join(
-            c.rjust(w) if i in droite else c.ljust(w)
-            for i, (c, w) in enumerate(zip(cols, largeurs, strict=True))
-        ).rstrip()
+    corps_ic = []
+    for li in lignes:
+        c = incertitude.cellules[(li.source, li.lead_bin)]
+        corps_ic.append(
+            (
+                li.source,
+                li.lead_bin,
+                c.statut,
+                "—" if c.bloc is None else str(c.bloc),
+                _fmt_ic(c.mae),
+                _fmt_ic(c.me, "+"),
+                _fmt_ic(c.rmse),
+            )
+        )
+    entetes_ic = ("fournisseur/modèle", "lead_bin", "statut", "bloc", "IC MAE", "IC ME", "IC RMSE")
+    sortie += ["", *_tableau(entetes_ic, corps_ic, {3})]
 
-    return "\n".join(
-        [*tete, "", ligne(entetes), ligne(["-" * w for w in largeurs])] + [ligne(r) for r in corps]
-    )
+    if incertitude.comparaisons:
+        corps_d = [
+            (
+                lbin,
+                f"{a} - {b}",
+                str(d.n_instants),
+                d.statut,
+                "—" if d.d_mae is None else f"{d.d_mae:+.3f}",
+                _fmt_ic(d.ic_mae, "+"),
+                "—" if d.p_a_meilleur is None else f"{d.p_a_meilleur:.2f}",
+            )
+            for lbin, a, b, d in incertitude.comparaisons
+        ]
+        entetes_d = ("lead_bin", "A - B", "instants", "statut", "ΔMAE", "IC ΔMAE", "P(A<B)")
+        sortie += ["", NOTE_FDR, *_tableau(entetes_d, corps_d, {2, 4, 6})]
+    return "\n".join(sortie)

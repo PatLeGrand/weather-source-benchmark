@@ -324,8 +324,15 @@ def pair() -> None:
 def report(
     variable: Annotated[str, typer.Option(help="Code ou préfixe unique (temperature).")],
     since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+    replicats: Annotated[
+        int, typer.Option(min=0, help="Réplicats bootstrap des IC 95 % (0 : sans IC).")
+    ] = 1000,
+    graine: Annotated[int, typer.Option(help="Graine du bootstrap (reproductibilité).")] = 141,
 ) -> None:
-    """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time."""
+    """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time.
+
+    Avec IC 95 % par bootstrap circulaire par blocs et différences appariées entre sources.
+    """
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
@@ -347,7 +354,12 @@ def report(
             lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
     finally:
         engine.dispose()
-    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin))
+    incertitude = (
+        rapport.construire_incertitude(lignes, replicats=replicats, graine=graine)
+        if replicats > 0
+        else None
+    )
+    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin, incertitude))
 
 
 @app.command()
