@@ -95,11 +95,45 @@ def test_payload_reel_insere_une_fois(conn: Connection, config_dir: Path, tmp_pa
     assert temperature.valid_time.utcoffset() == timedelta(0)
     assert (temperature.run_id, temperature.payload_id) == (run.id, bon)
 
-    # Rejouer ne duplique rien ; seul le payload en échec est retenté.
+    # Traitement journalisé : succès avec son bilan, échec avec son motif.
+    journal = conn.execute(
+        select(s.payload_normalisations).order_by(s.payload_normalisations.c.payload_id)
+    ).all()
+    assert [(j.payload_id, j.resultat, j.nb_runs, j.nb_previsions) for j in journal] == [
+        (bon, "succes", 1, ATTENDUES),
+        (bon + 1, "echec", 0, 0),
+    ]
+    assert journal[0].motif is None
+    assert journal[1].motif.startswith("PayloadError: ")
+    assert {j.version_normaliseur for j in journal} == {pp.VERSION_NORMALISEUR}
+
+    # Un payload au contenu déjà présent (même run) : traité sans ligne nouvelle.
+    doublon = _payload(
+        conn,
+        tmp_path,
+        4,
+        "open-meteo/gem_regional",
+        (FIXTURES / "gem_regional.json").read_bytes(),
+        url=entree["url"],
+        fetched_at=datetime.fromisoformat(entree["fetched_at"]),
+    )
+    brut = conn.execute(select(s.raw_payloads).order_by(s.raw_payloads.c.id)).all()
     b2 = normaliser_previsions(conn, registre, racine=tmp_path)
-    assert (b2.payloads, b2.runs, b2.previsions) == (0, 0, 0)
-    assert b2.echecs.total() == 1
+    assert (b2.payloads, b2.runs, b2.previsions, b2.echecs.total()) == (1, 0, 0, 0)
+
+    # Passage suivant : aucun payload re-parsé, ni le doublon ni celui en échec.
+    b3 = normaliser_previsions(conn, registre, racine=tmp_path)
+    assert (b3.payloads, b3.echecs.total(), b3.dernier_id) == (0, 0, None)
+
+    # Retraitement explicite : tout est re-parsé, sans doublon, et journalisé à nouveau.
+    b4 = normaliser_previsions(conn, registre, racine=tmp_path, retraiter=True)
+    assert (b4.payloads, b4.runs, b4.previsions, b4.echecs.total()) == (2, 0, 0, 1)
     assert conn.execute(select(func.count()).select_from(s.forecasts)).scalar_one() == ATTENDUES
+    assert conn.execute(
+        select(s.payload_normalisations.c.resultat).where(
+            s.payload_normalisations.c.payload_id == doublon
+        )
+    ).scalars().all() == ["succes", "succes"]
     assert conn.execute(select(s.raw_payloads).order_by(s.raw_payloads.c.id)).all() == brut
 
 
@@ -118,7 +152,10 @@ def test_cli_avance_par_lots(monkeypatch: pytest.MonkeyPatch) -> None:
         def __exit__(self, *args: object) -> None:
             return None
 
-    def normaliser(_conn: object, _registre: object, *, apres_id: int, lot: int) -> pp.Bilan:
+    def normaliser(
+        _conn: object, _registre: object, *, apres_id: int, lot: int, retraiter: bool
+    ) -> pp.Bilan:
+        assert retraiter
         appels.append(apres_id)
         return lots[len(appels) - 1]
 
@@ -127,7 +164,7 @@ def test_cli_avance_par_lots(monkeypatch: pytest.MonkeyPatch) -> None:
         "wsb.db.create_engine_utc",
         lambda: SimpleNamespace(begin=Transaction, dispose=lambda: None),
     )
-    resultat = CliRunner().invoke(app, ["normalize-forecasts", "--lot", "2"])
+    resultat = CliRunner().invoke(app, ["normalize-forecasts", "--lot", "2", "--retraiter"])
     assert appels == [0, 5, 9]
     assert resultat.exit_code == 1
     assert "2 payloads normalisés, 1 runs, 10 prévisions, 1 payloads en échec" in resultat.output

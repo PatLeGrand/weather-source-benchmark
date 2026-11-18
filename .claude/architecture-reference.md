@@ -578,6 +578,9 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
   window_end, payload_id, [probabilité si applicable]
   *(clé unique : provider, model, location, issued_at, valid_time, variable)*
 - `observations_external` — mêmes champs, pour les stations officielles voisines
+- `payload_normalisations` (#137, ajout seul) — payload_id, version_normaliseur, traite_le,
+  resultat (succes/echec), nb_runs, nb_previsions, motif : un payload journalisé pour la
+  version courante n'est plus re-parsé (sauf `--retraiter`) ; `raw_payloads` reste intact
 
 **Données dérivées (recalculables)**
 - `pairs` — forecast_id, observation_id, variable, lead_time_hours, error, abs_error,

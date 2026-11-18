@@ -16,6 +16,9 @@ les connexions `create_engine_utc` les lisent en UTC. Le référentiel vient de 
   payload facultatifs pour pouvoir signaler une panne avant réception d'une réponse.
 - `provider_calls` (migration `0005`, #54) : un appel HTTP fournisseur par ligne, enregistré
   avant l'envoi ; compteur de quota persistant, compté par jour UTC.
+- `payload_normalisations` (migration `0011`, #137) : une ligne par traitement d'un payload
+  fournisseur (version du normaliseur, succès ou échec avec motif). Un payload traité n'est plus
+  re-parsé ; `wsb normalize-forecasts --retraiter` ou une nouvelle version le re-parse.
 
 Les fenêtres sont soit toutes deux absentes (instantané), soit strictement croissantes avec
 `window_end = valid_time` (fin de fenêtre). Les valeurs non finies sont refusées ; les valeurs

@@ -1,13 +1,17 @@
 """Persistance des prévisions : `raw_payloads` fournisseur → `forecast_runs` + `forecasts`.
 
-Chaque payload HTTP 200 non encore normalisé est re-parsé hors réseau par son adaptateur,
+Chaque payload HTTP 200 non encore traité est re-parsé hors réseau par son adaptateur,
 normalisé (`previsions.normaliser`) puis inséré, run par run, en `ON CONFLICT DO NOTHING` :
 rejouer ne duplique rien. L'archive brute n'est que lue.
 
+Chaque traitement ajoute une ligne à `payload_normalisations` (succès ou échec, pour
+`VERSION_NORMALISEUR`) : un payload déjà traité n'est plus re-parsé, même s'il n'a produit
+aucune ligne nouvelle. `retraiter=True` ou une nouvelle version re-parse tout.
+
 Un payload est traité dans son propre savepoint : s'il échoue (payload non conforme, blob
-absent, lieu ou source hors référentiel, contrainte violée), rien de lui n'est écrit, l'échec
-est compté et journalisé, et les autres payloads sont quand même normalisés. Un payload en
-échec sera retenté au passage suivant. En replay (`depuis`), tout échec annule l'ensemble.
+absent, lieu ou source hors référentiel, contrainte violée), rien de lui n'est écrit sauf
+l'échec et son motif ; les autres payloads sont quand même normalisés. Un payload en échec
+n'est retenté que par un retraitement. En replay (`depuis`), tout échec annule l'ensemble.
 """
 
 import logging
@@ -29,7 +33,15 @@ from wsb.archive import lire_blob
 from wsb.pipeline import previsions
 from wsb.providers.base import ProviderAdapter, RawPayload, adapter_for, missing_adapters
 from wsb.registry import Registre, Source
-from wsb.schema import forecast_runs, forecasts, locations, provider_models, providers, raw_payloads
+from wsb.schema import (
+    forecast_runs,
+    forecasts,
+    locations,
+    payload_normalisations,
+    provider_models,
+    providers,
+    raw_payloads,
+)
 from wsb.schema import variables as t_variables
 
 log = logging.getLogger(__name__)
@@ -39,6 +51,14 @@ LIGNES_PAR_INSERT = 2000
 
 # Erreurs d'un payload isolé ; toute autre erreur (droits, connexion) arrête le traitement.
 ERREURS_PAYLOAD = (ValueError, KeyError, OSError, EOFError, zlib.error, IntegrityError)
+
+# À changer quand un adaptateur ou `previsions.normaliser` change ce qu'un payload produit :
+# tous les payloads seront re-parsés au passage suivant.
+VERSION_NORMALISEUR = "previsions-1"
+
+# Longueur maximale du motif d'échec journalisé (l'archive est sans clé, mais un message peut
+# reprendre un long extrait du payload).
+MOTIF_MAX = 300
 
 # Archivée dans raw_payloads, mais pas une source de prévision.
 CLIMATOLOGIE = "eccc/normales-1991-2020"
@@ -153,6 +173,26 @@ def _persister(
     return runs, nouvelles
 
 
+def _journaliser(
+    conn: Connection,
+    payload_id: int,
+    *,
+    runs: int = 0,
+    previsions: int = 0,
+    motif: str | None = None,
+) -> None:
+    conn.execute(
+        insert(payload_normalisations).values(
+            payload_id=payload_id,
+            version_normaliseur=VERSION_NORMALISEUR,
+            resultat="succes" if motif is None else "echec",
+            nb_runs=runs,
+            nb_previsions=previsions,
+            motif=motif,
+        )
+    )
+
+
 def normaliser_previsions(
     conn: Connection,
     registre: Registre,
@@ -161,11 +201,13 @@ def normaliser_previsions(
     racine: Path | None = None,
     apres_id: int = 0,
     lot: int | None = None,
+    retraiter: bool = False,
 ) -> Bilan:
     """Normalise les payloads fournisseur d'id > `apres_id`, au plus `lot`, par id croissant.
 
-    Sans `depuis` : seulement ceux qui n'ont encore produit ni run ni prévision. Avec
-    `depuis` (replay, après purge par l'appelant) : tous, en ne gardant que valid_time >=
+    Par défaut : seulement ceux sans ligne `payload_normalisations` pour la version courante.
+    `retraiter` : aussi ceux déjà traités (après correction d'un adaptateur ou du référentiel).
+    Avec `depuis` (replay, après purge par l'appelant) : tous, en ne gardant que valid_time >=
     `depuis`. L'appelant ouvre la transaction et committe.
     """
     conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("wsb-normalize"))))
@@ -187,11 +229,14 @@ def normaliser_previsions(
         raw_payloads.c.id > apres_id,
     )
     if depuis is None:
-        requete = requete.where(
-            raw_payloads.c.source.in_(sorted(sources)),
-            ~exists().where(forecast_runs.c.payload_id == raw_payloads.c.id),
-            ~exists().where(forecasts.c.payload_id == raw_payloads.c.id),
-        )
+        requete = requete.where(raw_payloads.c.source.in_(sorted(sources)))
+        if not retraiter:
+            requete = requete.where(
+                ~exists().where(
+                    payload_normalisations.c.payload_id == raw_payloads.c.id,
+                    payload_normalisations.c.version_normaliseur == VERSION_NORMALISEUR,
+                )
+            )
     else:
         # Replay : toute source de prévision archivée, pour qu'une source sortie du registre
         # ou sans adaptateur fasse échouer (KeyError) au lieu de perdre ses lignes purgées.
@@ -218,12 +263,14 @@ def normaliser_previsions(
                     runs, nouvelles = _persister(
                         conn, row, sources[row.source], adaptateurs[row.source], ref, depuis, racine
                     )
+                    _journaliser(conn, row.id, runs=runs, previsions=nouvelles)
             except ERREURS_PAYLOAD as e:
                 if depuis is not None:
                     raise  # replay après purge : un échec perdrait des lignes, tout est annulé
                 bilan.echecs[f"{row.source} : {type(e).__name__}"] += 1
-                # Message tronqué : l'archive est sans clé, mais un payload peut être long.
-                log.warning("payload %s (%s) non normalisé : %.300s", row.id, row.source, e)
+                motif = f"{type(e).__name__}: {e}"[:MOTIF_MAX]
+                log.warning("payload %s (%s) non normalisé : %s", row.id, row.source, motif)
+                _journaliser(conn, row.id, motif=motif)
                 continue
             bilan.payloads += 1
             bilan.runs += runs
