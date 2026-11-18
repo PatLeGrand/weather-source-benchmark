@@ -168,6 +168,19 @@ def test_lacune_traitee_comme_temps_reel() -> None:
     assert (r.statut, r.bloc) == ("insufficient_data", 24)
 
 
+def test_etendue_sans_observations_ou_grille_demesuree() -> None:
+    # 40 h observées (5 paires/h) puis un instant 30 jours plus tard : l'étendue dépasse 3 blocs
+    # mais seuls 41 créneaux sont observés, aucun IC.
+    temps = [T0 + (i // 5) * H for i in range(200)] + [T0 + 720 * H]
+    r = bs.intervalles(temps, np.random.default_rng(18).normal(size=201))
+    assert (r.statut, r.bloc, r.mae) == ("insufficient_data", 24, None)
+    # Pas médian d'une seconde et lacune de 30 jours : grille refusée sans allocation.
+    sec = timedelta(seconds=1)
+    temps = [T0 + i * sec for i in range(300)] + [T0 + timedelta(days=30)]
+    r = bs.intervalles(temps, np.zeros(301))
+    assert (r.statut, r.bloc) == ("insufficient_data", None)
+
+
 def test_plusieurs_paires_par_instant_regroupees() -> None:
     # Deux runs par instant : l'unité rééchantillonnée est le valid_time (n_instants = n / 2).
     rng = np.random.default_rng(9)

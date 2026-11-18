@@ -20,7 +20,8 @@ Méthode (déterministe, sans LLM) :
   simplement pour des données dépendantes (il faudrait un jackknife par blocs).
 - **Différence appariée** entre deux sources : mêmes instants tirés pour A et B, sur
   l'intersection exacte de leurs `valid_time`.
-- **Données insuffisantes** : moins de `N_MIN` paires ou une grille de moins de 3 blocs →
+- **Données insuffisantes** : moins de `N_MIN` paires, moins de 3 blocs de créneaux observés,
+  grille démesurée ou moins de `REPLICATS_MIN` réplicats non vides →
   `insufficient_data`, aucun intervalle n'est produit.
 """
 
@@ -42,6 +43,7 @@ REPLICATS = 1000
 REPLICATS_MIN = 200  # en deçà, les quantiles 2,5 % / 97,5 % reposent sur trop peu de tirages
 GRAINE = 141
 _TAILLE_LOT = 2_000_000  # éléments de la matrice de poids par lot de réplicats
+_GRILLE_MAX = 1_000_000  # créneaux (≈ 114 ans au pas horaire)
 
 Tableau = NDArray[np.float64]
 Erreurs = Sequence[float] | Tableau
@@ -166,20 +168,49 @@ def _sommes_par_instant(
     return uniques, sommes
 
 
-def _grille(instants: NDArray[np.int64], *sommes: Tableau) -> tuple[int, list[Tableau]]:
-    """Place les instants sur une grille régulière de pas médian ; les lacunes restent vides.
+def _grille(instants: NDArray[np.int64], *sommes: Tableau) -> tuple[int, list[Tableau]] | None:
+    """Range les instants dans les créneaux d'une grille régulière de pas médian.
 
     Les blocs sont ainsi contigus dans le temps réel : un bloc de `L` créneaux couvre toujours
-    `L * pas`, même si la série a des trous (créneaux à `N = 0`, sans poids).
+    `L * pas`, même si la série a des trous (créneaux à `N = 0`, sans poids). Un instant hors
+    grille rejoint le créneau `[k * pas, (k + 1) * pas[` qui le contient. `None` si la grille
+    dépasse `_GRILLE_MAX` créneaux (lacune démesurée face au pas).
     """
     pas = int(np.median(np.diff(instants)))
     creneaux = (instants - instants[0]) // pas
+    taille = int(creneaux[-1]) + 1
+    if taille > _GRILLE_MAX:
+        return None
     grilles = []
     for s in sommes:
-        g = np.zeros((int(creneaux[-1]) + 1, 4))
+        g = np.zeros((taille, 4))
         np.add.at(g, creneaux, s)
         grilles.append(g)
     return pas, grilles
+
+
+def _serie_lacunaire(g: Tableau, j: int) -> Tableau:
+    """Moyenne par créneau de la colonne `j` ; créneaux vides à la moyenne (vrais retards)."""
+    pleins = g[:, 0] > 0
+    v = np.zeros(g.shape[0])
+    v[pleins] = g[pleins, j] / g[pleins, 0]
+    v[~pleins] = v[pleins].mean()
+    return v
+
+
+def _preparer(
+    instants: NDArray[np.int64], sommes: Sequence[Tableau], plancher: timedelta
+) -> tuple[int | None, list[Tableau] | None]:
+    """`(bloc, grilles)` ; `grilles = None` si les données ne permettent pas un IC fiable."""
+    prepa = _grille(instants, *sommes)
+    if prepa is None:
+        return None, None
+    pas, grilles = prepa
+    bloc = choisir_bloc(pas, grilles, plancher)
+    occupes = int(np.count_nonzero(grilles[0][:, 0] > 0))
+    if occupes < BLOCS_MIN * bloc:  # créneaux réellement observés, pas la seule étendue
+        return bloc, None
+    return bloc, grilles
 
 
 def _metriques(sommes: Tableau) -> tuple[Tableau, Tableau, Tableau]:
@@ -197,11 +228,8 @@ def choisir_bloc(pas: int, grilles: Sequence[Tableau], plancher: timedelta = PLA
     b_plancher = math.ceil((plancher // _MICRO) / pas)
     estimations = [1.0]
     for g in grilles:
-        pleins = g[g[:, 0] > 0]
-        if pleins.shape[0] >= 2:
-            estimations += [
-                longueur_bloc_politis_white(pleins[:, j] / pleins[:, 0]) for j in (1, 2, 3)
-            ]
+        if g.shape[0] >= 2:
+            estimations += [longueur_bloc_politis_white(_serie_lacunaire(g, j)) for j in (1, 2, 3)]
     return max(1, b_plancher, math.ceil(max(estimations)))
 
 
@@ -252,16 +280,18 @@ def intervalles(
     n = len(erreurs)
     if n < n_min or instants.size < 2:
         return IntervallesCellule("insufficient_data", n, instants.size, None, replicats, graine)
-    pas, (grille,) = _grille(instants, sommes)
-    bloc = choisir_bloc(pas, [grille], plancher)
-    if grille.shape[0] < BLOCS_MIN * bloc:
+    bloc, grilles = _preparer(instants, [sommes], plancher)
+    if grilles is None or bloc is None:
         return IntervallesCellule("insufficient_data", n, instants.size, bloc, replicats, graine)
+    (grille,) = grilles
 
     rng = np.random.default_rng(graine)
     reps = np.concatenate(
         [w @ grille for w in poids_bootstrap(grille.shape[0], bloc, replicats, rng)]
     )
     me, mae, rmse = _metriques(reps)
+    if np.count_nonzero(np.isfinite(mae)) < REPLICATS_MIN:
+        return IntervallesCellule("insufficient_data", n, instants.size, bloc, replicats, graine)
     return IntervallesCellule(
         "ok",
         n,
@@ -301,10 +331,10 @@ def difference_appariee(
     n_a, n_b = int(som_a[:, 0].sum()), int(som_b[:, 0].sum())
     if min(n_a, n_b) < n_min or communs.size < 2:
         return Difference("insufficient_data", n_a, n_b, communs.size, None, replicats, graine)
-    pas, (grille_a, grille_b) = _grille(communs, som_a, som_b)
-    bloc = choisir_bloc(pas, [grille_a, grille_b], plancher)
-    if grille_a.shape[0] < BLOCS_MIN * bloc:
+    bloc, grilles = _preparer(communs, [som_a, som_b], plancher)
+    if grilles is None or bloc is None:
         return Difference("insufficient_data", n_a, n_b, communs.size, bloc, replicats, graine)
+    grille_a, grille_b = grilles
 
     me_a, mae_a, rmse_a = _metriques(som_a.sum(axis=0))
     me_b, mae_b, rmse_b = _metriques(som_b.sum(axis=0))
@@ -315,6 +345,9 @@ def difference_appariee(
         lots_b.append(w @ grille_b)
     r_me_a, r_mae_a, r_rmse_a = _metriques(np.concatenate(lots_a))
     r_me_b, r_mae_b, r_rmse_b = _metriques(np.concatenate(lots_b))
+    valides = np.isfinite(r_mae_a)  # A et B partagent les mêmes créneaux, donc les mêmes NaN
+    if np.count_nonzero(valides) < REPLICATS_MIN:
+        return Difference("insufficient_data", n_a, n_b, communs.size, bloc, replicats, graine)
 
     d_mae = float(mae_a - mae_b)
     ic_mae = _ic(r_mae_a - r_mae_b, niveau)
@@ -323,7 +356,6 @@ def difference_appariee(
         statut = "tied"
     else:
         statut = "a_meilleur" if d_mae < 0 else "b_meilleur"
-    valides = np.isfinite(r_mae_a)  # A et B partagent les mêmes créneaux, donc les mêmes NaN
     return Difference(
         statut,
         n_a,
