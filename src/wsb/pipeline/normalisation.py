@@ -18,7 +18,7 @@ class Bilan:
     observations: int = 0
     previsions: int = 0
     evenements: int = 0
-    echecs_previsions: int = 0  # payloads fournisseur non normalisés, retentés au passage suivant
+    echecs_previsions: int = 0  # nouveaux payloads fournisseur en échec (journalisés, non retentés)
 
 
 def _purger(conn: Connection, depuis: datetime) -> None:

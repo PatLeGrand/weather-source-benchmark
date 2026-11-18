@@ -25,6 +25,7 @@ TABLES = (
     s.qc_events,
     s.provider_incidents,
     s.provider_calls,
+    s.payload_normalisations,
 )
 
 
@@ -92,6 +93,14 @@ def lignes(conn: Connection, config_dir: Path) -> dict[str, dict[str, Any]]:
             message="HTTP 503",
         ),
         "provider_calls": dict(provider_id=source.provider_id, called_at=T),
+        "payload_normalisations": dict(
+            payload_id=payload,
+            version_normaliseur="previsions-1",
+            resultat="echec",
+            nb_runs=0,
+            nb_previsions=0,
+            motif="PayloadError: test",
+        ),
     }
 
 

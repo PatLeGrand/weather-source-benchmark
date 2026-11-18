@@ -68,3 +68,23 @@ def test_downgrade_refuse_si_archive_non_vide(conn: Connection) -> None:
     )
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
         command.downgrade(cfg, "0001")
+
+
+def test_downgrade_0011_refuse_si_journal_non_vide(conn: Connection) -> None:
+    cfg = _config(conn)
+    command.upgrade(cfg, "head")
+    conn.execute(
+        text(
+            "INSERT INTO raw_payloads (sha256, hash_version, source, fetched_at, url, "
+            "http_status, body_bytes, body_sha256, blob_path) VALUES (repeat('d', 64), 1, "
+            "'a/b', '2026-11-04T00:00:00Z', '/', 200, 0, repeat('c', 64), 'a/b/d')"
+        )
+    )
+    conn.execute(
+        text(
+            "INSERT INTO payload_normalisations (payload_id, version_normaliseur, resultat, "
+            "nb_runs, nb_previsions, motif) SELECT id, 'v', 'echec', 0, 0, 'x' FROM raw_payloads"
+        )
+    )
+    with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
+        command.downgrade(cfg, "0010")

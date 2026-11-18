@@ -322,6 +322,37 @@ forecasts = Table(
     CheckConstraint("probability BETWEEN 0 AND 1", name="probability"),
     UniqueConstraint("run_id", "valid_time", "variable_id"),
     Index(None, "valid_time"),
+    Index(None, "payload_id"),
+)
+
+# Suivi des payloads fournisseur normalisés (#137), en ajout seul (migration 0011). Un payload
+# est traité pour une version du normaliseur dès qu'une ligne existe, succès ou échec : il
+# n'est plus re-parsé au passage suivant, sauf retraitement explicite. `raw_payloads` reste
+# intact. `motif` (échec seulement) : type et message tronqué de l'erreur.
+NORMALISATION_RESULTATS = ("succes", "echec")
+
+payload_normalisations = Table(
+    "payload_normalisations",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    Column("version_normaliseur", Text, nullable=False),
+    Column("traite_le", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("resultat", Text, nullable=False),
+    Column("nb_runs", Integer, nullable=False),  # runs nouvellement insérés
+    Column("nb_previsions", Integer, nullable=False),  # prévisions nouvellement insérées
+    Column("motif", Text),
+    CheckConstraint(
+        "resultat IN (" + ", ".join(f"'{r}'" for r in NORMALISATION_RESULTATS) + ")",
+        name="resultat",
+    ),
+    CheckConstraint(
+        "(resultat = 'echec') = (motif IS NOT NULL) "
+        "AND nb_runs >= 0 AND nb_previsions >= 0 "
+        "AND (resultat = 'succes' OR (nb_runs = 0 AND nb_previsions = 0))",
+        name="bilan",
+    ),
+    Index(None, "payload_id", "version_normaliseur"),
 )
 
 qc_events = Table(

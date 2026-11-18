@@ -270,8 +270,14 @@ def normalize_forecasts(
     lot: Annotated[
         int, typer.Option(min=1, help="Payloads par transaction (commit après chaque lot).")
     ] = 200,
+    retraiter: Annotated[
+        bool, typer.Option(help="Re-parse aussi les payloads déjà traités, y compris en échec.")
+    ] = False,
 ) -> None:
-    """Normalise les payloads fournisseur archivés vers `forecast_runs` et `forecasts`."""
+    """Normalise les payloads fournisseur archivés vers `forecast_runs` et `forecasts`.
+
+    Seuls les payloads absents de `payload_normalisations` sont traités, sauf `--retraiter`.
+    """
     from wsb.db import create_engine_utc
     from wsb.pipeline.persistance_previsions import Bilan, normaliser_previsions
     from wsb.registry import load_registry
@@ -282,7 +288,9 @@ def normalize_forecasts(
     try:
         while True:
             with engine.begin() as conn:
-                b = normaliser_previsions(conn, registre, apres_id=total.dernier_id or 0, lot=lot)
+                b = normaliser_previsions(
+                    conn, registre, apres_id=total.dernier_id or 0, lot=lot, retraiter=retraiter
+                )
             if b.dernier_id is None:
                 break
             total.dernier_id = b.dernier_id
