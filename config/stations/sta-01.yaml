@@ -1,0 +1,11 @@
+version: 1
+id: sta-01
+nom: Station du Cégep de Sorel-Tracy
+zone: sorel-tracy
+marque: VEVOR       # à confirmer (#23)
+modele: YT60234     # à confirmer (#23)
+# Centroïde OSM du bâtiment (way 481677052), 3000 boul. de Tracy ; altitude Open-Meteo (DEM).
+# Position exacte du mât à relever sur place (#23).
+emplacement: {lat: 46.01444, lon: -73.14893, altitude_m: 26.0}
+fuseau_console: America/Toronto
+notes_site: "Coordonnées provisoires : bâtiment principal, mât non encore installé."

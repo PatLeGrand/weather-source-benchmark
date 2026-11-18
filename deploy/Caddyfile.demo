@@ -1,0 +1,25 @@
+# Démo privée : front statique + API de lecture, en HTTPS, sous mot de passe.
+# Installé par le script de déploiement démo dans /etc/caddy/Caddyfile :
+# - __SITE__ : nom DNS du VPS (sans domaine : <ip-avec-tirets>.sslip.io, résolu vers l'IP) ;
+# - __HASH__ : hash bcrypt de `caddy hash-password` (mot de passe hors dépôt,
+#   /etc/wsb/demo-password). Caddy 2.6 (Ubuntu 24.04) : directive `basicauth`.
+__SITE__ {
+	basicauth {
+		demo __HASH__
+	}
+	encode gzip
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8001
+	}
+	handle {
+		root * /opt/wsb/front
+		try_files {path} /index.html
+		file_server
+	}
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

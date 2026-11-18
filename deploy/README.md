@@ -1,3 +1,36 @@
+# Déployer la démo (#139)
+
+`deploy/deploy.sh`, en root sur le VPS (`ubuntu@169.58.142.183`). Il part toujours d'un
+**commit** (`git archive`), jamais d'une copie de travail. Depuis un clone propre, le front
+étant construit depuis le même commit :
+
+```bash
+git fetch && git switch --detach origin/develop && c=$(git rev-parse --short HEAD)
+git archive --format=tar.gz -o wsb-$c.tar.gz $c && git show $c:deploy/deploy.sh > deploy.sh
+npm --prefix frontend ci && npm --prefix frontend run build && tar -C frontend/dist -czf front.tar.gz .
+scp wsb-$c.tar.gz front.tar.gz deploy.sh ubuntu@169.58.142.183:/tmp/
+ssh -t ubuntu@169.58.142.183 sudo bash /tmp/deploy.sh /tmp/wsb-$c.tar.gz --front /tmp/front.tar.gz
+```
+
+Le script suspend les timers, attend la fin des jobs, installe le code (`uv sync --locked`),
+applique les migrations, installe les unités systemd, relance l'API, installe Caddy
+(`Caddyfile.demo` validé avant installation), puis vérifie API et HTTPS. Les timers ne
+reprennent qu'en cas de réussite ; sinon il affiche la commande pour les relancer.
+`--front` est facultatif ; `--rafraichir` lance une collecte et la normalisation.
+Domaine : `WSB_SITE` (défaut `<ip-avec-tirets>.sslip.io`), adresse : `WSB_IP`.
+Accès : identifiant `demo`, mot de passe dans `/etc/wsb/demo-password` (créé s'il manque,
+jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-deploye`.
+
+## Droits PostgreSQL
+
+| Compte | Fichier | Peut |
+|---|---|---|
+| propriétaire | `/etc/wsb/.env` | migrations (`alembic`), `wsb seed`, `wsb normalize --replay` |
+| jobs et API (`wsb_app`) | `/etc/wsb/jobs.env` | lire le référentiel, ajouter à l'archive et aux tables dérivées ; jamais modifier le référentiel |
+
+Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
+`sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
+
 # Ingestion station sur le VPS
 
 Préparer Python et les dépendances (`uv sync --locked`), puis exporter `DATABASE_URL`
