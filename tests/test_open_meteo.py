@@ -532,3 +532,11 @@ def test_run_without_any_value_is_not_published() -> None:
     instance, _ = adapter("gfs_global", json.dumps(data).encode())
     with pytest.raises(PayloadError, match="run non publié"):
         instance.parse(instance.fetch(LOCATION)[0])
+
+
+def test_cumulative_with_only_initial_value_is_not_unpublished() -> None:
+    data = response("gfs_global")
+    data["hourly"]["precipitation"] = [0.0] + [None] * (len(data["hourly"]["time"]) - 1)
+    instance, _ = adapter("gfs_global", json.dumps(data).encode())
+    with pytest.raises(PayloadError):
+        instance.parse(instance.fetch(LOCATION)[0])

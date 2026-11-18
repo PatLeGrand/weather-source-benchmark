@@ -162,8 +162,9 @@ class OpenMeteoAdapter(ProviderAdapter):
             raise PayloadError(f"run non publié : {run:%Y-%m-%dT%H}Z sans aucune valeur")
         if absent:
             log.warning(
-                "%s run %sZ : variables non publiées, écartées : %s",
+                "%s %s run %sZ : variables non publiées, écartées : %s",
                 self.source.id,
+                payload.location_id,
                 f"{run:%Y-%m-%dT%H}",
                 ", ".join(sorted(absent)),
             )
