@@ -167,6 +167,23 @@ def test_xml_response(body: bytes, message: str) -> None:
         assert str(exc.value) == f"{raw.source_id} : {message}"
 
 
+def test_xml_response_bounded_and_status_first() -> None:
+    raw = RawPayload(
+        source_id="environnement-canada/hrdps",
+        location_id="montreal",
+        fetched_at=datetime.fromisoformat("2026-11-18T14:00:00+00:00"),
+        url="https://geo.weather.gc.ca/geomet",
+        http_status=200,
+        body=b"<x>" + b"<ServiceException a='b'>" * 100_000,
+    )
+    with httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client:
+        adapter = GeoMetAdapter(load_registry().source(raw.source_id), client)
+        with pytest.raises(PayloadError, match="réponse XML inattendue"):
+            adapter.parse(raw)
+        with pytest.raises(PayloadError, match="réponse HTTP 503"):
+            adapter.parse(raw.model_copy(update={"http_status": 503}))
+
+
 @pytest.mark.parametrize("field", ["time", "dim_reference_time", "title_en"])
 def test_invalid_metadata(field: str) -> None:
     folder = Path("tests/fixtures/geomet")

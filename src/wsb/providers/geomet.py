@@ -71,11 +71,12 @@ class GeoMetAdapter(ProviderAdapter):
         return result
 
     def _parse(self, payload: RawPayload) -> list[ForecastPoint]:
-        if payload.body.lstrip().startswith(b"<"):
+        if payload.http_status == 200 and payload.body.lstrip().startswith(b"<"):
+            # Corps non fiable : regex bornée aux premiers octets (rapport WMS ~500 o).
             exception = re.search(
-                rb"<(?:[\w.-]+:)?ServiceException\b([^>]*)>(.*?)"
+                rb"<(?:[\w.-]+:)?ServiceException\b([^>]*)>([^<]*)"
                 rb"</(?:[\w.-]+:)?ServiceException\s*>",
-                payload.body,
+                payload.body[:4096],
                 re.DOTALL,
             )
             if exception:
