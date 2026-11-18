@@ -1,5 +1,6 @@
 """Extraction ponctuelle MSC GeoMet WMS, sans conversion."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +38,8 @@ class GeoMetAdapter(ProviderAdapter):
         result = []
         for variable in self.source.variables.values():
             for hour in self._hours():
+                if variable.echeance_min_h is not None and hour < variable.echeance_min_h:
+                    continue
                 if variable.echeance_max_h is not None and hour > variable.echeance_max_h:
                     continue
                 if hour == 0 and variable.semantique == "somme_heure_precedente":
@@ -68,7 +71,33 @@ class GeoMetAdapter(ProviderAdapter):
         return result
 
     def _parse(self, payload: RawPayload) -> list[ForecastPoint]:
+        if payload.body.lstrip().startswith(b"<"):
+            exception = re.search(
+                rb"<(?:[\w.-]+:)?ServiceException\b([^>]*)>(.*?)"
+                rb"</(?:[\w.-]+:)?ServiceException\s*>",
+                payload.body,
+                re.DOTALL,
+            )
+            if exception:
+                attributes, content = exception.groups()
+                exception_code = re.search(rb"\bcode\s*=\s*['\"]([^'\"]*)['\"]", attributes)
+                locator = re.search(rb"\blocator\s*=\s*['\"]([^'\"]*)['\"]", attributes)
+                code_text = (
+                    exception_code[1].decode("utf-8", errors="replace")
+                    if exception_code
+                    else "inconnu"
+                )
+                locator_text = (
+                    f" ({locator[1].decode('utf-8', errors='replace')})" if locator else ""
+                )
+                message = " ".join(content.decode("utf-8", errors="replace").split())[:200]
+                raise PayloadError(
+                    f"{self.source.id} : exception WMS {code_text}{locator_text} : {message}"
+                )
+            raise PayloadError(f"{self.source.id} : réponse XML inattendue")
         data = payload.json_body()
+        if data == {}:
+            raise PayloadError(f"{self.source.id} : aucune valeur au point (réponse GeoMet vide)")
         query = parse_qs(urlsplit(payload.url).query)
         layer = data["layer"]
         matches = [
@@ -103,6 +132,7 @@ class GeoMetAdapter(ProviderAdapter):
             raise PayloadError("cycle GEM invalide")
         if (
             hour not in self._hours()
+            or (variable.echeance_min_h is not None and hour < variable.echeance_min_h)
             or (variable.echeance_max_h is not None and hour > variable.echeance_max_h)
             or (hour == 0 and variable.semantique == "somme_heure_precedente")
         ):

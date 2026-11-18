@@ -79,6 +79,8 @@ class VariableServie(_Strict):
     unite_source: str
     semantique: Semantique
     statut: Statut
+    # En deçà, la couche n'est pas servie : ne pas la demander.
+    echeance_min_h: Positif | None = None
     # Au-delà, la sémantique ne tient plus : la variable n'est pas comparée.
     echeance_max_h: Positif | None = None
     note: str | None = None
