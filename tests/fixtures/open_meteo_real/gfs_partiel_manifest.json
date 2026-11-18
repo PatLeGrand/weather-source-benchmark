@@ -1,0 +1,9 @@
+{
+  "model": "gfs_global",
+  "url": "https://single-runs-api.open-meteo.com/v1/forecast?wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&timezone=GMT&timeformat=unixtime&models=gfs_global&latitude=45.5017&longitude=-73.5673&hourly=temperature_2m%2Crelative_humidity_2m%2Cdew_point_2m%2Cpressure_msl%2Cwind_speed_10m%2Cwind_direction_10m%2Cwind_gusts_10m%2Cprecipitation&run=2026-11-18T06%3A00&forecast_hours=385",
+  "http_status": 200,
+  "fetched_at": "2026-11-18T17:56:53.629277+00:00",
+  "bytes": 18530,
+  "hours": 385,
+  "note": "Run 2026-11-18 06Z constaté incomplet chez Open-Meteo (#136) : pressure_msl et wind_gusts_10m entièrement nuls, encore à 18 h UTC ; autres variables complètes."
+}

@@ -478,3 +478,57 @@ def test_publication_metadata_supports_conservative_model_delays() -> None:
         source = load_registry().source(f"open-meteo/{entry['model']}")
         assert source.modele.delai_publication_h is not None
         assert source.modele.delai_publication_h * 3600 >= lag + 600
+
+
+def test_real_gfs_run_with_unpublished_variables(caplog: pytest.LogCaptureFixture) -> None:
+    """#136 : GFS 2026-11-18 06Z servi sans pression ni rafales ; le reste est conservé."""
+    from pathlib import Path
+
+    from wsb.providers import RawPayload
+
+    directory = Path(__file__).parent / "fixtures" / "open_meteo_real"
+    entry = json.loads((directory / "gfs_partiel_manifest.json").read_text())
+    body = (directory / "gfs_global_run06_partiel.json").read_bytes()
+    source = load_registry().source("open-meteo/gfs_global")
+    issued = datetime(2026, 11, 18, 6, tzinfo=UTC)
+    with httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client:
+        instance = OpenMeteoAdapter(source, client, now=lambda: issued + timedelta(hours=8))
+        raw = RawPayload(
+            source_id=source.id,
+            location_id="montreal",
+            fetched_at=datetime.fromisoformat(entry["fetched_at"]),
+            url=entry["url"],
+            http_status=entry["http_status"],
+            body=body,
+        )
+        with caplog.at_level("WARNING", logger="wsb.providers.open_meteo"):
+            points = instance.parse(raw)
+    variables = {point.variable for point in points}
+    assert variables == set(source.variables) - {"pressure_msl", "wind_gusts_10m"}
+    assert "pressure_msl, wind_gusts_10m" in caplog.text
+    assert all(point.issued_at == issued for point in points)
+    # 5 instantanées sur 385 heures + cumul horaire sans l'échéance 0.
+    assert len(points) == 5 * 385 + 384
+
+
+def test_wholly_null_variable_is_dropped_but_partial_null_still_fails() -> None:
+    data = response("gfs_global")
+    data["hourly"]["pressure_msl"] = [None] * len(data["hourly"]["time"])
+    instance, _ = adapter("gfs_global", json.dumps(data).encode())
+    points = instance.parse(instance.fetch(LOCATION)[0])
+    assert "pressure_msl" not in {point.variable for point in points}
+    assert len(points) == 5 * 385 + 2 * 384
+    data["hourly"]["pressure_msl"][5] = 1013.0
+    instance, _ = adapter("gfs_global", json.dumps(data).encode())
+    with pytest.raises(PayloadError):
+        instance.parse(instance.fetch(LOCATION)[0])
+
+
+def test_run_without_any_value_is_not_published() -> None:
+    data = response("gfs_global")
+    for field in data["hourly"]:
+        if field != "time":
+            data["hourly"][field] = [None] * len(data["hourly"]["time"])
+    instance, _ = adapter("gfs_global", json.dumps(data).encode())
+    with pytest.raises(PayloadError, match="run non publié"):
+        instance.parse(instance.fetch(LOCATION)[0])
