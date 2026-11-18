@@ -189,3 +189,37 @@ def test_blob_corrompu_isole_et_replay_strict(
     _payload(conn, tmp_path, 2, "ancien/modele", b"{}")
     with pytest.raises(KeyError), conn.begin_nested():
         normaliser_previsions(conn, registre, depuis=RUN, racine=tmp_path, apres_id=corrompu)
+
+
+@pytest.mark.db
+def test_replay_ne_marque_pas_le_payload_traite(
+    conn: Connection, config_dir: Path, tmp_path: Path
+) -> None:
+    # Un payload vu pour la première fois en replay n'y écrit que valid_time >= depuis ; le
+    # passage ordinaire suivant doit encore écrire le reste.
+    seed(conn, load_referentiel(config_dir))
+    registre = load_registry()
+    entree = next(
+        e
+        for e in json.loads((FIXTURES / "manifest.json").read_text())
+        if e["model"] == "gem_regional"
+    )
+    _payload(
+        conn,
+        tmp_path,
+        1,
+        "open-meteo/gem_regional",
+        (FIXTURES / "gem_regional.json").read_bytes(),
+        url=entree["url"],
+        fetched_at=datetime.fromisoformat(entree["fetched_at"]),
+    )
+    replay = normaliser_previsions(
+        conn, registre, depuis=RUN + timedelta(hours=48), racine=tmp_path
+    )
+    assert 0 < replay.previsions < ATTENDUES
+    assert (
+        conn.execute(select(func.count()).select_from(s.payload_normalisations)).scalar_one() == 0
+    )
+    b = normaliser_previsions(conn, registre, racine=tmp_path)
+    assert (b.payloads, b.previsions) == (1, ATTENDUES - replay.previsions)
+    assert conn.execute(select(func.count()).select_from(s.forecasts)).scalar_one() == ATTENDUES

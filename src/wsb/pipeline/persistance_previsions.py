@@ -263,7 +263,10 @@ def normaliser_previsions(
                     runs, nouvelles = _persister(
                         conn, row, sources[row.source], adaptateurs[row.source], ref, depuis, racine
                     )
-                    _journaliser(conn, row.id, runs=runs, previsions=nouvelles)
+                    # Replay : seules les validités >= depuis sont écrites ; ne pas marquer le
+                    # payload traité, sinon un passage ordinaire n'écrirait jamais le reste.
+                    if depuis is None:
+                        _journaliser(conn, row.id, runs=runs, previsions=nouvelles)
             except ERREURS_PAYLOAD as e:
                 if depuis is not None:
                     raise  # replay après purge : un échec perdrait des lignes, tout est annulé
