@@ -272,6 +272,8 @@ fournisseurs:
           wind_speed_10m:       {champ: HRDPS.CONTINENTAL_WSPD, unite_source: m/s, semantique: instant, statut: confirme}
           wind_direction_10m:   {champ: HRDPS.CONTINENTAL_WD, unite_source: deg, semantique: instant, statut: confirme}
           wind_gusts_10m:       {champ: HRDPS-WEonG_2.5km_WindGust, unite_source: m/s, semantique: inconnue, statut: a_confirmer,
+                                 echeance_min_h: 1,
                                  note: "rafale post-traitée WEonG, fenêtre non documentée"}
           precipitation_1h:     {champ: HRDPS.CONTINENTAL_PR, unite_source: mm, semantique: inconnue, statut: a_confirmer,
+                                 echeance_min_h: 1,
                                  note: "cumul depuis le run constaté sur le GRIB2 Datamart, pas sur la couche WMS : non comparé tant que la couche n'est pas vérifiée (sinon différenciation fausse)"}
