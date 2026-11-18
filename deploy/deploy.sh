@@ -75,9 +75,8 @@ suspendus=1
 systemctl stop "${TIMERS[@]}"
 libre=0
 for _ in $(seq 1 120); do
-  if ! systemctl list-units --state=activating,active,deactivating --no-legend 'wsb-job@*' | grep -q .; then
-    libre=1; break
-  fi
+  actifs="$(systemctl list-units --state=activating,active,deactivating --no-legend 'wsb-job@*')"
+  if [ -z "$actifs" ]; then libre=1; break; fi
   sleep 5
 done
 [ "$libre" = 1 ] || { echo "un job wsb est encore actif." >&2; exit 1; }
@@ -149,6 +148,9 @@ curl -fsS -o /dev/null http://127.0.0.1:8001/api/sources
 code_https() { [ "$(curl -sS -o /dev/null -w '%{http_code}' --resolve "$SITE:443:127.0.0.1" "https://$SITE/api/sante")" = 401 ]; }
 attendre 30 code_https || { echo "HTTPS $SITE : pas de 401 sans mot de passe." >&2; exit 1; }
 
-systemctl start "${TIMERS[@]}"
+if ! systemctl start "${TIMERS[@]}"; then
+  systemctl stop "${TIMERS[@]}" || echo "arrêt des timers impossible : vérifier systemctl list-timers." >&2
+  exit 1
+fi
 termine=1
 log "déployé : $COMMIT sur https://$SITE (identifiant demo, mot de passe dans $DEMO_PASSWORD)"

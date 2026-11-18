@@ -16,7 +16,7 @@ Les services repartent seuls (`enable`). Vérifier les deux services, puis l'hor
 (`chronyc tracking`) : les mesures gardent `clock_synced`. Aucune action sur le tampon.
 
 ## VPS indisponible
-1. Console OVH : état et redémarrage. Le Pi garde les mesures 30 jours.
+1. Console OVH : état et redémarrage. Le Pi garde les mesures non acquittées jusqu'à l'envoi.
 2. Après retour : `sudo /opt/wsb/app/deploy/vps/check.sh`, `systemctl --failed`,
    `systemctl list-timers 'wsb-*'`, `curl -fsS http://127.0.0.1:8001/api/sante`.
 3. Une prévision manquée n'est pas rattrapée ([ordonnancement.md](ordonnancement.md)).
