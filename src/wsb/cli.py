@@ -261,8 +261,46 @@ def normalize(
         engine.dispose()
     typer.echo(
         f"{bilan.observations} observations, {bilan.previsions} prévisions, "
-        f"{bilan.evenements} événements QC"
+        f"{bilan.evenements} événements QC, {bilan.echecs_previsions} payloads en échec"
     )
+
+
+@app.command("normalize-forecasts")
+def normalize_forecasts(
+    lot: Annotated[
+        int, typer.Option(min=1, help="Payloads par transaction (commit après chaque lot).")
+    ] = 200,
+) -> None:
+    """Normalise les payloads fournisseur archivés vers `forecast_runs` et `forecasts`."""
+    from wsb.db import create_engine_utc
+    from wsb.pipeline.persistance_previsions import Bilan, normaliser_previsions
+    from wsb.registry import load_registry
+
+    registre = load_registry()
+    total = Bilan()
+    engine = create_engine_utc()
+    try:
+        while True:
+            with engine.begin() as conn:
+                b = normaliser_previsions(conn, registre, apres_id=total.dernier_id or 0, lot=lot)
+            if b.dernier_id is None:
+                break
+            total.dernier_id = b.dernier_id
+            total.payloads += b.payloads
+            total.runs += b.runs
+            total.previsions += b.previsions
+            total.echecs.update(b.echecs)
+            typer.echo(f"… payload {b.dernier_id} : {total.previsions} prévisions", err=True)
+    finally:
+        engine.dispose()
+    for cle, n in sorted(total.echecs.items()):
+        typer.echo(f"Échec {cle} : {n}", err=True)
+    typer.echo(
+        f"{total.payloads} payloads normalisés, {total.runs} runs, {total.previsions} prévisions, "
+        f"{total.echecs.total()} payloads en échec"
+    )
+    if total.echecs:
+        raise typer.Exit(1)
 
 
 @app.command()

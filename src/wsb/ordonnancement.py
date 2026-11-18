@@ -119,7 +119,10 @@ def _normalisation(engine: Engine, _maintenant: datetime) -> str:
 
     with engine.begin() as conn:
         b = normaliser(conn, load_registry())
-    return f"{b.observations} observations, {b.previsions} prévisions, {b.evenements} événements QC"
+    return (
+        f"{b.observations} observations, {b.previsions} prévisions, {b.evenements} événements QC, "
+        f"{b.echecs_previsions} payloads en échec"
+    )
 
 
 def _quotidien(engine: Engine, maintenant: datetime) -> str:

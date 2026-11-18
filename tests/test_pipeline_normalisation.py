@@ -77,7 +77,7 @@ def test_previsions_insertion_incrementale_et_replay(
 ) -> None:
     from types import SimpleNamespace
 
-    from wsb.pipeline import normalisation
+    from wsb.pipeline import persistance_previsions
     from wsb.providers.base import ForecastPoint
 
     seed(conn, load_referentiel(config_dir))
@@ -105,7 +105,9 @@ def test_previsions_insertion_incrementale_et_replay(
         appels.append(1)
         return [point]
 
-    monkeypatch.setattr(normalisation, "adapter_for", lambda *args: SimpleNamespace(parse=parse))
+    monkeypatch.setattr(
+        persistance_previsions, "adapter_for", lambda *args: SimpleNamespace(parse=parse)
+    )
     (tmp_path / "prevision.gz").write_bytes(gzip.compress(b"{}"))
     conn.execute(
         insert(s.raw_payloads).values(
