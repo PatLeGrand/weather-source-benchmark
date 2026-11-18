@@ -4,7 +4,7 @@ Chaque payload HTTP 200 non encore traité est re-parsé hors réseau par son ad
 normalisé (`previsions.normaliser`) puis inséré, run par run, en `ON CONFLICT DO NOTHING` :
 rejouer ne duplique rien. L'archive brute n'est que lue.
 
-Chaque traitement ajoute une ligne à `payload_normalisations` (succès ou échec, pour
+Chaque traitement hors replay ajoute une ligne à `payload_normalisations` (succès ou échec, pour
 `VERSION_NORMALISEUR`) : un payload déjà traité n'est plus re-parsé, même s'il n'a produit
 aucune ligne nouvelle. `retraiter=True` ou une nouvelle version re-parse tout.
 
