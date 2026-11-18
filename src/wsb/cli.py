@@ -332,13 +332,29 @@ def pair() -> None:
 def report(
     variable: Annotated[str, typer.Option(help="Code ou préfixe unique (temperature).")],
     since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+    replicats: Annotated[
+        int, typer.Option(min=0, help="Réplicats bootstrap des IC 95 % (≥ 200 ; 0 : sans IC).")
+    ] = 1000,
+    graine: Annotated[int, typer.Option(help="Graine du bootstrap (reproductibilité).")] = 141,
+    plancher: Annotated[
+        float,
+        typer.Option(min=0.0, help="Plancher d'incertitude de la station (unité de la variable)."),
+    ] = 0.0,
 ) -> None:
-    """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time."""
+    """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time.
+
+    Avec IC 95 % par bootstrap circulaire par blocs et différences appariées entre sources.
+    """
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
-    from wsb.pipeline import rapport
+    from wsb.pipeline import bootstrap, rapport
 
+    if 0 < replicats < bootstrap.REPLICATS_MIN:
+        raise typer.BadParameter(
+            f"au moins {bootstrap.REPLICATS_MIN} réplicats (ou 0 : sans IC)",
+            param_hint="--replicats",
+        )
     try:
         duree = rapport.parser_duree(since)
     except ValueError as e:
@@ -355,7 +371,14 @@ def report(
             lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
     finally:
         engine.dispose()
-    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin))
+    incertitude = (
+        rapport.construire_incertitude(
+            lignes, replicats=replicats, graine=graine, plancher=plancher
+        )
+        if replicats > 0
+        else None
+    )
+    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin, incertitude))
 
 
 @app.command()

@@ -71,3 +71,17 @@ period_start, period_end)` : `n`, `me`, `mae`, `rmse`, `sigma` (`ddof=0`) et `ma
 Les colonnes `ci_low` et `ci_high` sont prévues mais restent NULL en Phase 1 : aucune conclusion
 de classement n'est tirée sans intervalle de confiance.
 
+## Intervalles de confiance (#141)
+`wsb.pipeline.bootstrap` (`bootstrap-cbb-1`) donne l'IC 95 % du biais, du MAE et du RMSE d'une
+cellule, et la différence **appariée** entre deux sources sur leurs `valid_time` communs.
+- Bootstrap circulaire par blocs ; l'unité tirée est le `valid_time` (tous runs et stations).
+- Bloc : règle de Politis–White, jamais moins de 24 h, sur une grille horaire réelle (les trous
+  restent vides). IC percentile, B = 1000 (200 au minimum), graine 141.
+- Moins de 200 paires ou de 3 blocs : `insufficient_data`, aucun IC.
+- Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
+
+`wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
+Le plancher n'est pas encore en base : il est passé à la main. Les IC ne sont pas stockés : il
+faudra une migration (0012) qui ajoute des colonnes à `metric_aggregates`.
+Les comparaisons ne corrigent pas encore les tests multiples (FDR) : elles restent indicatives.
+
