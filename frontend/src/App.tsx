@@ -440,14 +440,27 @@ export default function App() {
       variables.data?.find((v) => v.code === variable)?.unite ??
       "",
   );
-  const values =
-    forecasts.data?.series.flatMap((serie) =>
+  // Valeurs disponibles par source ; une source sans aucune valeur n'est pas comptée.
+  const valued = (forecasts.data?.series ?? [])
+    .map((serie) =>
       serie.points.flatMap((point) => (point.v === null ? [] : [point.v])),
-    ) ?? [];
-  const allZero = values.length > 0 && values.every((value) => value === 0);
-  const zeroMessage = isAccumulation(variable)
-    ? `Aucune précipitation prévue sur ${heures} h (${forecasts.data?.series.length ?? 0} sources)`
-    : `Toutes les sources prévoient 0 ${unit} sur ${heures} h (${forecasts.data?.series.length ?? 0} sources)`;
+    )
+    .filter((values) => values.length > 0);
+  const noValue = !!forecasts.data?.series.length && valued.length === 0;
+  const flat =
+    noValue ||
+    (valued.length > 0 &&
+      valued.every((values) => values.every((v) => v === 0)));
+  const missing = (forecasts.data?.series.length ?? 0) - valued.length;
+  const zeroMessage = noValue
+    ? `Aucune valeur disponible sur ${heures} h`
+    : `${
+        isAccumulation(variable)
+          ? "Aucune précipitation prévue"
+          : `Toutes les valeurs disponibles valent 0 ${unit}`
+      } sur ${heures} h (${valued.length} source${valued.length > 1 ? "s" : ""}${
+        missing ? `, ${missing} sans valeur` : ""
+      })`;
   const spreads = rows.flatMap((row) =>
     row.spread === null ? [] : [row.spread],
   );
@@ -650,7 +663,7 @@ export default function App() {
                   variable}{" "}
                 <span>({unit})</span>
               </div>
-              {allZero ? (
+              {flat ? (
                 <div className="zero-forecast" role="status">
                   {zeroMessage}
                 </div>
@@ -674,7 +687,7 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
-                {!allZero && (
+                {!flat && (
                   <span className="band-key">
                     <i />
                     Bande min–max entre sources

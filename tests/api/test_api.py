@@ -262,6 +262,11 @@ def _remplir(conn: Connection) -> None:
     # Run plus récent sans la variable demandée : n'écrase pas le précédent.
     autre = run(pm("forecast"), None, MAINTENANT - H, p_wapi)
     points(autre, p_wapi, hum, {2 * H: 70.0})
+    # Précipitation WeatherAPI en base alors que le registre la dit « inconnue » : exclue.
+    precip = conn.execute(
+        select(variables.c.id).where(variables.c.code == "precipitation_1h")
+    ).scalar_one()
+    points(autre, p_wapi, precip, {2 * H: 0.4})
 
 
 @pytest.fixture

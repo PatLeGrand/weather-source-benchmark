@@ -9,7 +9,8 @@ Contrat :
   « retard ».
 - `/api/previsions`, `exclues` : sources actives sans valeur comparable pour la variable,
   `[{source, raison}]`, raison « variable non servie » ou « sémantique non tranchée »
-  (`semantique: inconnue` dans le registre). Champ additif, trié par `source`.
+  (`semantique: inconnue` dans le registre). Champ additif, trié par `source` ; une source
+  exclue n'apparaît jamais dans `series`.
 """
 
 import os
@@ -290,8 +291,15 @@ def creer_app(
             "maintenant": instant,
             "fin": instant + timedelta(hours=heures),
         }
+        actives = set(conn.execute(_ACTIVES).scalars())
+        exclues = sources_exclues(le_registre(), actives, variable)
+        # Le registre fait foi : une source exclue ne figure jamais dans `series`, même si
+        # des prévisions plus anciennes existent en base.
+        ecartees = {e["source"] for e in exclues}
         series: dict[str, dict[str, Any]] = {}
         for ligne in conn.execute(_PREVISIONS, params).mappings():
+            if ligne["source"] in ecartees:
+                continue
             serie = series.setdefault(
                 ligne["source"],
                 {
@@ -302,13 +310,12 @@ def creer_app(
                 },
             )
             serie["points"].append({"t": iso_utc(ligne["valid_time"]), "v": ligne["value"]})
-        actives = set(conn.execute(_ACTIVES).scalars())
         return {
             "lieu": lieu,
             "variable": variable,
             "unite": var.unit,
             "series": list(series.values()),
-            "exclues": sources_exclues(le_registre(), actives, variable),
+            "exclues": exclues,
         }
 
     @api.get("/scores")
