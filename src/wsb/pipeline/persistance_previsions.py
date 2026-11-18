@@ -11,6 +11,7 @@ est compté et journalisé, et les autres payloads sont quand même normalisés.
 """
 
 import logging
+import zlib
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -37,7 +38,10 @@ log = logging.getLogger(__name__)
 LIGNES_PAR_INSERT = 2000
 
 # Erreurs d'un payload isolé ; toute autre erreur (droits, connexion) arrête le traitement.
-ERREURS_PAYLOAD = (ValueError, KeyError, OSError, EOFError, IntegrityError)
+ERREURS_PAYLOAD = (ValueError, KeyError, OSError, EOFError, zlib.error, IntegrityError)
+
+# Archivée dans raw_payloads, mais pas une source de prévision.
+CLIMATOLOGIE = "eccc/normales-1991-2020"
 
 
 @dataclass
@@ -178,15 +182,22 @@ def normaliser_previsions(
         raw_payloads.c.blob_path,
         raw_payloads.c.hash_version,
     ).where(
-        raw_payloads.c.source.in_(sorted(sources)),
         raw_payloads.c.quarantine_reason.is_(None),
         raw_payloads.c.http_status == 200,
         raw_payloads.c.id > apres_id,
     )
     if depuis is None:
         requete = requete.where(
+            raw_payloads.c.source.in_(sorted(sources)),
             ~exists().where(forecast_runs.c.payload_id == raw_payloads.c.id),
             ~exists().where(forecasts.c.payload_id == raw_payloads.c.id),
+        )
+    else:
+        # Replay : toute source de prévision archivée, pour qu'une source sortie du registre
+        # ou sans adaptateur fasse échouer (KeyError) au lieu de perdre ses lignes purgées.
+        requete = requete.where(
+            ~raw_payloads.c.source.startswith("station:"),
+            raw_payloads.c.source != CLIMATOLOGIE,
         )
     requete = requete.order_by(raw_payloads.c.id)
     if lot is not None:

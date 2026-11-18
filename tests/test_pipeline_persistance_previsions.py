@@ -131,3 +131,24 @@ def test_cli_avance_par_lots(monkeypatch: pytest.MonkeyPatch) -> None:
     assert appels == [0, 5, 9]
     assert resultat.exit_code == 1
     assert "2 payloads normalisés, 1 runs, 10 prévisions, 1 payloads en échec" in resultat.output
+
+
+@pytest.mark.db
+def test_blob_corrompu_isole_et_replay_strict(
+    conn: Connection, config_dir: Path, tmp_path: Path
+) -> None:
+    seed(conn, load_referentiel(config_dir))
+    registre = load_registry()
+    corrompu = _payload(conn, tmp_path, 1, "open-meteo/gem_global", b"{}")
+    contenu = bytearray((tmp_path / "1.gz").read_bytes())
+    contenu[10:12] = b"\xff\xff"  # bloc deflate invalide : zlib.error
+    (tmp_path / "1.gz").write_bytes(bytes(contenu))
+    b = normaliser_previsions(conn, registre, racine=tmp_path)
+    assert b.payloads == 0
+    assert b.echecs == Counter({"open-meteo/gem_global : error": 1})
+    assert b.dernier_id == corrompu
+
+    # Replay : une source archivée hors registre fait tout échouer, rien n'est perdu.
+    _payload(conn, tmp_path, 2, "ancien/modele", b"{}")
+    with pytest.raises(KeyError), conn.begin_nested():
+        normaliser_previsions(conn, registre, depuis=RUN, racine=tmp_path, apres_id=corrompu)
