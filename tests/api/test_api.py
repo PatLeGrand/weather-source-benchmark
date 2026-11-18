@@ -151,6 +151,19 @@ def _remplir(conn: Connection) -> None:
     p_wapi = _payload(conn, 8, "weatherapi/forecast", MAINTENANT - 2 * H)
     # Futur par rapport à l'horloge : ignoré.
     _payload(conn, 9, "open-meteo/icon_global", MAINTENANT + H)
+    # gem_global : succès il y a 3 h puis erreur HTTP rattachée à son payload -> erreur,
+    # sans toucher les autres modèles d'Open-Meteo.
+    _payload(conn, 10, "open-meteo/gem_global", MAINTENANT - 3 * H)
+    p_500 = _payload(conn, 11, "open-meteo/gem_global", MAINTENANT - H, http_status=500)
+    conn.execute(
+        insert(provider_incidents).values(
+            provider_id=ids["open-meteo"],
+            payload_id=p_500,
+            occurred_at=MAINTENANT - H,
+            kind="http_error",
+            message="erreur 500",
+        )
+    )
 
     for delta in (H, 23 * H, 25 * H):
         conn.execute(
@@ -272,6 +285,9 @@ def test_sources(client: TestClient) -> None:
         "completude_24h": 50.0,
     }
     assert sources["open-meteo/gfs_global"]["statut"] == "retard"
+    assert sources["open-meteo/gfs_global"]["incidents_24h"] == 0
+    gem = sources["open-meteo/gem_global"]
+    assert (gem["statut"], gem["incidents_24h"], gem["appels_24h"]) == ("erreur", 1, 2)
     assert sources["open-meteo/gfs_global"]["completude_24h"] == 25.0
     assert sources["open-meteo/icon_global"]["statut"] == "inconnu"
     assert sources["open-meteo/icon_global"]["derniere_collecte"] is None

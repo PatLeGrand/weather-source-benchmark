@@ -43,26 +43,34 @@ def statut_source(
     return "ok" if maintenant - dernier_succes < FRAICHEUR_OK else "retard"
 
 
-# Une source = un couple fournisseur/modèle actif. Appels et incidents sont journalisés par
-# fournisseur : les modèles d'un même fournisseur partagent ces compteurs. Complétude 24 h
-# glissantes, même règle que `wsb.completude` : un créneau de cadence couvert par lieu actif.
+# Une source = un couple fournisseur/modèle actif. Les appels sont journalisés par fournisseur
+# (compteur partagé par ses modèles). Un incident avec payload (erreur HTTP) vise la source de
+# ce payload ; sans payload (réseau, délai), il vise tous les modèles du fournisseur.
+# Complétude 24 h glissantes, même règle que `wsb.completude` : un créneau de cadence couvert
+# par lieu actif.
 _SOURCES = text("""
     WITH src AS (
         SELECT p.id AS provider_id, p.code || '/' || m.code AS source,
                p.name || ' - ' || m.name AS nom, m.snapshot_every_h
         FROM provider_models m JOIN providers p ON p.id = m.provider_id
         WHERE m.active AND p.active
+    ),
+    inc AS (
+        SELECT i.provider_id, i.occurred_at, r.source
+        FROM provider_incidents i LEFT JOIN raw_payloads r ON r.id = i.payload_id
+        WHERE i.occurred_at <= :maintenant
     )
     SELECT s.source, s.nom,
         (SELECT max(r.fetched_at) FROM raw_payloads r
          WHERE r.source = s.source AND r.http_status = 200 AND r.quarantine_reason IS NULL
            AND r.fetched_at <= :maintenant) AS dernier_succes,
-        (SELECT max(i.occurred_at) FROM provider_incidents i
-         WHERE i.provider_id = s.provider_id AND i.occurred_at <= :maintenant) AS dernier_incident,
+        (SELECT max(i.occurred_at) FROM inc i WHERE i.provider_id = s.provider_id
+           AND (i.source IS NULL OR i.source = s.source)) AS dernier_incident,
         (SELECT count(*) FROM provider_calls c WHERE c.provider_id = s.provider_id
            AND c.called_at > :debut AND c.called_at <= :maintenant) AS appels,
-        (SELECT count(*) FROM provider_incidents i WHERE i.provider_id = s.provider_id
-           AND i.occurred_at > :debut AND i.occurred_at <= :maintenant) AS incidents,
+        (SELECT count(*) FROM inc i WHERE i.provider_id = s.provider_id
+           AND (i.source IS NULL OR i.source = s.source) AND i.occurred_at > :debut)
+            AS incidents,
         (SELECT count(DISTINCT (r.location, floor(extract(epoch FROM (r.fetched_at - :debut))
                                                    / (s.snapshot_every_h * 3600.0))))
          FROM raw_payloads r JOIN locations l ON l.code = r.location AND l.active
@@ -74,8 +82,9 @@ _SOURCES = text("""
     ORDER BY s.source
 """)
 
-# Dernier run de chaque source qui contient la variable ; émission inconnue (snapshot) :
-# l'heure de collecte en tient lieu, sans inventer d'heure de run.
+# Dernier run de chaque source qui contient la variable (un run plus récent sans elle ne
+# masque pas la série ; `emis_le` reste celle du run affiché). Émission inconnue (snapshot) :
+# le contrat impose une date, l'heure de collecte en tient lieu.
 _PREVISIONS = text("""
     WITH runs AS (
         SELECT DISTINCT ON (r.provider_model_id)

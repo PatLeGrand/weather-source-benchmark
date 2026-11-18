@@ -47,5 +47,5 @@ Lecture seule, sans clé : `uvicorn wsb.api:app --host 127.0.0.1 --port 8001` av
 dans `/etc/systemd/system/`, puis `systemctl enable --now wsb-api`. Routes sous `/api`
 (`sante`, `sources`, `lieux`, `variables`, `previsions`, `scores`), dates UTC suffixe `Z`.
 `/docs` n'existe qu'avec `WSB_API_DOCS=1` (développement). CORS : `http://localhost:5173` seul.
-`completude_24h` est un pourcentage (0–100) sur 24 h glissantes ; appels et incidents sont
-comptés par fournisseur.
+`completude_24h` est un pourcentage (0–100) sur 24 h glissantes ; les appels sont comptés
+par fournisseur, les incidents par modèle quand une erreur HTTP les y rattache.
