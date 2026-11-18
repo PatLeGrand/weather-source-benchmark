@@ -1,6 +1,15 @@
 """API de lecture seule pour le front (#18). Toutes les dates sortent en UTC, suffixe `Z`.
 
 Aucun score ni classement n'est exposé : sans observations station, `/api/scores` le dit.
+
+Contrat :
+- `/api/sources`, `statut` : « erreur » si un incident est plus récent que le dernier
+  succès ; « inconnu » sans succès ; « ok » si le dernier payload HTTP 200 (hors quarantaine)
+  a moins de `cadence_snapshot_h` (registre, recopié en base par le seed) + 1 h ; sinon
+  « retard ».
+- `/api/previsions`, `exclues` : sources actives sans valeur comparable pour la variable,
+  `[{source, raison}]`, raison « variable non servie » ou « sémantique non tranchée »
+  (`semantique: inconnue` dans le registre). Champ additif, trié par `source`.
 """
 
 import os
@@ -15,10 +24,14 @@ from sqlalchemy import Connection, Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from wsb.db import create_engine_utc
+from wsb.registry import Registre, load_registry
 from wsb.schema import job_runs, locations, pairs, variables
 
 ORIGINES_DEV = ["http://localhost:5173"]
-FRAICHEUR_OK = timedelta(minutes=90)
+# Marge au-delà de la cadence de collecte (`cadence_snapshot_h` du registre) avant « retard ».
+MARGE_RETARD = timedelta(hours=1)
+RAISON_NON_SERVIE = "variable non servie"
+RAISON_SEMANTIQUE = "sémantique non tranchée"
 HEURES_MAX = 240
 
 
@@ -32,15 +45,34 @@ def iso_utc(dt: datetime | None) -> str | None:
 
 
 def statut_source(
-    dernier_succes: datetime | None, dernier_incident: datetime | None, maintenant: datetime
+    dernier_succes: datetime | None,
+    dernier_incident: datetime | None,
+    maintenant: datetime,
+    cadence_h: int,
 ) -> str:
+    """« ok » tant que le dernier succès date de moins de `cadence_h` + 1 h."""
     if dernier_incident is not None and (
         dernier_succes is None or dernier_incident > dernier_succes
     ):
         return "erreur"
     if dernier_succes is None:
         return "inconnu"
-    return "ok" if maintenant - dernier_succes < FRAICHEUR_OK else "retard"
+    seuil = timedelta(hours=cadence_h) + MARGE_RETARD
+    return "ok" if maintenant - dernier_succes < seuil else "retard"
+
+
+def sources_exclues(registre: Registre, actives: set[str], variable: str) -> list[dict[str, str]]:
+    """Sources actives sans valeur comparable pour `variable`, triées, avec la raison."""
+    exclues = []
+    for s in registre.sources():
+        if s.id not in actives:
+            continue
+        servie = s.variables.get(variable)
+        if servie is None:
+            exclues.append({"source": s.id, "raison": RAISON_NON_SERVIE})
+        elif servie.semantique == "inconnue":
+            exclues.append({"source": s.id, "raison": RAISON_SEMANTIQUE})
+    return sorted(exclues, key=lambda e: e["source"])
 
 
 # Une source = un couple fournisseur/modèle actif. Les appels sont journalisés par fournisseur
@@ -60,7 +92,7 @@ _SOURCES = text("""
         FROM provider_incidents i LEFT JOIN raw_payloads r ON r.id = i.payload_id
         WHERE i.occurred_at <= :maintenant
     )
-    SELECT s.source, s.nom,
+    SELECT s.source, s.nom, s.snapshot_every_h,
         (SELECT max(r.fetched_at) FROM raw_payloads r
          WHERE r.source = s.source AND r.http_status = 200 AND r.quarantine_reason IS NULL
            AND r.fetched_at <= :maintenant) AS dernier_succes,
@@ -116,10 +148,20 @@ def _derniere_fin(conn: Connection, job: str) -> datetime | None:
     return valeur
 
 
+_ACTIVES = text("""
+    SELECT p.code || '/' || m.code AS source
+    FROM provider_models m JOIN providers p ON p.id = m.provider_id
+    WHERE m.active AND p.active
+""")
+
+
 def creer_app(
-    engine: Engine | None = None, horloge: Callable[[], datetime] | None = None
+    engine: Engine | None = None,
+    horloge: Callable[[], datetime] | None = None,
+    registre: Registre | None = None,
 ) -> FastAPI:
-    """`engine` et `horloge` injectables pour les tests ; sinon `DATABASE_URL` au 1er appel."""
+    """`engine`, `horloge` et `registre` injectables pour les tests ; sinon `DATABASE_URL`
+    et `config/providers.yaml`, chargés au premier appel."""
     docs = os.environ.get("WSB_API_DOCS") == "1"
     app = FastAPI(
         title="wsb — API de lecture",
@@ -131,6 +173,12 @@ def creer_app(
         CORSMiddleware, allow_origins=ORIGINES_DEV, allow_methods=["GET"], allow_headers=[]
     )
     etat: dict[str, Engine] = {} if engine is None else {"engine": engine}
+    cache_registre: dict[str, Registre] = {} if registre is None else {"r": registre}
+
+    def le_registre() -> Registre:
+        if "r" not in cache_registre:
+            cache_registre["r"] = load_registry()
+        return cache_registre["r"]
 
     def maintenant() -> datetime:
         instant = horloge() if horloge else datetime.now(UTC)
@@ -182,7 +230,10 @@ def creer_app(
                     "id": ligne["source"],
                     "nom": ligne["nom"],
                     "statut": statut_source(
-                        ligne["dernier_succes"], ligne["dernier_incident"], instant
+                        ligne["dernier_succes"],
+                        ligne["dernier_incident"],
+                        instant,
+                        int(ligne["snapshot_every_h"]),
                     ),
                     "derniere_collecte": iso_utc(ligne["dernier_succes"]),
                     "appels_24h": int(ligne["appels"]),
@@ -251,11 +302,13 @@ def creer_app(
                 },
             )
             serie["points"].append({"t": iso_utc(ligne["valid_time"]), "v": ligne["value"]})
+        actives = set(conn.execute(_ACTIVES).scalars())
         return {
             "lieu": lieu,
             "variable": variable,
             "unite": var.unit,
             "series": list(series.values()),
+            "exclues": sources_exclues(le_registre(), actives, variable),
         }
 
     @api.get("/scores")
