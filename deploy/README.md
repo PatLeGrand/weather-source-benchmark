@@ -38,3 +38,14 @@ annulée reste orphelin et sera repris au rejeu, conformément à l'archive #39.
 Validation du déploiement : `caddy validate --config deploy/Caddyfile --adapter caddyfile`,
 puis vérifier HTTPS avec un jeton et un lot de test, et les réponses 404 de `/docs` et `/`.
 Le provisionnement, les unités systemd et les sauvegardes relèvent de #64/#66.
+
+# API de lecture (#18)
+
+Lecture seule, sans clé : `uvicorn wsb.api:app --host 127.0.0.1 --port 8001` avec
+`DATABASE_URL` exporté (idéalement un rôle limité à SELECT). En production :
+`deploy/wsb-api.service` (compte `wsb`, `EnvironmentFile=/etc/wsb/jobs.env`) ; la copier
+dans `/etc/systemd/system/`, puis `systemctl enable --now wsb-api`. Routes sous `/api`
+(`sante`, `sources`, `lieux`, `variables`, `previsions`, `scores`), dates UTC suffixe `Z`.
+`/docs` n'existe qu'avec `WSB_API_DOCS=1` (développement). CORS : `http://localhost:5173` seul.
+`completude_24h` est un pourcentage (0–100) sur 24 h glissantes ; appels et incidents sont
+comptés par fournisseur.

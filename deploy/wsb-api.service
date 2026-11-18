@@ -1,0 +1,24 @@
+# API de lecture wsb (#18) : lecture seule, écoute locale 127.0.0.1:8001.
+# DATABASE_URL vient du fichier d'environnement des jobs, jamais du dépôt.
+[Unit]
+Description=wsb : API de lecture
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=wsb
+Group=wsb
+Environment=TZ=UTC
+EnvironmentFile=/etc/wsb/jobs.env
+WorkingDirectory=/opt/wsb/app
+ExecStart=/opt/wsb/app/.venv/bin/uvicorn wsb.api:app --host 127.0.0.1 --port 8001 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
