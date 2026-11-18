@@ -41,6 +41,14 @@ export async function api<K extends keyof Endpoints>(
       "Connexion impossible. Vérifiez que le service météo est accessible.",
     );
   }
+  // /api/sante répond 503 avec un corps JSON décrivant l'état dégradé : c'est une donnée.
+  if (endpoint === "sante" && response.status === 503) {
+    try {
+      return (await response.json()) as Endpoints[K];
+    } catch {
+      /* Corps absent (ex. proxy) : traité comme une erreur ci-dessous. */
+    }
+  }
   if (!response.ok) {
     if (import.meta.env.DEV && response.status >= 500) {
       markMock();

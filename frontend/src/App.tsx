@@ -473,7 +473,7 @@ export default function App() {
         <section className="hero">
           <div>
             <p className="eyebrow">
-              <span /> QUATRE SOURCES. UN MÊME CIEL.
+              <span /> PLUSIEURS SOURCES. UN MÊME CIEL.
             </p>
             <h1>
               Quelle source de prévision colle le mieux à la réalité, ici&nbsp;?
@@ -487,9 +487,11 @@ export default function App() {
                 status={healthStatus}
                 label={
                   health.data
-                    ? healthStatus === "ok"
-                      ? "Collecte opérationnelle"
-                      : `Collecte : ${health.data.statut}`
+                    ? healthStatus === "ok" && health.data.base
+                      ? "Service opérationnel"
+                      : health.data.base
+                        ? `Service : ${health.data.statut}`
+                        : "Base de données indisponible"
                     : "Santé en attente"
                 }
               />
@@ -800,8 +802,10 @@ export default function App() {
                 icon: "◉",
               },
               {
-                label: "4 sources de prévision",
-                detail: "Collecte horaire",
+                label: "Sources de prévision",
+                detail: sources.data?.length
+                  ? `${sources.data.length} sources · collecte horaire`
+                  : "Collecte horaire",
                 done: true,
                 icon: "≋",
               },
