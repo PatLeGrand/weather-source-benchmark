@@ -422,6 +422,7 @@ h1 {
   display: flex;
   gap: 12px;
   align-items: start;
+  flex-wrap: wrap;
 }
 .selectors label {
   font-size: 10px;
@@ -452,6 +453,22 @@ select {
   height: 300px;
   width: 100%;
   min-width: 0;
+}
+.zero-forecast {
+  padding: 48px 20px;
+  margin-top: 16px;
+  text-align: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.excluded-sources {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .chart-small {
   height: 155px;

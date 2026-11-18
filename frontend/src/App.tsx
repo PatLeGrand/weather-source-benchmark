@@ -196,16 +196,31 @@ function TimeTick({
   x,
   y,
   payload,
+  dated = false,
 }: {
   x?: number;
   y?: number;
   payload?: { value: number };
+  dated?: boolean;
 }) {
   if (!payload) return <g />;
   return (
     <g transform={`translate(${x},${y})`}>
       <title>{utc(payload.value)}</title>
-      <text y={18} textAnchor="middle" fill="var(--muted)" fontSize={11}>
+      {dated && (
+        <text y={16} textAnchor="middle" fill="var(--muted)" fontSize={11}>
+          {new Intl.DateTimeFormat("fr-CA", {
+            day: "numeric",
+            month: "short",
+          }).format(new Date(payload.value))}
+        </text>
+      )}
+      <text
+        y={dated ? 31 : 18}
+        textAnchor="middle"
+        fill="var(--muted)"
+        fontSize={11}
+      >
         {local(payload.value)}
       </text>
     </g>
@@ -218,6 +233,7 @@ function ForecastChart({
   unit,
   rain,
   now,
+  heures,
   dispersion = false,
 }: {
   rows: ChartRow[];
@@ -226,6 +242,7 @@ function ForecastChart({
   unit: string;
   rain: boolean;
   now: number;
+  heures: number;
   dispersion?: boolean;
 }) {
   return (
@@ -234,8 +251,8 @@ function ForecastChart({
       role="img"
       aria-label={
         dispersion
-          ? `Écart max–min entre les sources, en ${unit}, sur 48 heures`
-          : `Prévisions de ${ids.length} sources sur 48 heures, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
+          ? `Écart max–min entre les sources, en ${unit}, sur ${heures} heures`
+          : `Prévisions de ${ids.length} sources sur ${heures} heures, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
       }
     >
       <ResponsiveContainer width="100%" height="100%">
@@ -254,7 +271,10 @@ function ForecastChart({
             dataKey="t"
             domain={["dataMin", "dataMax"]}
             scale="time"
-            tick={<TimeTick />}
+            tick={<TimeTick dated={heures > 48} />}
+            tickCount={6}
+            tickFormatter={(value: number) => local(value, heures > 48)}
+            height={heures > 48 ? 45 : 30}
             tickLine={false}
             axisLine={false}
             minTickGap={42}
@@ -386,6 +406,7 @@ export default function App() {
   const scores = useResource("scores");
   const [selectedPlace, setSelectedPlace] = useState("");
   const [selectedVariable, setSelectedVariable] = useState("");
+  const [heures, setHeures] = useState(48);
   const place =
     selectedPlace ||
     places.data?.find((p) => p.code === "montreal")?.code ||
@@ -398,7 +419,11 @@ export default function App() {
     "temperature_2m";
   const forecasts = useResource(
     "previsions",
-    new URLSearchParams({ lieu: place, variable, heures: "48" }).toString(),
+    new URLSearchParams({
+      lieu: place,
+      variable,
+      heures: String(heures),
+    }).toString(),
   );
   const rows = useMemo(
     () => (forecasts.data ? chartRows(forecasts.data) : []),
@@ -415,6 +440,27 @@ export default function App() {
       variables.data?.find((v) => v.code === variable)?.unite ??
       "",
   );
+  // Valeurs disponibles par source ; une source sans aucune valeur n'est pas comptée.
+  const valued = (forecasts.data?.series ?? [])
+    .map((serie) =>
+      serie.points.flatMap((point) => (point.v === null ? [] : [point.v])),
+    )
+    .filter((values) => values.length > 0);
+  const noValue = !!forecasts.data?.series.length && valued.length === 0;
+  const flat =
+    noValue ||
+    (valued.length > 0 &&
+      valued.every((values) => values.every((v) => v === 0)));
+  const missing = (forecasts.data?.series.length ?? 0) - valued.length;
+  const zeroMessage = noValue
+    ? `Aucune valeur disponible sur ${heures} h`
+    : `${
+        isAccumulation(variable)
+          ? "Aucune précipitation prévue"
+          : `Toutes les valeurs disponibles valent 0 ${unit}`
+      } sur ${heures} h (${valued.length} source${valued.length > 1 ? "s" : ""}${
+        missing ? `, ${missing} sans valeur` : ""
+      })`;
   const spreads = rows.flatMap((row) =>
     row.spread === null ? [] : [row.spread],
   );
@@ -519,8 +565,7 @@ export default function App() {
               <span className="eyebrow">DU CÔTÉ DU TERRAIN</span>
               <h2>La station se prépare.</h2>
               <p>
-                Les prévisions arrivent chaque heure.{" "}
-                <br />
+                Les prévisions arrivent chaque heure. <br />
                 Les observations locales sont à venir.
               </p>
               <span className="pending-label">
@@ -560,7 +605,7 @@ export default function App() {
           <div className="chart-heading">
             <div>
               <p className="eyebrow">REGARDS CROISÉS</p>
-              <h2 id="forecast-title">Les prochaines 48 heures</h2>
+              <h2 id="forecast-title">Les prochaines {heures} heures</h2>
               <p className="muted">
                 Des prévisions différentes, une même fenêtre d’observation.
               </p>
@@ -594,6 +639,17 @@ export default function App() {
                   )) ?? <option value={variable}>Chargement…</option>}
                 </select>
               </label>
+              <label>
+                Horizon
+                <select
+                  value={heures}
+                  onChange={(event) => setHeures(Number(event.target.value))}
+                >
+                  <option value={48}>48 h</option>
+                  <option value={72}>72 h</option>
+                  <option value={120}>5 jours (120 h)</option>
+                </select>
+              </label>
             </div>
           </div>
           {places.error && <State error={places.error} retry={places.retry} />}
@@ -607,14 +663,21 @@ export default function App() {
                   variable}{" "}
                 <span>({unit})</span>
               </div>
-              <ForecastChart
-                rows={rows}
-                ids={ids}
-                names={names}
-                unit={unit}
-                rain={isAccumulation(variable)}
-                now={now}
-              />
+              {flat ? (
+                <div className="zero-forecast" role="status">
+                  {zeroMessage}
+                </div>
+              ) : (
+                <ForecastChart
+                  rows={rows}
+                  ids={ids}
+                  names={names}
+                  unit={unit}
+                  rain={isAccumulation(variable)}
+                  now={now}
+                  heures={heures}
+                />
+              )}
               <div className="chart-footer">
                 <ul className="legend" aria-label="Légende des sources">
                   {ids.map((id) => (
@@ -624,10 +687,12 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
-                <span className="band-key">
-                  <i />
-                  Bande min–max entre sources
-                </span>
+                {!flat && (
+                  <span className="band-key">
+                    <i />
+                    Bande min–max entre sources
+                  </span>
+                )}
               </div>
               <details className="data-details">
                 <summary>Consulter les valeurs et les heures UTC</summary>
@@ -688,6 +753,17 @@ export default function App() {
               }
             />
           )}
+          {!!forecasts.data?.exclues?.length && (
+            <p className="excluded-sources">
+              Exclues :{" "}
+              {forecasts.data.exclues
+                .map(
+                  ({ source, raison }) =>
+                    `${names[source] ?? source} (${raison})`,
+                )
+                .join(" ; ")}
+            </p>
+          )}
         </section>
 
         <div className="insights-grid">
@@ -728,6 +804,7 @@ export default function App() {
                   unit={unit}
                   rain={false}
                   now={now}
+                  heures={heures}
                   dispersion
                 />
               </>

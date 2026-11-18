@@ -13,9 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Connection, insert, select, text
 from sqlalchemy.engine import make_url
 
-from wsb.api.lecture import creer_app, iso_utc, statut_source
+from wsb.api.lecture import creer_app, iso_utc, sources_exclues, statut_source
 from wsb.db import create_engine_utc
 from wsb.referentiel import load_referentiel
+from wsb.registry import load_registry
 from wsb.schema import (
     forecast_runs,
     forecasts,
@@ -49,18 +50,44 @@ def test_iso_utc_convertit_et_refuse_naif() -> None:
 
 
 @pytest.mark.parametrize(
-    ("succes", "incident", "attendu"),
+    ("succes", "incident", "cadence", "attendu"),
     [
-        (None, None, "inconnu"),
-        (None, MAINTENANT - H, "erreur"),
-        (MAINTENANT - timedelta(minutes=89), None, "ok"),
-        (MAINTENANT - timedelta(minutes=90), None, "retard"),
-        (MAINTENANT - 2 * H, MAINTENANT - H, "erreur"),
-        (MAINTENANT - H, MAINTENANT - 2 * H, "ok"),
+        (None, None, 6, "inconnu"),
+        (None, MAINTENANT - H, 6, "erreur"),
+        (MAINTENANT - 7 * H + timedelta(seconds=1), None, 6, "ok"),
+        (MAINTENANT - 7 * H, None, 6, "retard"),  # seuil = cadence + 1 h, exclu
+        (MAINTENANT - 2 * H, MAINTENANT - H, 12, "erreur"),
+        (MAINTENANT - H, MAINTENANT - 2 * H, 6, "ok"),
+        (MAINTENANT - 2 * H, None, 12, "ok"),  # GDPS (12 h) collecté il y a 2 h
+        (MAINTENANT - 14 * H, None, 12, "retard"),  # GDPS il y a 14 h
+        (MAINTENANT - 5 * H, None, 3, "retard"),  # OWM (3 h) il y a 5 h
     ],
 )
-def test_statut_source(succes: datetime | None, incident: datetime | None, attendu: str) -> None:
-    assert statut_source(succes, incident, MAINTENANT) == attendu
+def test_statut_source(
+    succes: datetime | None, incident: datetime | None, cadence: int, attendu: str
+) -> None:
+    assert statut_source(succes, incident, MAINTENANT, cadence) == attendu
+
+
+def test_cadences_du_registre() -> None:
+    """Les cadences des cas de l'issue #134 sont bien celles du registre."""
+    registre = load_registry()
+    assert registre.source("environnement-canada/gdps").modele.cadence_snapshot_h == 12
+    assert registre.source("openweathermap/forecast5").modele.cadence_snapshot_h == 3
+
+
+def test_sources_exclues() -> None:
+    registre = load_registry()
+    actives = {s.id for s in registre.sources()} - {"environnement-canada/hrdps"}
+    assert sources_exclues(registre, actives, "precipitation_1h") == [
+        {"source": "weatherapi/forecast", "raison": "sémantique non tranchée"}
+    ]
+    # Toutes les sources servent la température : aucune exclusion.
+    assert sources_exclues(registre, actives, "temperature_2m") == []
+    # OWM ne sert pas le point de rosée.
+    assert {"source": "openweathermap/forecast5", "raison": "variable non servie"} in (
+        sources_exclues(registre, actives, "dew_point_2m")
+    )
 
 
 def test_docs_desactivees_par_defaut(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,8 +172,11 @@ def _remplir(conn: Connection) -> None:
     _payload(conn, 4, ecmwf, MAINTENANT - 7 * H, http_status=500)
     _payload(conn, 5, ecmwf, MAINTENANT - 13 * H, quarantine_reason="invalide")
     p_ecmwf_ancien = _payload(conn, 6, ecmwf, MAINTENANT - 30 * H)
-    # gfs_global : dernier succès il y a 3 h -> retard.
-    _payload(conn, 7, "open-meteo/gfs_global", MAINTENANT - 3 * H)
+    # gfs_global (cadence 6 h) : dernier succès il y a 8 h -> retard (seuil 7 h).
+    _payload(conn, 7, "open-meteo/gfs_global", MAINTENANT - 8 * H)
+    # gem_regional (cadence 6 h) : dernier succès il y a 5 h -> ok (l'ancien seuil fixe de
+    # 90 min l'aurait mis en retard).
+    _payload(conn, 12, "open-meteo/gem_regional", MAINTENANT - 5 * H)
     # weatherapi : succès il y a 2 h, incident il y a 1 h -> erreur.
     p_wapi = _payload(conn, 8, "weatherapi/forecast", MAINTENANT - 2 * H)
     # Futur par rapport à l'horloge : ignoré.
@@ -232,6 +262,11 @@ def _remplir(conn: Connection) -> None:
     # Run plus récent sans la variable demandée : n'écrase pas le précédent.
     autre = run(pm("forecast"), None, MAINTENANT - H, p_wapi)
     points(autre, p_wapi, hum, {2 * H: 70.0})
+    # Précipitation WeatherAPI en base alors que le registre la dit « inconnue » : exclue.
+    precip = conn.execute(
+        select(variables.c.id).where(variables.c.code == "precipitation_1h")
+    ).scalar_one()
+    points(autre, p_wapi, precip, {2 * H: 0.4})
 
 
 @pytest.fixture
@@ -251,7 +286,8 @@ def client(pg_url: str, config_dir: Path) -> Iterator[TestClient]:
         with engine.begin() as c:
             seed(c, load_referentiel(config_dir))
             _remplir(c)
-        yield TestClient(creer_app(engine=engine, horloge=lambda: MAINTENANT))
+        registre = load_registry(config_dir / "providers.yaml", config_dir / "variables.yaml")
+        yield TestClient(creer_app(engine=engine, horloge=lambda: MAINTENANT, registre=registre))
     finally:
         engine.dispose()
         with admin.connect() as c:
@@ -285,6 +321,7 @@ def test_sources(client: TestClient) -> None:
         "completude_24h": 50.0,
     }
     assert sources["open-meteo/gfs_global"]["statut"] == "retard"
+    assert sources["open-meteo/gem_regional"]["statut"] == "ok"
     assert sources["open-meteo/gfs_global"]["incidents_24h"] == 0
     gem = sources["open-meteo/gem_global"]
     assert (gem["statut"], gem["incidents_24h"], gem["appels_24h"]) == ("erreur", 1, 2)
@@ -334,7 +371,15 @@ def test_previsions(client: TestClient) -> None:
                 "points": [{"t": "2026-11-18T14:00:00Z", "v": -1.25}],
             },
         ],
+        "exclues": [],
     }
+    precip = client.get(
+        "/api/previsions", params={"lieu": "sta-test", "variable": "precipitation_1h"}
+    ).json()
+    assert precip["series"] == []
+    assert {"source": "weatherapi/forecast", "raison": "sémantique non tranchée"} in precip[
+        "exclues"
+    ]
     court = client.get(
         "/api/previsions", params={"lieu": "sta-test", "variable": "temperature_2m", "heures": 1}
     ).json()
