@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend-mock",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "x",
+        "npm@10.9.2",
+        "--prefix",
+        "frontend",
+        "run",
+        "dev:mock"
+      ],
+      "port": 5173
+    }
+  ]
+}
