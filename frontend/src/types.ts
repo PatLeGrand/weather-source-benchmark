@@ -39,6 +39,7 @@ export interface Previsions {
   variable: string;
   unite: string;
   series: Serie[];
+  exclues?: { source: string; raison: string }[];
 }
 export interface Scores {
   disponible: false;

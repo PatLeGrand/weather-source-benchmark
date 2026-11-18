@@ -29,7 +29,11 @@ const providers = [
     nom: "OpenWeatherMap - Prévision 5 jours",
     modele: "forecast5",
   },
-  { id: "weatherapi/forecast", nom: "WeatherAPI.com - Forecast", modele: "forecast" },
+  {
+    id: "weatherapi/forecast",
+    nom: "WeatherAPI.com - Forecast",
+    modele: "forecast",
+  },
 ];
 export function hash(value: string): number {
   let seed = 2166136261;
@@ -51,6 +55,14 @@ export function mock<K extends keyof Endpoints>(
   const variable =
     variables.find((v) => v.code === params.get("variable")) ?? variables[0];
   const lieu = lieux.find((l) => l.code === params.get("lieu")) ?? lieux[0];
+  const requestedHours = Number(params.get("heures") ?? 48);
+  const heures =
+    Number.isInteger(requestedHours) &&
+    requestedHours >= 1 &&
+    requestedHours <= 240
+      ? requestedHours
+      : 48;
+  const rain = variable.code === "precipitation_1h";
   const data: Endpoints = {
     sante: {
       statut: "ok",
@@ -79,44 +91,53 @@ export function mock<K extends keyof Endpoints>(
       lieu: lieu.code,
       variable: variable.code,
       unite: variable.unite,
-      series: providers.map((p, i) => ({
-        source: p.id,
-        modele: p.modele,
-        emis_le: iso(0),
-        points: Array.from({ length: 49 }, (_, h) => {
-          const t = iso(h);
-          // Québec en novembre : UTC−5. La phase reste indépendante du navigateur.
-          const localHour = (new Date(t).getUTCHours() + 19) % 24;
-          const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
-          const n = noise(`${lieu.code}:${variable.code}:${t}:${p.id}`);
-          const bias = [-0.65, 0.45, 0.85, -0.15][i];
-          const episode =
-            Math.max(0, Math.sin((h - 6) / 3)) * (h > 7 && h < 19 ? 1.8 : 0) +
-            (h > 33 && h < 39 ? 0.7 : 0);
-          const values: Record<string, number> = {
-            temperature_2m:
-              2 +
-              3.3 * cycle +
-              bias +
-              n * 0.8 -
-              (lieu.code === "montreal" ? 0 : 2),
-            wind_speed_10m: Math.max(
-              0,
-              4 + 1.4 * Math.sin(h / 7) + bias * 0.6 + n * 0.8,
-            ),
-            precipitation_1h: Math.max(
-              0,
-              episode * (1 + bias * 0.18) + (episode > 0 ? n * 0.25 : 0),
-            ),
-            relative_humidity_2m: Math.min(
-              100,
-              Math.max(0, 74 - 9 * cycle + bias * 3 + n * 3),
-            ),
-            pressure_msl: 1015 + 4 * Math.cos(h / 15) + bias + n * 0.5,
-          };
-          return { t, v: Math.round(values[variable.code] * 10) / 10 };
-        }),
-      })),
+      exclues: rain
+        ? [{ source: "weatherapi/forecast", raison: "sémantique non tranchée" }]
+        : [],
+      series: providers
+        .filter((p) => !rain || p.id !== "weatherapi/forecast")
+        .map((p, i) => ({
+          source: p.id,
+          modele: p.modele,
+          emis_le: iso(0),
+          points: Array.from({ length: heures + 1 }, (_, h) => {
+            const t = iso(h);
+            // Québec en novembre : UTC−5. La phase reste indépendante du navigateur.
+            const localHour = (new Date(t).getUTCHours() + 19) % 24;
+            const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
+            const n = noise(`${lieu.code}:${variable.code}:${t}:${p.id}`);
+            const bias = [-0.65, 0.45, 0.85, -0.15][i];
+            const episode =
+              Math.max(0, Math.sin((h - 6) / 3)) * (h > 7 && h < 19 ? 1.8 : 0) +
+              (h > 33 && h < 39 ? 0.7 : 0);
+            const values: Record<string, number> = {
+              temperature_2m:
+                2 +
+                3.3 * cycle +
+                bias +
+                n * 0.8 -
+                (lieu.code === "montreal" ? 0 : 2),
+              wind_speed_10m: Math.max(
+                0,
+                4 + 1.4 * Math.sin(h / 7) + bias * 0.6 + n * 0.8,
+              ),
+              precipitation_1h:
+                lieu.code === "quebec"
+                  ? 0
+                  : Math.max(
+                      0,
+                      episode * (1 + bias * 0.18) +
+                        (episode > 0 ? n * 0.25 : 0),
+                    ),
+              relative_humidity_2m: Math.min(
+                100,
+                Math.max(0, 74 - 9 * cycle + bias * 3 + n * 3),
+              ),
+              pressure_msl: 1015 + 4 * Math.cos(h / 15) + bias + n * 0.5,
+            };
+            return { t, v: Math.round(values[variable.code] * 10) / 10 };
+          }),
+        })),
     },
   };
   return data[endpoint];
