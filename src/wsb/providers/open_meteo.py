@@ -1,5 +1,6 @@
 """Open-Meteo Single Runs : une réponse brute et un run identifié par source."""
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, urlsplit
@@ -12,6 +13,8 @@ from wsb.providers.base import (
     RawPayload,
     register,
 )
+
+log = logging.getLogger(__name__)
 
 # Marge de disponibilité prudente, pas une heure d'émission ni une garantie fournisseur.
 API_UNITS = {"°C": "degC", "%": "percent", "hPa": "hPa", "m/s": "m/s", "°": "deg", "mm": "mm"}
@@ -151,6 +154,21 @@ class OpenMeteoAdapter(ProviderAdapter):
             raise PayloadError("horaires désordonnés ou en double")
         if dates != [run + timedelta(hours=h) for h in range(count)]:
             raise PayloadError("horizon demandé incomplet ou inattendu")
+        # Run publié incomplet (#136, GFS 2026-11-18 06Z) : une variable entièrement nulle
+        # sur tout l'horizon n'a pas été publiée pour ce run. Elle est écartée, journalisée,
+        # sans perdre les autres. Tout nul = run non publié, erreur explicite.
+        absent = {code for code, field in fields.items() if all(v is None for v in hourly[field])}
+        if absent == set(fields):
+            raise PayloadError(f"run non publié : {run:%Y-%m-%dT%H}Z sans aucune valeur")
+        if absent:
+            log.warning(
+                "%s %s run %sZ : variables non publiées, écartées : %s",
+                self.source.id,
+                payload.location_id,
+                f"{run:%Y-%m-%dT%H}",
+                ", ".join(sorted(absent)),
+            )
+        fields = {code: field for code, field in fields.items() if code not in absent}
         points = []
         for index, date in enumerate(dates):
             for code, field in fields.items():
