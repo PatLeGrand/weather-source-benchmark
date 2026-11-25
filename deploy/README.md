@@ -34,10 +34,13 @@ Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'envir
 # Station via Weather Underground (#151)
 
 Renseigner `WU_API_KEY` et `WU_STATION_ID` dans `/etc/wsb/jobs.env` avec un éditeur
-(fichier `root:root`, mode `600`), jamais dans les arguments de commande ni les logs.
+(fichier `root:root`, mode `600`) **avant le déploiement qui active le timer**, jamais
+dans les arguments de commande ni les logs. Sinon le job échoue toutes les cinq
+minutes et déclenche une alerte dédoublonnée.
 `deploy.sh` installe et active automatiquement `wsb-station-wu.timer`. Il effectue une
 lecture toutes les cinq minutes en UTC et un rattrapage dédoublonné jusqu’à sept jours
-après une panne via `history/all`.
+après une panne via `history/all`, au premier passage de chaque heure UTC. Le pire cas
+est de 288 + 7 × 24 = 456 appels/jour et ≤ 8 appels/passage.
 Vérifier avec `systemctl list-timers wsb-station-wu.timer` et
 `journalctl -u wsb-job@station-wu -n 20` (journald borné). Pour une lecture manuelle,
 lancer `wsb station-wu` dans l'environnement du service. Arrêter la planification avec

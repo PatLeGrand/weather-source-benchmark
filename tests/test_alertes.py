@@ -256,3 +256,32 @@ def test_station_wu_silence(
         assert conditions["station_muette:sta-01"] == (
             f"Station sta-01 muette : dernière réception valide {message}"
         )
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("minutes_poussee", "minutes_wu", "muette"),
+    [(20, 30, False), (10, 120, False), (20, 120, True)],
+)
+def test_station_silence_combine_poussee_et_wu(
+    conn: Connection, minutes_poussee: int, minutes_wu: int, muette: bool
+) -> None:
+    seed(conn, load_referentiel())
+    for identifiant, source, minutes in (
+        (671153, "station:sta-01", minutes_poussee),
+        (671154, "wu-pws/sta-01", minutes_wu),
+    ):
+        conn.execute(
+            insert(raw_payloads).values(
+                sha256=f"{identifiant:064x}",
+                hash_version=1,
+                source=source,
+                fetched_at=MAINTENANT - timedelta(minutes=minutes),
+                url="https://example.test",
+                http_status=200,
+                body_bytes=0,
+                body_sha256="0" * 64,
+                blob_path=f"alertes-combinees-{identifiant}",
+            )
+        )
+    assert ("station_muette:sta-01" in _stations_muettes(conn, MAINTENANT)) is muette

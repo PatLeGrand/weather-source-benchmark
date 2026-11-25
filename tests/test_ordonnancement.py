@@ -242,3 +242,13 @@ def test_job_station_wu_secret_absent(monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.raises(SecretError, match="WU_API_KEY"),
     ):
         JOBS["station-wu"](MagicMock(), JOUR)
+
+
+@pytest.mark.parametrize(("minute", "rattrapage"), [(2, True), (7, False)])
+def test_station_wu_rattrapage_horaire(minute: int, rattrapage: bool) -> None:
+    moteur = MagicMock()
+    bilan = MagicMock(appels=1, nouveaux=1, statuts={200: 1})
+    with patch("wsb.station.wu_pws.collecter", return_value=bilan) as collecter:
+        JOBS["station-wu"](moteur, JOUR.replace(minute=minute))
+    assert collecter.call_args.args[0] is moteur
+    assert collecter.call_args.kwargs == {"rattrapage": rattrapage}

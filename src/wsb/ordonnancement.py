@@ -143,14 +143,14 @@ def _quotidien(engine: Engine, maintenant: datetime) -> str:
     return f"{p.nouvelles} nouvelles paires ; métriques " + ", ".join(bilans)
 
 
-def _station_wu(engine: Engine, _maintenant: datetime) -> str:
+def _station_wu(engine: Engine, maintenant: datetime) -> str:
     import httpx
 
     from wsb.providers.base import FetchError
     from wsb.station import wu_pws
 
     with httpx.Client(timeout=30.0) as client:
-        bilan = wu_pws.collecter(engine, client)
+        bilan = wu_pws.collecter(engine, client, rattrapage=maintenant.minute < 5)
     statuts = ", ".join(f"{statut}: {nombre}" for statut, nombre in sorted(bilan.statuts.items()))
     if not bilan.statuts.get(200):
         raise FetchError(f"station WU : aucun HTTP 200 ; statuts [{statuts}]")

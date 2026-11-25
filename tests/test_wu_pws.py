@@ -157,7 +157,8 @@ def test_archive_db(conn: Connection, tmp_path: Path, statut: int, corps: bytes)
     assert CLE not in str(ligne)
 
 
-def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("rattrapage", [True, False])
+def test_collecte_rattrapage_et_transactions(tmp_path: Path, rattrapage: bool) -> None:
     engine = MagicMock()
     lecture = MagicMock()
     lecture.execute.return_value.scalar_one_or_none.side_effect = [
@@ -182,6 +183,8 @@ def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
 
     def repondre(request: httpx.Request) -> httpx.Response:
         assert not transaction
+        if not rattrapage:
+            assert request.url.path == "/v2/pws/observations/all/1day"
         requetes.append(request.url.params.get("date", "courant"))
         return httpx.Response(200, content=CORPS)
 
@@ -195,9 +198,11 @@ def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
             env={"WU_API_KEY": CLE, "WU_STATION_ID": "ISOREL43"},
             now=lambda: MAINTENANT,
             racine=tmp_path,
+            rattrapage=rattrapage,
         )
-    assert requetes == ["20261031", "20261101", "courant"]
-    assert engine.begin.call_count == 3
-    assert archiver.call_count == 3
-    assert bilan.appels == bilan.nouveaux == 3
-    assert bilan.statuts == {200: 3}
+    attendues = ["20261031", "20261101", "courant"] if rattrapage else ["courant"]
+    assert requetes == attendues
+    assert engine.begin.call_count == len(attendues)
+    assert archiver.call_count == len(attendues)
+    assert bilan.appels == bilan.nouveaux == len(attendues)
+    assert bilan.statuts == {200: len(attendues)}

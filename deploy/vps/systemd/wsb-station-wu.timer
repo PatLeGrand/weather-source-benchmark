@@ -1,5 +1,7 @@
 # Lecture WU toutes les 5 min, décalée des alertes.
-# Quotas : ≤ 288 + 7 appels/j pour 1500 ; ≤ 8 appels/passage pour 30/min.
+# Rattrapage au premier passage de chaque heure UTC.
+# Pire cas : 288 + 7 × 24 = 456 appels/j pour une limite de 1500/j.
+# ≤ 8 appels/passage pour une limite de 30/min.
 [Unit]
 Description=wsb : station via Weather Underground
 

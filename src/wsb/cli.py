@@ -446,7 +446,9 @@ def skill(
 
 @app.command()
 def job(
-    nom: Annotated[str, typer.Argument(help="collecte | normalisation | quotidien | alertes")],
+    nom: Annotated[
+        str, typer.Argument(help="collecte | normalisation | quotidien | alertes | station-wu")
+    ],
 ) -> None:
     """Job planifié (#65), sous verrou, avec statut journalisé dans `job_runs`."""
     from wsb.db import create_engine_utc
