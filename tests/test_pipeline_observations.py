@@ -338,10 +338,24 @@ def test_wu_profil_5_min_completude() -> None:
     # Avec le profil console, 2 relevés par 10 min seraient INCOMPLETE.
     lignes, _ = deriver(cinq_min(12), [H], TZ)
     assert une(lignes, "wind_speed_10m").qc_flags == ("INCOMPLETE",)
-    # Un seul relevé (celui de H) dans ]H-5 min, H+5 min] : INCOMPLETE avec le profil WU.
+    # Un seul relevé (celui de H) dans ]H-5 min, H+5 min] : déjà une moyenne 5 min, complet.
     lignes, _ = deriver(cinq_min(12), [H + 5 * M], TZ, WU_PWS)
-    assert une(lignes, "wind_speed_10m", H + 5 * M).qc_flags == ("INCOMPLETE",)
-    assert une(lignes, "wind_direction_10m", H + 5 * M).qc_flags == ("INCOMPLETE",)
+    assert une(lignes, "wind_speed_10m", H + 5 * M).qc_flags == ()
+    assert une(lignes, "wind_direction_10m", H + 5 * M).qc_flags == ()
+
+
+def test_wu_ecarts_irreguliers_sans_heure_incomplete() -> None:
+    # Écarts réels de 4,5 à 6,5 min (revue #153) : aucune heure INCOMPLETE pour le vent.
+    ecarts = [timedelta(minutes=4, seconds=30), timedelta(minutes=6, seconds=30)]
+    echs, t, k = [], H - 4 * HEURE_1, 0
+    while t <= H + HEURE_1:
+        echs.append(ech(t, k, windspeedmph=10, windgustmph=20, winddir=90))
+        t, k = t + ecarts[k % 2], k + 1
+    heures = [H - 3 * HEURE_1 + i * HEURE_1 for i in range(4)]
+    lignes, _ = deriver(echs, heures, TZ, WU_PWS)
+    vent = [li for li in lignes if li.variable.startswith("wind_")]
+    assert len(vent) == 3 * len(heures)
+    assert all(li.qc_flags == () for li in vent)
 
 
 def test_wu_pluie_remise_a_minuit_local_a_pas_de_5_min_30() -> None:

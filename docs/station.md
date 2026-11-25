@@ -12,9 +12,12 @@ environ **150 appels/jour**, pour un quota annoncé de **1 500 appels/jour**.
 
 Chaque réponse est archivée telle quelle (erreurs HTTP comprises), clé masquée dans l'URL.
 Chaque jour écoulé (au plus les 7 derniers) est clos une fois par `history/all`, ce qui
-rattrape aussi une coupure ; un jour en échec est redemandé au passage suivant. La normalisation date chaque relevé par `obsTimeUtc` (UTC),
-ignore un relevé de moins de 5 min (intervalle peut-être ouvert) et garde la première
-version archivée d'un même relevé. Seuils de complétude : 2 relevés sur 10 min, 9 sur 1 h.
+rattrape aussi une coupure ; un jour sans donnée (204) est clos, un jour en échec (5xx)
+est redemandé au passage suivant.
+
+La normalisation date chaque relevé par `obsTimeUtc` (UTC), ignore un relevé de moins de
+5 min (intervalle peut-être ouvert) et garde la première version archivée d'un même relevé.
+Seuils de complétude : 1 relevé sur 10 min (chacun est déjà une moyenne 5 min), 9 sur 1 h.
 
 L'API est demandée en unités américaines (°F, mph, pouces, inHg), converties en unités SI
 lors de la normalisation. La précision de température est **±1 °C**. Un écart inférieur

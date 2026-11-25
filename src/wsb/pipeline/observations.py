@@ -65,9 +65,11 @@ class Profil:
 
 # Console : un envoi toutes les ~78 s (≈ 7,7 par 10 min, ≈ 46 par heure).
 CONSOLE = Profil(min_10min=5, min_1h=35, ecart_remise=timedelta(minutes=5))
-# API PWS : un relevé par ~5 min, écarts réels de 5 à 6,5 min (2 par 10 min, 12 par heure) ;
-# même exigence d'environ 75 %. Remise : un relevé manqué (≈ 10 min) reste acceptable.
-WU_PWS = Profil(min_10min=2, min_1h=9, ecart_remise=timedelta(minutes=10, seconds=59))
+# API PWS : un relevé par ~5 min, écarts réels de 2,5 à 6,5 min (≈ 12 par heure). Chaque
+# relevé est déjà une moyenne sur 5 min : un seul dans la fenêtre 10 min suffit (en exiger 2
+# marquait ≈ 19 % des heures INCOMPLETE, revue #153). Sur 1 h, environ 75 % comme la console.
+# Remise : un relevé manqué (≈ 10 min) reste acceptable.
+WU_PWS = Profil(min_10min=1, min_1h=9, ecart_remise=timedelta(minutes=10, seconds=59))
 WU_INTERVALLE = timedelta(minutes=5)
 
 # (champ WU d'envoi, chemin dans un relevé `all/1day`, agrégat). `rainin` n'a pas

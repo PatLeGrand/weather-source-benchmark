@@ -47,11 +47,11 @@ def configuration(env: Mapping[str, str] = os.environ) -> tuple[str, str]:
 def jours_rattrapage(
     premier: datetime | None, completes: set[date], maintenant: datetime, fuseau: str
 ) -> list[date]:
-    """Jours locaux passés sans réponse 200 de `history/all` (au plus les sept derniers).
+    """Jours locaux passés sans réponse 200 ou 204 de `history/all` (sept derniers au plus).
 
     Chaque jour écoulé depuis la première réponse 200 est clos une fois par `history/all` :
-    la fin de journée manquée par `all/1day` est complétée, et un jour en échec (5xx…) est
-    redemandé au passage suivant."""
+    la fin de journée manquée par `all/1day` est complétée, un jour sans donnée (204) est
+    clos, et un jour en échec (5xx…) est redemandé au passage suivant."""
     if premier is None:
         return []
     zone = ZoneInfo(fuseau)
@@ -163,9 +163,12 @@ def collecter(
             .order_by(raw_payloads.c.fetched_at)
             .limit(1)
         ).scalar_one_or_none()
+        # 204 = aucune donnée ce jour-là (station hors ligne) : le jour est clos aussi, sinon
+        # il serait redemandé à chaque passage pendant 7 jours (quota).
         urls = conn.execute(
             select(raw_payloads.c.url).where(
-                *ok,
+                raw_payloads.c.source == "wu-pws/" + code,
+                raw_payloads.c.http_status.in_((200, 204)),
                 raw_payloads.c.url.contains("/history/all?"),
                 raw_payloads.c.fetched_at >= now() - timedelta(days=9),
             )
