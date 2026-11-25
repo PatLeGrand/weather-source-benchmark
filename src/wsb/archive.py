@@ -12,9 +12,9 @@ dossier est `fsync` ; la ligne est insérée ensuite. L'appelant committe, et n'
 qu'après. Un blob sans ligne (plantage entre les deux) est remplacé au rejeu ; un blob qui
 a sa ligne n'est jamais réécrit.
 
-Deux points d'entrée, chacun avec son contrôle de secrets avant toute écriture, blob compris :
+Trois points d'entrée, chacun avec son contrôle de secrets avant toute écriture, blob compris :
 `archiver_payload` (fournisseurs, `check_archivable` #82) et `archiver_station` (envois de
-la console via l'endpoint #45, masquage de #43).
+la console via l'endpoint #45, masquage de #43), et `archiver_wu_pws` (API PWS).
 """
 
 import gzip
@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 
 from sqlalchemy import Connection, func, insert, select
 
-from wsb.providers.base import RawPayload, check_archivable
+from wsb.providers.base import RawPayload, SecretError, _contient_secret, check_archivable
 from wsb.registry import CONFIG_DIR, Registre
 from wsb.schema import SOURCE_RE, raw_payloads
 from wsb.station.enregistrement import MasquageError, secret_dans_texte
@@ -206,6 +206,17 @@ def archiver_station(conn: Connection, entree: Entree, *, racine: Path | None = 
     corps = entree.body.decode("utf-8", errors="backslashreplace")
     if secret_dans_texte(query) or secret_dans_texte(corps):
         raise MasquageError(f"{entree.source} : secret non masqué, rien n'est archivé")
+    return _archiver(conn, racine or raw_dir(), entree)
+
+
+def archiver_wu_pws(
+    conn: Connection, entree: Entree, *, secret: str, racine: Path | None = None
+) -> bool:
+    """Refuse toute fuite de clé avant la moindre écriture, blob compris."""
+    if not entree.source.startswith("wu-pws/"):
+        raise ValueError("source non WU PWS")
+    if not secret or _contient_secret(secret, "apiKey", entree.url, entree.body):
+        raise SecretError("WU PWS : clé absente ou présente dans l'archive, rien n'est écrit")
     return _archiver(conn, racine or raw_dir(), entree)
 
 

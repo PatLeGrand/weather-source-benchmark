@@ -1,38 +1,31 @@
-# Station météo — comment on récupère ses données
+# Station météo — collecte Weather Underground
 
-## La station
-**VEVOR YT60234** : console Wi-Fi + capteur extérieur 7-en-1 (température, humidité, vent,
-direction, pluie, UV, luminosité). Précision modeste (température ±1 °C) : un écart plus
-petit entre deux fournisseurs ne permet pas de les départager.
+La **VEVOR YT60234** envoie ses mesures de la console par Wi-Fi vers Weather Underground
+(station **ISOREL43**). Les relevés sont disponibles jusqu’à toutes les **5 minutes**.
+[Documentation de l’API PWS](https://www.wunderground.com/pws-api/observations/historical/1day-rapid)
 
-Elle n'a **pas d'API locale** : elle sait seulement envoyer ses mesures à Weather Underground.
+Console → Wi-Fi → Weather Underground → `wsb station-wu` → archive brute → normalisation
 
-## Le principe : on intercepte cet envoi
-```
-Station ──Wi-Fi──► notre machine ──(DNS : « wunderground.com » = nous)──► notre programme
-```
-La station croit parler à Weather Underground ; c'est notre machine qui répond et archive
-la mesure. Aucune dépendance au cloud.
+Configurer `WU_API_KEY` et `WU_STATION_ID` dans `.env` (avec `UV_ENV_FILE=.env`)
+ou dans `/etc/wsb/.env` sur le serveur. La clé ne doit jamais entrer dans le dépôt.
+Lancer `uv run wsb station-wu --station sta-01` environ toutes les **10 minutes**, soit
+environ **150 appels/jour**, pour un quota annoncé de **1 500 appels/jour**
+([annonce WU pour les contributeurs](https://github.com/eclipse-archived/smarthome/issues/6669)).
 
-## Testé le 21 octobre 2026 — ça marche
-- Envoi en **HTTP clair** vers `rtupdate.wunderground.com`.
-- Une mesure toutes les **~78 s**, envoyée **3 fois** → on dédoublonne.
-- Unités américaines (°F, inHg, mph, pouces) → converties en unités SI.
-- L'heure de la console avait **1 h d'avance** → on se fie à l'heure de réception (UTC).
+Chaque réponse est archivée en octets bruts, y compris les erreurs HTTP, avec la clé
+masquée dans l'URL. La collecte rattrape depuis la dernière réponse HTTP 200 jusqu'à hier
+(date locale de la console), dans la limite des sept derniers jours, puis demande la
+journée courante. Sans historique archivé, elle ne demande que la journée courante.
+Une réponse identique est dédoublonnée. Les dates de réception sont en UTC.
 
-## Refaire le test (PC Linux)
-1. Rediriger Weather Underground vers le PC :
-   `/etc/NetworkManager/dnsmasq-shared.d/wu-intercept.conf` →
-   `address=/wunderground.com/10.42.0.1`
-2. Ouvrir le port 80 : `sudo firewall-cmd --zone=nm-shared --add-service=http`
-3. Créer un point d'accès : `nmcli device wifi hotspot ifname wlo1 ssid StationTest password …`
-4. Lancer l'écoute : `sudo python3 tools/capture_wu.py`
-5. Configurer la station (BARO/− 3 s → Wi-Fi « WWS-… » → `http://192.168.1.1`) :
-   réseau StationTest, **ID et clé Wunderground remplis** (même factices), case cochée.
+L'API est demandée en unités américaines (°F, mph, pouces, inHg), converties en unités SI
+lors de la normalisation. La précision de température est **±1 °C**. Un écart inférieur
+entre fournisseurs ne permet pas de les départager.
 
-⚠️ Sans ID ni clé, la station n'envoie rien.
+## Plus tard : Raspberry Pi
 
-## Suite
-Une machine allumée 24/7 (Raspberry Pi recommandé) fera le point d'accès + la collecte.
-Plan B si un jour la console passe en HTTPS : lire le capteur directement par radio
-(915 MHz, `rtl_433`).
+Un Raspberry Pi pourra collecter directement les envois de la console par interception
+DNS, sans dépendance au cloud. Si la console passe en HTTPS, la réception radio par
+`rtl_433` à 915 MHz est une autre piste. Voir les issues
+[#41](https://github.com/PatLeGrand/weather-source-benchmark/issues/41) et
+[#42](https://github.com/PatLeGrand/weather-source-benchmark/issues/42).
