@@ -8,6 +8,13 @@ dédoublonnés par le sha256 de l'archive.
 Rejouable : une heure H n'est calculée qu'une fois close, c.-à-d. quand un échantillon reçu
 à H + CLOTURE ou après est archivé (l'expéditeur envoie dans l'ordre). Les lignes sont
 insérées en `ON CONFLICT DO NOTHING` ; relancer ne change rien.
+
+Source API PWS de WU (#150, `wu-pws/<code>`) : relevés 5 min de `all/1day` et `history/all`,
+traduits vers les mêmes champs WU (moyennes, rafale max, cumul journalier). L'horloge est
+`obsTimeUtc`, tenu pour la fin de l'intervalle de 5 min. Un relevé daté à moins de
+`WU_INTERVALLE` de son `fetched_at` est ignoré (intervalle possiblement ouvert) ; un même
+`obsTimeUtc` présent dans plusieurs réponses est pris dans la première archivée. Si une
+station a des payloads `wu-pws/<code>`, c'est cette source qui est normalisée.
 """
 
 import json
@@ -19,6 +26,7 @@ from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
@@ -42,13 +50,40 @@ AVANT = 10
 
 TOLERANCE = timedelta(minutes=5)
 DIX_MIN = timedelta(minutes=10)
-MIN_10MIN = 5
-MIN_1H = 35
 SEUIL_CALME_MS = 0.5
+
+
+@dataclass(frozen=True)
+class Profil:
+    """Nombre minimal d'échantillons pour qu'une fenêtre ne soit pas INCOMPLETE."""
+
+    min_10min: int
+    min_1h: int
+    # Écart au-delà duquel une remise à zéro du compteur de pluie a pu perdre de la pluie.
+    ecart_remise: timedelta
+
+
+# Console : un envoi toutes les ~78 s (≈ 7,7 par 10 min, ≈ 46 par heure).
+CONSOLE = Profil(min_10min=5, min_1h=35, ecart_remise=timedelta(minutes=5))
+# API PWS : un relevé par ~5 min, écarts réels de 5 à 6,5 min (2 par 10 min, 12 par heure) ;
+# même exigence d'environ 75 %. Remise : un relevé manqué (≈ 10 min) reste acceptable.
+WU_PWS = Profil(min_10min=2, min_1h=9, ecart_remise=timedelta(minutes=10, seconds=59))
+WU_INTERVALLE = timedelta(minutes=5)
+
+# (champ WU d'envoi, chemin dans un relevé `all/1day`, agrégat). `rainin` n'a pas
+# d'équivalent : `precipRate` est une intensité instantanée, pas un cumul sur 1 h.
+WU_CHAMPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tempf", ("imperial", "tempAvg")),
+    ("humidity", ("humidityAvg",)),
+    ("dewptf", ("imperial", "dewptAvg")),
+    ("windspeedmph", ("imperial", "windspeedAvg")),
+    ("winddir", ("winddirAvg",)),
+    ("windgustmph", ("imperial", "windgustHigh")),
+    ("dailyrainin", ("imperial", "precipTotal")),
+)
 
 ECART_MAX = timedelta(minutes=15)
 ZONE = timedelta(minutes=30)
-ECART_REMISE = timedelta(minutes=5)
 REMISE_MAX_CENTIEMES = 2
 INTENSITE_MAX_MM_H = 200.0
 DELTA_INTENSITE_MM = 1.0
@@ -142,7 +177,7 @@ class _Pluie:
     incompletes: set[datetime]
 
 
-def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
+def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None, profil: Profil) -> _Pluie:
     """Étape 2 de la règle `cumul_journalier_differencie` sur la série continue."""
     serie = [(e, d) for e in echs if (d := _centiemes(e)) is not None]
     p = _Pluie(
@@ -174,7 +209,7 @@ def _pluie(echs: Sequence[Echantillon], fuseau: ZoneInfo | None) -> _Pluie:
             elif suivant is not None and _remise_locale(t, fuseau) and d <= REMISE_MAX_CENTIEMES:
                 delta, r = d, d
                 baisses.append((t, False))
-                if t - serie[i - 1][0].recu > ECART_REMISE:
+                if t - serie[i - 1][0].recu > profil.ecart_remise:
                     # Pluie perdue entre l'échantillon précédent et la remise à zéro.
                     p.incompletes.update({_heure(serie[i - 1][0].recu), _heure(t)})
             else:
@@ -227,7 +262,10 @@ def _ligne_pluie(p: _Pluie, h: datetime) -> Ligne | None:
 
 
 def deriver(
-    echs: Sequence[Echantillon], heures: Sequence[datetime], fuseau: ZoneInfo | None
+    echs: Sequence[Echantillon],
+    heures: Sequence[datetime],
+    fuseau: ZoneInfo | None,
+    profil: Profil = CONSOLE,
 ) -> tuple[list[Ligne], list[Calme]]:
     """Lignes des heures demandées ; `echs` triés par (recu, payload_id)."""
     temps = [e.recu for e in echs]
@@ -236,7 +274,7 @@ def deriver(
         lo = (bisect_left if inclus_debut else bisect_right)(temps, debut)
         return echs[lo : bisect_right(temps, fin)]
 
-    pluie = _pluie(echs, fuseau)
+    pluie = _pluie(echs, fuseau, profil)
     lignes: list[Ligne] = []
     calmes: list[Calme] = []
     for h in heures:
@@ -256,7 +294,7 @@ def deriver(
                 ]
                 if vals:
                     moyenne = conv(sum(v for _, v in vals) / len(vals))
-                    flags = ("INCOMPLETE",) if len(vals) < MIN_10MIN else ()
+                    flags = ("INCOMPLETE",) if len(vals) < profil.min_10min else ()
                     lignes.append(
                         Ligne(code, h, moyenne, h - DIX_MIN, h, flags, vals[-1][0].payload_id)
                     )
@@ -276,14 +314,14 @@ def deriver(
                     else:
                         direction = math.degrees(math.atan2(u, v)) % 360
                         direction = 0.0 if direction >= 360 else direction
-                        flags = ("INCOMPLETE",) if len(vecs) < MIN_10MIN else ()
+                        flags = ("INCOMPLETE",) if len(vecs) < profil.min_10min else ()
                         lignes.append(
                             Ligne(code, h, direction, h - DIX_MIN, h, flags, vecs[-1][2].payload_id)
                         )
             elif regle == "max_1h":
                 vals = [(e, v) for e in entre(h - HEURE, h) if (v := _nombre(e, champ)) is not None]
                 if vals:
-                    flags = ("INCOMPLETE",) if len(vals) < MIN_1H else ()
+                    flags = ("INCOMPLETE",) if len(vals) < profil.min_1h else ()
                     maxi = conv(max(v for _, v in vals))
                     lignes.append(Ligne(code, h, maxi, h - HEURE, h, flags, vals[-1][0].payload_id))
             elif regle == "cumul_journalier_differencie":
@@ -304,12 +342,72 @@ def _champs(corps: bytes) -> dict[str, str] | None:
     return champs
 
 
+def _valeur_wu(releve: Mapping[str, Any], chemin: tuple[str, ...]) -> str | None:
+    v: Any = releve
+    for cle in chemin:
+        if not isinstance(v, Mapping):
+            return None
+        v = v.get(cle)
+    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+        return None
+    return str(v)
+
+
+def _releve_wu(releve: Mapping[str, Any]) -> tuple[datetime, dict[str, str]] | None:
+    """(`obsTimeUtc`, champs WU d'envoi) d'un relevé 5 min ; None si l'heure est illisible."""
+    try:
+        t = datetime.strptime(str(releve["obsTimeUtc"]), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except (KeyError, ValueError):
+        return None
+    champs = {nom: v for nom, chemin in WU_CHAMPS if (v := _valeur_wu(releve, chemin)) is not None}
+    pmax = _valeur_wu(releve, ("imperial", "pressureMax"))
+    pmin = _valeur_wu(releve, ("imperial", "pressureMin"))
+    if pmax is not None and pmin is not None:
+        champs["baromin"] = str((float(pmax) + float(pmin)) / 2)
+    return t, champs
+
+
+def _echantillons_wu(
+    rows: Sequence[tuple[int, datetime, str]], racine: Path | None
+) -> list[Echantillon]:
+    """Relevés des réponses PWS, dans l'ordre d'archivage ; le premier `obsTimeUtc` l'emporte."""
+    vus: dict[datetime, Echantillon] = {}
+    for pid, recu, blob in sorted(rows, key=lambda r: (r[1], r[0])):
+        try:
+            doc = json.loads(lire_blob(blob, racine))
+        except ValueError:
+            continue
+        releves = doc.get("observations") if isinstance(doc, dict) else None
+        if not isinstance(releves, list):
+            continue
+        for releve in releves:
+            if not isinstance(releve, Mapping) or (lu := _releve_wu(releve)) is None:
+                continue
+            t, champs = lu
+            if t > recu.astimezone(UTC) - WU_INTERVALLE or t in vus:
+                continue
+            vus[t] = Echantillon(pid, t, champs)
+    return sorted(vus.values(), key=lambda e: (e.recu, e.payload_id))
+
+
 def _echantillons(
     conn: Connection, source: str, dernier: datetime | None, racine: Path | None
 ) -> list[Echantillon]:
+    wu = source.startswith("wu-pws/")
     base = select(raw_payloads.c.id, raw_payloads.c.fetched_at, raw_payloads.c.blob_path).where(
         raw_payloads.c.source == source, raw_payloads.c.quarantine_reason.is_(None)
     )
+    if wu:
+        # Une réponse `all/1day` ou `history/all` couvre une journée : on relit tout ce qui
+        # a été archivé depuis 2 jours avant la borne (rattrapage de `history/all` compris).
+        base = base.where(raw_payloads.c.http_status == 200)
+        if dernier is not None:
+            base = base.where(raw_payloads.c.fetched_at >= dernier - RETOUR - timedelta(days=2))
+        rows = [(pid, recu, blob) for pid, recu, blob in conn.execute(base)]
+        echs = _echantillons_wu(rows, racine)
+        if dernier is not None:
+            echs = [e for e in echs if e.recu >= dernier - RETOUR] or echs[-AVANT:]
+        return echs
     if dernier is None:
         rows = list(conn.execute(base))
     else:
@@ -343,7 +441,18 @@ def normaliser_station(
     dernier = conn.execute(
         select(func.max(observations.c.valid_time)).where(observations.c.station_id == station_id)
     ).scalar_one()
-    echs = _echantillons(conn, f"station:{code}", dernier, racine)
+    source_wu = f"wu-pws/{code}"
+    a_wu = conn.execute(
+        select(raw_payloads.c.id)
+        .where(
+            raw_payloads.c.source == source_wu,
+            raw_payloads.c.http_status == 200,
+            raw_payloads.c.quarantine_reason.is_(None),
+        )
+        .limit(1)
+    ).first()
+    source, profil = (source_wu, WU_PWS) if a_wu is not None else (f"station:{code}", CONSOLE)
+    echs = _echantillons(conn, source, dernier, racine)
     if not echs:
         return 0, 0
     fin = min(echs[-1].recu, maintenant or datetime.now(UTC)) - CLOTURE
@@ -352,7 +461,7 @@ def normaliser_station(
     while h <= fin:
         heures.append(h)
         h += HEURE
-    lignes, calmes = deriver(echs, heures, ZoneInfo(fuseau) if fuseau else None)
+    lignes, calmes = deriver(echs, heures, ZoneInfo(fuseau) if fuseau else None, profil)
 
     var_rows = conn.execute(
         select(

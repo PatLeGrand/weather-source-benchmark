@@ -479,3 +479,33 @@ def ingest_climate_normals(
     finally:
         engine.dispose()
     typer.echo(f"{count} normales mensuelles insérées ({len(ref.stations)} stations configurées)")
+
+
+@app.command("station-wu")
+def station_wu(
+    station: Annotated[
+        str, typer.Option(help="Code de la station dans le référentiel.")
+    ] = "sta-01",
+) -> None:
+    """Archive les observations PWS Weather Underground et rattrape les jours manqués."""
+    import httpx
+
+    from wsb.db import create_engine_utc
+    from wsb.providers.base import FetchError, SecretError
+    from wsb.station.wu_pws import collecter, configuration
+
+    try:
+        configuration()
+        engine = create_engine_utc()
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                bilan = collecter(engine, client, station)
+        finally:
+            engine.dispose()
+    except (FetchError, SecretError) as erreur:
+        typer.echo(str(erreur), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(
+        f"{bilan.appels} appels, {bilan.nouveaux} nouveaux payloads ; "
+        + ", ".join(f"HTTP {statut}: {n}" for statut, n in sorted(bilan.statuts.items()))
+    )
