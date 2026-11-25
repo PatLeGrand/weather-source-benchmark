@@ -127,7 +127,7 @@ if [ ! -s "$DEMO_PASSWORD" ]; then
   echo "mot de passe démo créé dans $DEMO_PASSWORD (root seulement)."
 fi
 # Le fichier peut ne pas finir par un retour à la ligne, que caddy hash-password exige.
-HASH="$({ tr -d '\n' < "$DEMO_PASSWORD"; echo; } | caddy hash-password)"
+HASH="$({ tr -d '\n' < "$DEMO_PASSWORD" && echo; } | caddy hash-password)"
 [[ "$HASH" =~ ^\$2[aby]?\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || { echo "hash bcrypt invalide." >&2; exit 1; }
 TMP_CADDY="$(mktemp)"
 sed -e "s|__HASH__|$HASH|" -e "s|__SITE__|$SITE|" "$APP/deploy/Caddyfile.demo" > "$TMP_CADDY"
