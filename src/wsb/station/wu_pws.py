@@ -146,6 +146,7 @@ def collecter(
     env: Mapping[str, str] = os.environ,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     racine: Path | None = None,
+    rattrapage: bool = True,
 ) -> Bilan:
     """Lit le curseur puis committe chaque réponse, sans transaction pendant le réseau."""
     secret, station = configuration(env)
@@ -174,7 +175,7 @@ def collecter(
             )
         ).scalars()
         completes = {j for u in urls if (j := jour_history(u)) is not None}
-    jours = jours_rattrapage(premier, completes, now(), fuseau)
+    jours = jours_rattrapage(premier, completes, now(), fuseau) if rattrapage else []
     bilan = Bilan()
     for jour in [*jours, None]:
         entree = recevoir(client, station, secret, code, jour=jour, now=now)

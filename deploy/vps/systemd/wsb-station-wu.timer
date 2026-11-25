@@ -1,0 +1,14 @@
+# Lecture WU toutes les 5 min, décalée des alertes.
+# Rattrapage au premier passage de chaque heure UTC.
+# Pire cas : 288 + 7 × 24 = 456 appels/j pour une limite de 1500/j.
+# ≤ 8 appels/passage pour une limite de 30/min.
+[Unit]
+Description=wsb : station via Weather Underground
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00 UTC
+AccuracySec=30s
+Unit=wsb-job@station-wu.service
+
+[Install]
+WantedBy=timers.target

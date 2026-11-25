@@ -18,7 +18,7 @@ APP=/opt/wsb/app
 FRONT=/opt/wsb/front
 JOBS_ENV=/etc/wsb/jobs.env               # compte des jobs et de l'API
 DEMO_PASSWORD=/etc/wsb/demo-password
-TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-alertes.timer)
+TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-alertes.timer wsb-station-wu.timer)
 
 usage() { sed -n '5p' "$0" | sed 's/^# *//' >&2; exit 2; }
 log() { printf '==> %s\n' "$*"; }
@@ -72,7 +72,9 @@ fi
 
 log "suspension des timers et attente des jobs en cours (10 min max)"
 suspendus=1
-systemctl stop "${TIMERS[@]}"
+for t in "${TIMERS[@]}"; do
+  [ "$(systemctl show -P LoadState "$t")" = not-found ] || systemctl stop "$t"
+done
 libre=0
 for _ in $(seq 1 120); do
   actifs="$(systemctl list-units --state=activating,active,deactivating --no-legend 'wsb-job@*')"

@@ -2,7 +2,9 @@ import configparser
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from sqlalchemy import Connection, create_engine, delete, func, insert, select
 from typer.testing import CliRunner
@@ -10,6 +12,7 @@ from typer.testing import CliRunner
 from wsb.cli import app
 from wsb.db import create_engine_utc
 from wsb.ordonnancement import JOBS, executer, jour_utc, lancer, sources_dues
+from wsb.providers.base import FetchError, SecretError
 from wsb.registry import load_registry
 from wsb.schema import job_runs
 
@@ -203,3 +206,49 @@ def test_timers_systemd_en_utc_et_relies_aux_jobs() -> None:
     service = (SYSTEMD / "wsb-job@.service").read_text()
     assert "ExecStart=/opt/wsb/app/.venv/bin/wsb job %i" in service
     assert "Environment=TZ=UTC" in service
+
+
+def test_station_wu_enregistre() -> None:
+    assert "station-wu" in JOBS
+
+
+@pytest.mark.parametrize("statut", [200, 401, 204])
+def test_job_station_wu_hors_reseau(statut: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WU_API_KEY", "cle-factice-151")
+    monkeypatch.setenv("WU_STATION_ID", "STATION-FACTICE-151")
+    moteur = MagicMock()
+    lecture = moteur.connect.return_value.__enter__.return_value
+    lecture.execute.return_value.scalar_one_or_none.side_effect = ["America/Toronto", None]
+    lecture.execute.return_value.scalars.return_value = []
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(statut)))
+    with (
+        patch("httpx.Client", return_value=client) as construire,
+        patch("wsb.station.wu_pws.archiver_wu_pws", return_value=True),
+    ):
+        if statut == 200:
+            assert JOBS["station-wu"](moteur, JOUR) == "1 appels, 1 nouveaux ; HTTP [200: 1]"
+        else:
+            with pytest.raises(FetchError) as erreur:
+                JOBS["station-wu"](moteur, JOUR)
+            assert str(erreur.value) == f"station WU : aucun HTTP 200 ; statuts [{statut}: 1]"
+        construire.assert_called_once_with(timeout=30.0)
+
+
+def test_job_station_wu_secret_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WU_API_KEY", raising=False)
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("aucun appel HTTP")))
+    with (
+        patch("httpx.Client", return_value=client),
+        pytest.raises(SecretError, match="WU_API_KEY"),
+    ):
+        JOBS["station-wu"](MagicMock(), JOUR)
+
+
+@pytest.mark.parametrize(("minute", "rattrapage"), [(2, True), (7, False)])
+def test_station_wu_rattrapage_horaire(minute: int, rattrapage: bool) -> None:
+    moteur = MagicMock()
+    bilan = MagicMock(appels=1, nouveaux=1, statuts={200: 1})
+    with patch("wsb.station.wu_pws.collecter", return_value=bilan) as collecter:
+        JOBS["station-wu"](moteur, JOUR.replace(minute=minute))
+    assert collecter.call_args.args[0] is moteur
+    assert collecter.call_args.kwargs == {"rattrapage": rattrapage}
