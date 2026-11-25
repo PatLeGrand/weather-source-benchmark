@@ -44,14 +44,34 @@ def configuration(env: Mapping[str, str] = os.environ) -> tuple[str, str]:
     return valeurs[0], valeurs[1]
 
 
-def jours_rattrapage(dernier: datetime | None, maintenant: datetime, fuseau: str) -> list[date]:
-    """Dates locales inclusives, au plus les sept jours précédant aujourd'hui."""
-    if dernier is None:
+def jours_rattrapage(
+    premier: datetime | None, completes: set[date], maintenant: datetime, fuseau: str
+) -> list[date]:
+    """Jours locaux passés sans réponse 200 de `history/all` (au plus les sept derniers).
+
+    Chaque jour écoulé depuis la première réponse 200 est clos une fois par `history/all` :
+    la fin de journée manquée par `all/1day` est complétée, et un jour en échec (5xx…) est
+    redemandé au passage suivant."""
+    if premier is None:
         return []
     zone = ZoneInfo(fuseau)
     aujourd_hui = maintenant.astimezone(zone).date()
-    debut = max(dernier.astimezone(zone).date(), aujourd_hui - timedelta(days=7))
-    return [debut + timedelta(days=i) for i in range((aujourd_hui - debut).days)]
+    debut = max(premier.astimezone(zone).date(), aujourd_hui - timedelta(days=7))
+    jours = [debut + timedelta(days=i) for i in range((aujourd_hui - debut).days)]
+    return [j for j in jours if j not in completes]
+
+
+def jour_history(url: str) -> date | None:
+    """Date demandée par une URL `history/all` archivée ; None pour une autre URL."""
+    if "/history/all?" not in url:
+        return None
+    trouve = re.search(r"[?&]date=(\d{4})(\d{2})(\d{2})(?:&|$)", url)
+    if trouve is None:
+        return None
+    try:
+        return date(*(int(g) for g in trouve.groups()))
+    except ValueError:
+        return None
 
 
 def recevoir(
@@ -136,13 +156,22 @@ def collecter(
             ).scalar_one_or_none()
             or "America/Toronto"
         )
-        dernier = conn.execute(
+        ok = (raw_payloads.c.source == "wu-pws/" + code, raw_payloads.c.http_status == 200)
+        premier = conn.execute(
             select(raw_payloads.c.fetched_at)
-            .where(raw_payloads.c.source == "wu-pws/" + code, raw_payloads.c.http_status == 200)
-            .order_by(raw_payloads.c.fetched_at.desc())
+            .where(*ok)
+            .order_by(raw_payloads.c.fetched_at)
             .limit(1)
         ).scalar_one_or_none()
-    jours = jours_rattrapage(dernier, now(), fuseau)
+        urls = conn.execute(
+            select(raw_payloads.c.url).where(
+                *ok,
+                raw_payloads.c.url.contains("/history/all?"),
+                raw_payloads.c.fetched_at >= now() - timedelta(days=9),
+            )
+        ).scalars()
+        completes = {j for u in urls if (j := jour_history(u)) is not None}
+    jours = jours_rattrapage(premier, completes, now(), fuseau)
     bilan = Bilan()
     for jour in [*jours, None]:
         entree = recevoir(client, station, secret, code, jour=jour, now=now)

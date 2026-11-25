@@ -17,7 +17,13 @@ from wsb.archive import archiver_wu_pws, lire_blob
 from wsb.cli import app
 from wsb.providers.base import FetchError, SecretError
 from wsb.schema import raw_payloads
-from wsb.station.wu_pws import collecter, configuration, jours_rattrapage, recevoir
+from wsb.station.wu_pws import (
+    collecter,
+    configuration,
+    jour_history,
+    jours_rattrapage,
+    recevoir,
+)
 
 SECRET = "cle-factice-wu-150"
 MAINTENANT = datetime(2026, 11, 2, 5, tzinfo=UTC)
@@ -90,16 +96,35 @@ def test_erreur_reseau_sans_secret() -> None:
 
 
 def test_rattrapage_bornes_et_dst() -> None:
-    assert jours_rattrapage(None, MAINTENANT, "America/Toronto") == []
+    tz = "America/Toronto"
+    assert jours_rattrapage(None, set(), MAINTENANT, tz) == []
     # Retour à l'heure standard le 1 novembre : dates calendaires, pas blocs de 24 h.
-    assert jours_rattrapage(
-        datetime(2026, 11, 1, 3, tzinfo=UTC), MAINTENANT, "America/Toronto"
-    ) == [date(2026, 10, 31), date(2026, 11, 1)]
-    assert jours_rattrapage(MAINTENANT, MAINTENANT, "America/Toronto") == []
-    jours = jours_rattrapage(datetime(2026, 1, 1, tzinfo=UTC), MAINTENANT, "America/Toronto")
+    assert jours_rattrapage(datetime(2026, 11, 1, 3, tzinfo=UTC), set(), MAINTENANT, tz) == [
+        date(2026, 10, 31),
+        date(2026, 11, 1),
+    ]
+    assert jours_rattrapage(MAINTENANT, set(), MAINTENANT, tz) == []
+    jours = jours_rattrapage(datetime(2026, 1, 1, tzinfo=UTC), set(), MAINTENANT, tz)
     assert len(jours) == 7
     assert jours[0] == date(2026, 10, 26)
     assert jours[-1] == date(2026, 11, 1)
+
+
+def test_rattrapage_jour_en_echec_redemande() -> None:
+    # 31 octobre clos par history/all ; 1 novembre en échec (aucune réponse 200) : redemandé,
+    # même si all/1day du jour courant a réussi entre-temps.
+    premier = datetime(2026, 10, 30, 16, tzinfo=UTC)
+    completes = {date(2026, 10, 30), date(2026, 10, 31)}
+    assert jours_rattrapage(premier, completes, MAINTENANT, "America/Toronto") == [
+        date(2026, 11, 1)
+    ]
+
+
+def test_jour_history_depuis_l_url_archivee() -> None:
+    base = "https://api.weather.com/v2/pws/"
+    url = f"{base}history/all?stationId=X&format=json&date=20261101&apiKey=***"
+    assert jour_history(url) == date(2026, 11, 1)
+    assert jour_history(f"{base}observations/all/1day?stationId=X&apiKey=***") is None
 
 
 def test_refus_fuite_avant_ecriture(tmp_path: Path) -> None:
@@ -139,6 +164,7 @@ def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
         "America/Toronto",
         datetime(2026, 10, 31, 16, tzinfo=UTC),
     ]
+    lecture.execute.return_value.scalars.return_value = []
     engine.connect.return_value.__enter__.return_value = lecture
     requetes: list[str] = []
     transaction = False

@@ -11,7 +11,16 @@ import yaml
 from sqlalchemy import Connection, func, insert, select
 
 from wsb import schema as s
-from wsb.pipeline.observations import STATION, Echantillon, Ligne, deriver, normaliser
+from wsb.pipeline.observations import (
+    STATION,
+    WU_PWS,
+    Echantillon,
+    Ligne,
+    _echantillons_wu,
+    _releve_wu,
+    deriver,
+    normaliser,
+)
 from wsb.referentiel import load_referentiel
 from wsb.registry import CONFIG_DIR
 from wsb.seed import seed
@@ -239,3 +248,185 @@ def test_normaliser_rejouable(conn: Connection, config_dir: Path, tmp_path: Path
     second = normaliser(conn, racine=tmp_path, maintenant=maintenant)
     assert second.observations == 0
     assert conn.execute(select(func.count()).select_from(s.observations)).scalar_one() == 6
+
+
+# --- Source API PWS de WU (#150) ---------------------------------------------------------
+
+FIXTURE_WU = Path(__file__).parent / "fixtures" / "wu_pws" / "all_1day.json"
+CAPTURE_WU = datetime(2026, 11, 25, 16, 56, 52, tzinfo=UTC)  # PROVENANCE.md
+
+
+def releve_wu(t: datetime, **imperial: float) -> dict[str, object]:
+    return {
+        "obsTimeUtc": t.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "humidityAvg": 50.0,
+        "winddirAvg": 180,
+        "imperial": {"tempAvg": 50.0, "pressureMax": 30.0, "pressureMin": 29.98, **imperial},
+    }
+
+
+def blob_wu(racine: Path, nom: str, releves: list[dict[str, object]]) -> str:
+    chemin = f"wu-pws/sta-test/{nom}.json.gz"
+    (racine / chemin).parent.mkdir(parents=True, exist_ok=True)
+    (racine / chemin).write_bytes(gzip.compress(json.dumps({"observations": releves}).encode()))
+    return chemin
+
+
+def test_wu_releve_reel_traduit_vers_les_champs_d_envoi() -> None:
+    releve = json.loads(FIXTURE_WU.read_text())["observations"][0]
+    lu = _releve_wu(releve)
+    assert lu is not None
+    t, champs = lu
+    assert t == datetime(2026, 11, 25, 16, 29, 37, tzinfo=UTC)
+    assert champs == {
+        "tempf": "71.9",
+        "humidity": "20.0",
+        "dewptf": "28.5",
+        "windspeedmph": "0.0",
+        "winddir": "122",
+        "windgustmph": "0.0",
+        "dailyrainin": "0.0",
+        "baromin": "29.89",
+    }
+    lignes, _ = deriver([Echantillon(1, t, champs)], [t], TZ, WU_PWS)
+    assert une(lignes, "temperature_2m", t).value == pytest.approx(22.1667, abs=1e-4)
+    assert une(lignes, "pressure_msl", t).value == pytest.approx(1012.1916, abs=1e-4)  # 29.89 inHg
+
+
+def test_wu_releve_sans_heure_ou_valeur_non_numerique() -> None:
+    assert _releve_wu({"imperial": {"tempAvg": 50}}) is None
+    lu = _releve_wu({"obsTimeUtc": "2026-11-25T16:00:00Z", "imperial": {"tempAvg": None}})
+    assert lu == (datetime(2026, 11, 25, 16, tzinfo=UTC), {})
+
+
+def test_wu_reponse_reelle_ignore_l_intervalle_ouvert(tmp_path: Path) -> None:
+    chemin = "wu-pws/sta-test/reel.json.gz"
+    (tmp_path / chemin).parent.mkdir(parents=True)
+    (tmp_path / chemin).write_bytes(gzip.compress(FIXTURE_WU.read_bytes()))
+    echs = _echantillons_wu([(7, CAPTURE_WU, chemin)], tmp_path)
+    # Relevés de 16:29:37 à 16:54:20 ; le dernier est à moins de 5 min de la capture.
+    temps = [e.recu.strftime("%H:%M:%S") for e in echs]
+    assert temps[0] == "16:29:37"
+    assert "16:54:20" not in temps
+    assert all(e.recu <= CAPTURE_WU - 5 * M for e in echs)
+    assert {e.payload_id for e in echs} == {7}
+
+
+def test_wu_premier_payload_archive_l_emporte(tmp_path: Path) -> None:
+    t = H - 30 * M
+    a = blob_wu(tmp_path, "a", [releve_wu(t, tempAvg=50.0)])
+    b = blob_wu(tmp_path, "b", [releve_wu(t, tempAvg=68.0), releve_wu(t + 5 * M)])
+    echs = _echantillons_wu([(2, H + M, b), (1, H, a)], tmp_path)
+    assert [(e.payload_id, e.recu, e.champs["tempf"]) for e in echs] == [
+        (1, t, "50.0"),
+        (2, t + 5 * M, "50.0"),
+    ]
+
+
+def test_wu_profil_5_min_completude() -> None:
+    def cinq_min(n: int) -> list[Echantillon]:
+        return [
+            ech(H - k * 5 * M, k, windspeedmph=10, windgustmph=20, winddir=90)
+            for k in range(n - 1, -1, -1)
+        ]
+
+    lignes, _ = deriver(cinq_min(12), [H], TZ, WU_PWS)
+    assert all(li.qc_flags == () for li in lignes)
+    lignes, _ = deriver(cinq_min(8), [H], TZ, WU_PWS)
+    assert une(lignes, "wind_gusts_10m").qc_flags == ("INCOMPLETE",)
+    assert une(lignes, "wind_speed_10m").qc_flags == ()
+    # Avec le profil console, 2 relevés par 10 min seraient INCOMPLETE.
+    lignes, _ = deriver(cinq_min(12), [H], TZ)
+    assert une(lignes, "wind_speed_10m").qc_flags == ("INCOMPLETE",)
+    # Un seul relevé (celui de H) dans ]H-5 min, H+5 min] : INCOMPLETE avec le profil WU.
+    lignes, _ = deriver(cinq_min(12), [H + 5 * M], TZ, WU_PWS)
+    assert une(lignes, "wind_speed_10m", H + 5 * M).qc_flags == ("INCOMPLETE",)
+    assert une(lignes, "wind_direction_10m", H + 5 * M).qc_flags == ("INCOMPLETE",)
+
+
+def test_wu_pluie_remise_a_minuit_local_a_pas_de_5_min_30() -> None:
+    minuit = datetime(2026, 11, 26, 5, tzinfo=UTC)  # 00:00 America/Toronto (HNE)
+    pas = timedelta(minutes=5, seconds=30)
+    echs, t, k = [], minuit - 90 * M, 0
+    while t <= minuit + 90 * M:
+        d = 50 if t < minuit else 0  # cumul de la veille, remis à zéro juste après 0 h locale
+        echs.append(ech(t, k, dailyrainin=f"{d / 100:.2f}"))
+        t, k = t + pas, k + 1
+    heures = [minuit, minuit + HEURE_1]
+    lignes, _ = deriver(echs, heures, TZ, WU_PWS)
+    for h in heures:
+        assert une(lignes, "precipitation_1h", h).qc_flags == ()
+    # Avec l'écart de remise de la console (5 min), les deux heures seraient INCOMPLETE.
+    lignes, _ = deriver(echs, heures, TZ)
+    assert "INCOMPLETE" in une(lignes, "precipitation_1h", minuit).qc_flags
+
+
+@pytest.mark.db
+def test_normaliser_ignore_une_source_wu_sans_reponse_200(
+    conn: Connection, config_dir: Path, tmp_path: Path
+) -> None:
+    seed(conn, load_referentiel(config_dir))
+    debut = datetime(2026, 7, 1, 10, tzinfo=UTC)
+    payloads = [("wu-pws/sta-test", debut, "wu-pws/sta-test/absent.json.gz", 401)]
+    for i, e in enumerate(serie(debut, debut + 2 * HEURE_1, tempf=50)):
+        corps = json.dumps({"query": "tempf=50", "body": "", "clock_synced": True}).encode()
+        chemin = f"station/sta-test/{i}.json.gz"
+        (tmp_path / chemin).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / chemin).write_bytes(gzip.compress(corps))
+        payloads.append(("station:sta-test", e.recu, chemin, 200))
+    for i, (src, recu, chemin, statut) in enumerate(payloads):
+        conn.execute(
+            insert(s.raw_payloads).values(
+                sha256=f"{i:064x}",
+                body_sha256="b" * 64,
+                hash_version=1,
+                source=src,
+                fetched_at=recu,
+                url="/",
+                http_status=statut,
+                body_bytes=1,
+                blob_path=chemin,
+            )
+        )
+    bilan = normaliser(conn, racine=tmp_path, maintenant=datetime(2026, 8, 1, tzinfo=UTC))
+    assert bilan.observations > 0
+
+
+@pytest.mark.db
+def test_normaliser_prefere_la_source_wu(
+    conn: Connection, config_dir: Path, tmp_path: Path
+) -> None:
+    seed(conn, load_referentiel(config_dir))
+    debut = datetime(2026, 7, 1, 10, tzinfo=UTC)
+    releves = [releve_wu(debut + k * 5 * M, precipTotal=0.0) for k in range(3 * 12 + 1)]
+    lignes = [
+        ("wu-pws/sta-test", debut + 3 * HEURE_1 + 10 * M, blob_wu(tmp_path, "jour", releves)),
+        ("station:sta-test", debut, "station/sta-test/absent.json.gz"),
+    ]
+    for i, (src, recu, chemin) in enumerate(lignes):
+        conn.execute(
+            insert(s.raw_payloads).values(
+                sha256=f"{i:064x}",
+                body_sha256="b" * 64,
+                hash_version=1,
+                source=src,
+                fetched_at=recu,
+                url="/",
+                http_status=200,
+                body_bytes=1,
+                blob_path=chemin,
+            )
+        )
+    maintenant = datetime(2026, 8, 1, tzinfo=UTC)
+    bilan = normaliser(conn, racine=tmp_path, maintenant=maintenant)
+    temps = conn.execute(
+        select(s.observations.c.valid_time, s.observations.c.value)
+        .join(s.variables, s.variables.c.id == s.observations.c.variable_id)
+        .where(s.variables.c.code == "temperature_2m")
+        .order_by(s.observations.c.valid_time)
+    ).all()
+    # Dernier relevé 13:00 (capture 13:10) ; 13:00 non close (fin = 13:00 - 45 min).
+    assert [t for t, _ in temps] == [debut, debut + HEURE_1, debut + 2 * HEURE_1]
+    assert all(v == pytest.approx(10.0) for _, v in temps)
+    assert bilan.observations > 0
+    assert normaliser(conn, racine=tmp_path, maintenant=maintenant).observations == 0
