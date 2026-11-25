@@ -1,6 +1,7 @@
 """Collecte brute de l'API PWS Weather Underground, sans interprétation des mesures."""
 
 import hashlib
+import logging
 import os
 import re
 from collections import Counter
@@ -14,10 +15,20 @@ import httpx
 from sqlalchemy import Engine, select
 
 from wsb.archive import Entree, archiver_wu_pws
-from wsb.providers.base import HASH_VERSION, USER_AGENT, FetchError, SecretError
+from wsb.providers.base import HASH_VERSION, FetchError, SecretError
 from wsb.schema import SOURCE_RE, raw_payloads, stations
 
 BASE = "https://api.weather.com/v2/pws/"
+
+
+class _SansRequetesWu(logging.Filter):
+    """Écarte les messages HTTPX contenant l'URL PWS, qui peut porter la clé."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return BASE not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_SansRequetesWu())
 
 
 def configuration(env: Mapping[str, str] = os.environ) -> tuple[str, str]:
@@ -70,7 +81,7 @@ def recevoir(
             params={**params, "apiKey": secret},
             follow_redirects=False,
             timeout=30.0,
-            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
+            headers={"Accept-Encoding": "identity"},
         )
     except (httpx.HTTPError, httpx.InvalidURL) as erreur:
         raise FetchError(f"WU PWS : {type(erreur).__name__}") from None

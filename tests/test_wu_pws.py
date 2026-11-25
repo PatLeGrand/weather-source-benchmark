@@ -32,6 +32,7 @@ def test_reponse_et_url(caplog: pytest.LogCaptureFixture) -> None:
         assert request.url.params["numericPrecision"] == "decimal"
         assert request.url.params["units"] == "e"
         assert request.url.path == "/v2/pws/observations/all/1day"
+        logging.getLogger("httpx").warning("HTTP Request: %s", request.url)
         return httpx.Response(200, content=CORPS)
 
     with httpx.Client(transport=httpx.MockTransport(repondre)) as client:

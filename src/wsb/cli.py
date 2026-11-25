@@ -498,15 +498,12 @@ def station_wu(
         configuration()
         engine = create_engine_utc()
         try:
-            with httpx.Client(timeout=30.0, follow_redirects=False, trust_env=False) as client:
+            with httpx.Client(timeout=30.0) as client:
                 bilan = collecter(engine, client, station)
         finally:
             engine.dispose()
     except (FetchError, SecretError) as erreur:
         typer.echo(str(erreur), err=True)
-        raise typer.Exit(1) from None
-    except Exception as erreur:
-        typer.echo(f"Collecte WU PWS impossible ({type(erreur).__name__})", err=True)
         raise typer.Exit(1) from None
     typer.echo(
         f"{bilan.appels} appels, {bilan.nouveaux} nouveaux payloads ; "
