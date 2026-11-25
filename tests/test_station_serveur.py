@@ -296,7 +296,7 @@ def test_relais_lent_et_echec(
         appels.append(req)
         assert req.extensions["timeout"] == dict.fromkeys(["connect", "read", "write", "pool"], 3.0)
         entre.set()
-        liberer.wait(2)
+        liberer.wait()
         fini.set()
         raise httpx.ReadTimeout("fixture-secret")
 
@@ -308,6 +308,9 @@ def test_relais_lent_et_echec(
         assert collecteur.envoyer()[0] == 200
         assert entre.wait(2)
         assert collecteur.envoyer(CIBLES[-1])[0] == 200
+        # Le gestionnaire tente le relais après l'envoi du 200.
+        collecteur.serveur.shutdown()
+        collecteur.serveur.server_close()
         assert len(appels) == 1
         assert "occupé" in caplog.text
     finally:
