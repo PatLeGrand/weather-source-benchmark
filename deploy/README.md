@@ -45,8 +45,8 @@ lancer `wsb station-wu` dans l'environnement du service. Arrêter la planificati
 L'alerte de silence WU requiert simultanément l'absence d'un HTTP 200 WU valide depuis
 plus d'une heure et l'absence de réception poussée valide dans les quinze dernières minutes ([#129](https://github.com/PatLeGrand/weather-source-benchmark/issues/129)).
 
-`wsb ingestion-server` et `deploy/Caddyfile` (`/ingest/station`) sont conservés pour le
-futur Pi. `deploy.sh` installe `Caddyfile.demo`, sans cette route.
+`wsb ingestion-server` et `deploy/Caddyfile` (`/ingest/station`) sont conservés pour un
+futur Pi mais non déployés, car `deploy.sh` installe `Caddyfile.demo` sans cette route.
 
 # Ingestion station sur le VPS (Pi, non déployée)
 
