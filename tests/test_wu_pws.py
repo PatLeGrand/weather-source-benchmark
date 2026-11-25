@@ -25,7 +25,7 @@ from wsb.station.wu_pws import (
     recevoir,
 )
 
-SECRET = "cle-factice-wu-150"
+CLE = "cle-factice-wu-150"
 MAINTENANT = datetime(2026, 11, 2, 5, tzinfo=UTC)
 CORPS = (Path(__file__).parent / "fixtures/wu_pws/all_1day.json").read_bytes()
 
@@ -34,7 +34,7 @@ def test_reponse_et_url(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="httpx")
 
     def repondre(request: httpx.Request) -> httpx.Response:
-        assert request.url.params["apiKey"] == SECRET
+        assert request.url.params["apiKey"] == CLE
         assert request.url.params["numericPrecision"] == "decimal"
         assert request.url.params["units"] == "e"
         assert request.url.path == "/v2/pws/observations/all/1day"
@@ -42,7 +42,7 @@ def test_reponse_et_url(caplog: pytest.LogCaptureFixture) -> None:
         return httpx.Response(200, content=CORPS)
 
     with httpx.Client(transport=httpx.MockTransport(repondre)) as client:
-        e = recevoir(client, "ISOREL43", SECRET, "sta-01", now=lambda: MAINTENANT)
+        e = recevoir(client, "ISOREL43", CLE, "sta-01", now=lambda: MAINTENANT)
     assert e.url == (
         "https://api.weather.com/v2/pws/observations/all/1day?stationId=ISOREL43"
         "&format=json&units=e&numericPrecision=decimal&apiKey=***"
@@ -51,8 +51,8 @@ def test_reponse_et_url(caplog: pytest.LogCaptureFixture) -> None:
     assert e.source == "wu-pws/sta-01"
     assert e.fetched_at == MAINTENANT
     assert e.body == CORPS
-    assert SECRET not in repr(e)
-    assert SECRET not in caplog.text
+    assert CLE not in repr(e)
+    assert CLE not in caplog.text
 
 
 @pytest.mark.parametrize("statut,corps", [(401, b'{"error":"unauthorized"}'), (204, b"")])
@@ -60,8 +60,8 @@ def test_statuts_et_dedoublonnage(statut: int, corps: bytes) -> None:
     with httpx.Client(
         transport=httpx.MockTransport(lambda _: httpx.Response(statut, content=corps))
     ) as c:
-        a = recevoir(c, "ISOREL43", SECRET, "sta-01", jour=date(2026, 11, 1))
-        b = recevoir(c, "ISOREL43", SECRET, "sta-01", jour=date(2026, 11, 1))
+        a = recevoir(c, "ISOREL43", CLE, "sta-01", jour=date(2026, 11, 1))
+        b = recevoir(c, "ISOREL43", CLE, "sta-01", jour=date(2026, 11, 1))
     assert a.body == corps
     assert a.http_status == statut
     assert a.sha256 == b.sha256
@@ -69,7 +69,7 @@ def test_statuts_et_dedoublonnage(statut: int, corps: bytes) -> None:
     assert "&date=20261101&apiKey=***" in a.url
 
 
-@pytest.mark.parametrize("env", [{}, {"WU_API_KEY": ""}, {"WU_API_KEY": SECRET}])
+@pytest.mark.parametrize("env", [{}, {"WU_API_KEY": ""}, {"WU_API_KEY": CLE}])
 def test_env_absente(env: dict[str, str]) -> None:
     with pytest.raises(SecretError, match="manquante ou vide"):
         configuration(env)
@@ -90,8 +90,8 @@ def test_erreur_reseau_sans_secret() -> None:
         httpx.Client(transport=httpx.MockTransport(echec)) as client,
         pytest.raises(FetchError) as erreur,
     ):
-        recevoir(client, "ISOREL43", SECRET, "sta-01")
-    assert SECRET not in str(erreur.value)
+        recevoir(client, "ISOREL43", CLE, "sta-01")
+    assert CLE not in str(erreur.value)
     assert erreur.value.__suppress_context__
 
 
@@ -131,12 +131,12 @@ def test_refus_fuite_avant_ecriture(tmp_path: Path) -> None:
     with httpx.Client(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, content=CORPS))
     ) as c:
-        e = recevoir(c, "ISOREL43", SECRET, "sta-01")
-    for corps in [SECRET.encode(), SECRET.upper().encode(), SECRET.replace("-", "%2d").encode()]:
+        e = recevoir(c, "ISOREL43", CLE, "sta-01")
+    for corps in [CLE.encode(), CLE.upper().encode(), CLE.replace("-", "%2d").encode()]:
         with pytest.raises(SecretError):
-            archiver_wu_pws(None, replace(e, body=corps), secret=SECRET, racine=tmp_path)  # type: ignore[arg-type]
+            archiver_wu_pws(None, replace(e, body=corps), secret=CLE, racine=tmp_path)  # type: ignore[arg-type]
     with pytest.raises(SecretError):
-        archiver_wu_pws(None, replace(e, url=e.url + SECRET), secret=SECRET, racine=tmp_path)  # type: ignore[arg-type]
+        archiver_wu_pws(None, replace(e, url=e.url + CLE), secret=CLE, racine=tmp_path)  # type: ignore[arg-type]
     assert list(tmp_path.iterdir()) == []
 
 
@@ -146,15 +146,15 @@ def test_archive_db(conn: Connection, tmp_path: Path, statut: int, corps: bytes)
     with httpx.Client(
         transport=httpx.MockTransport(lambda _: httpx.Response(statut, content=corps))
     ) as c:
-        e = recevoir(c, "ISOREL43", SECRET, "sta-test-wu-pws-150")
-    assert archiver_wu_pws(conn, e, secret=SECRET, racine=tmp_path)
-    assert not archiver_wu_pws(conn, e, secret=SECRET, racine=tmp_path)
+        e = recevoir(c, "ISOREL43", CLE, "sta-test-wu-pws-150")
+    assert archiver_wu_pws(conn, e, secret=CLE, racine=tmp_path)
+    assert not archiver_wu_pws(conn, e, secret=CLE, racine=tmp_path)
     ligne = conn.execute(select(raw_payloads).where(raw_payloads.c.sha256 == e.sha256)).one()
     assert ligne.location is None
     assert ligne.http_status == statut
     assert ligne.url == e.url
     assert lire_blob(ligne.blob_path, tmp_path) == corps
-    assert SECRET not in str(ligne)
+    assert CLE not in str(ligne)
 
 
 def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
@@ -192,7 +192,7 @@ def test_collecte_rattrapage_et_transactions(tmp_path: Path) -> None:
         bilan = collecter(
             engine,
             client,
-            env={"WU_API_KEY": SECRET, "WU_STATION_ID": "ISOREL43"},
+            env={"WU_API_KEY": CLE, "WU_STATION_ID": "ISOREL43"},
             now=lambda: MAINTENANT,
             racine=tmp_path,
         )
