@@ -72,7 +72,9 @@ fi
 
 log "suspension des timers et attente des jobs en cours (10 min max)"
 suspendus=1
-systemctl stop "${TIMERS[@]}"
+for t in "${TIMERS[@]}"; do
+  [ "$(systemctl show -P LoadState "$t")" = not-found ] || systemctl stop "$t"
+done
 libre=0
 for _ in $(seq 1 120); do
   actifs="$(systemctl list-units --state=activating,active,deactivating --no-legend 'wsb-job@*')"
