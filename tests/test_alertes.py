@@ -8,7 +8,15 @@ import httpx
 import pytest
 from sqlalchemy import Connection, insert, select, update
 
-from wsb.alertes import WEBHOOK_ENV, Envoi, _messages, _sauvegarde, controler, envoi_discord
+from wsb.alertes import (
+    WEBHOOK_ENV,
+    Envoi,
+    _messages,
+    _sauvegarde,
+    _stations_muettes,
+    controler,
+    envoi_discord,
+)
 from wsb.referentiel import load_referentiel
 from wsb.schema import alerts, job_runs, provider_calls, providers, raw_payloads
 from wsb.seed import seed
@@ -205,3 +213,46 @@ def test_envoi_en_echec_ne_modifie_pas_l_etat(
     with pytest.raises(RuntimeError, match="500"):
         controler(conn, MAINTENANT, envoi, tmp_path / "absent")
     assert conn.execute(select(alerts.c.id)).first() is None
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("minutes", "statut", "quarantaine", "message"),
+    [
+        (50, 200, None, None),
+        (60, 200, None, None),
+        (61, 200, None, "2026-11-11 10:59 UTC"),
+        (1, 401, None, "jamais"),
+        (1, 200, "invalide", "jamais"),
+        (-1, 200, None, "jamais"),
+    ],
+)
+def test_station_wu_silence(
+    conn: Connection,
+    minutes: int,
+    statut: int,
+    quarantaine: str | None,
+    message: str | None,
+) -> None:
+    seed(conn, load_referentiel())
+    conn.execute(
+        insert(raw_payloads).values(
+            sha256=f"{671152:064x}",
+            hash_version=1,
+            source="wu-pws/sta-01",
+            fetched_at=MAINTENANT - timedelta(minutes=minutes),
+            url="https://example.test",
+            http_status=statut,
+            quarantine_reason=quarantaine,
+            body_bytes=0,
+            body_sha256="0" * 64,
+            blob_path="alertes-wu-151",
+        )
+    )
+    conditions = _stations_muettes(conn, MAINTENANT)
+    if message is None:
+        assert "station_muette:sta-01" not in conditions
+    else:
+        assert conditions["station_muette:sta-01"] == (
+            f"Station sta-01 muette : dernière réception valide {message}"
+        )

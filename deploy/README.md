@@ -31,7 +31,24 @@ jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-dep
 Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
 `sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
 
-# Ingestion station sur le VPS
+# Station via Weather Underground (#151)
+
+Renseigner `WU_API_KEY` et `WU_STATION_ID` dans `/etc/wsb/jobs.env` avec un éditeur
+(fichier `root:root`, mode `600`), jamais dans les arguments de commande ni les logs.
+`deploy.sh` installe et active automatiquement `wsb-station-wu.timer`. Il effectue une
+lecture toutes les cinq minutes en UTC et un rattrapage dédoublonné jusqu’à sept jours
+après une panne via `history/all`.
+Vérifier avec `systemctl list-timers wsb-station-wu.timer` et
+`journalctl -u wsb-job@station-wu -n 20` (journald borné). Pour une lecture manuelle,
+lancer `wsb station-wu` dans l'environnement du service. Arrêter la planification avec
+`systemctl disable --now wsb-station-wu.timer`.
+L'alerte de silence WU requiert simultanément l'absence d'un HTTP 200 WU valide depuis
+plus d'une heure et l'absence de réception poussée valide dans les quinze dernières minutes ([#129](https://github.com/PatLeGrand/weather-source-benchmark/issues/129)).
+
+`wsb ingestion-server` et `deploy/Caddyfile` (`/ingest/station`) sont conservés pour le
+futur Pi. `deploy.sh` installe `Caddyfile.demo`, sans cette route.
+
+# Ingestion station sur le VPS (Pi, non déployée)
 
 Préparer Python et les dépendances (`uv sync --locked`), puis exporter `DATABASE_URL`
 et `WSB_RAW_DIR=/srv/wsb/raw`. Appliquer les migrations avec un compte propriétaire :

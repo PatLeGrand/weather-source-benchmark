@@ -18,6 +18,7 @@ from wsb.schema import alerts
 
 WEBHOOK_ENV = "WSB_DISCORD_WEBHOOK_URL"
 STATION_MUETTE = timedelta(minutes=15)
+STATION_WU_MUETTE = timedelta(hours=1)
 COMPLETUDE_MIN = 95.0
 QUOTA_MAX = 0.8
 # Même seuil que `deploy/backup/check-backup.sh` (#66).
@@ -33,18 +34,27 @@ def _stations_muettes(conn: Connection, maintenant: datetime) -> dict[str, str]:
             SELECT s.code,
                    (SELECT max(r.fetched_at) FROM raw_payloads r
                     WHERE r.source = 'station:' || s.code AND r.quarantine_reason IS NULL
-                      AND r.fetched_at <= :maintenant) AS derniere
+                      AND r.fetched_at <= :maintenant) AS poussee,
+                   (SELECT max(r.fetched_at) FROM raw_payloads r
+                    WHERE r.source = 'wu-pws/' || s.code AND r.quarantine_reason IS NULL
+                      AND r.http_status = 200 AND r.fetched_at <= :maintenant) AS wu
             FROM stations s
             WHERE s.active AND (s.commissioned_on IS NULL OR s.commissioned_on <= :jour)
         """),
         {"maintenant": maintenant, "jour": maintenant.date()},
     )
-    return {
-        f"station_muette:{code}": f"Station {code} muette : dernière réception valide "
-        + ("jamais" if derniere is None else f"{derniere:%Y-%m-%d %H:%M} UTC")
-        for code, derniere in lignes
-        if derniere is None or maintenant - derniere > STATION_MUETTE
-    }
+    alertes = {}
+    for code, poussee, wu in lignes:
+        if (poussee is not None and maintenant - poussee <= STATION_MUETTE) or (
+            wu is not None and maintenant - wu <= STATION_WU_MUETTE
+        ):
+            continue
+        derniere = max((d for d in (poussee, wu) if d is not None), default=None)
+        reception = "jamais" if derniere is None else f"{derniere:%Y-%m-%d %H:%M} UTC"
+        alertes[f"station_muette:{code}"] = (
+            f"Station {code} muette : dernière réception valide {reception}"
+        )
+    return alertes
 
 
 def _completude(conn: Connection, maintenant: datetime) -> dict[str, str]:

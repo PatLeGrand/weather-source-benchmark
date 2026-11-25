@@ -1,0 +1,12 @@
+# Lecture WU toutes les 5 min, décalée des alertes.
+# Quotas : ≤ 288 + 7 appels/j pour 1500 ; ≤ 8 appels/passage pour 30/min.
+[Unit]
+Description=wsb : station via Weather Underground
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00 UTC
+AccuracySec=30s
+Unit=wsb-job@station-wu.service
+
+[Install]
+WantedBy=timers.target

@@ -5,6 +5,7 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
   décalées de la sortie des runs (premier run + délai de publication).
 - `normalisation` (horaire) : normalisation et QC du brut archivé (#59).
 - `quotidien` : appariement (#60) puis métriques des trois derniers jours UTC (#61).
+- `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
 """
 
@@ -142,6 +143,20 @@ def _quotidien(engine: Engine, maintenant: datetime) -> str:
     return f"{p.nouvelles} nouvelles paires ; métriques " + ", ".join(bilans)
 
 
+def _station_wu(engine: Engine, _maintenant: datetime) -> str:
+    import httpx
+
+    from wsb.providers.base import FetchError
+    from wsb.station import wu_pws
+
+    with httpx.Client(timeout=30.0) as client:
+        bilan = wu_pws.collecter(engine, client)
+    statuts = ", ".join(f"{statut}: {nombre}" for statut, nombre in sorted(bilan.statuts.items()))
+    if not bilan.statuts.get(200):
+        raise FetchError(f"station WU : aucun HTTP 200 ; statuts [{statuts}]")
+    return f"{bilan.appels} appels, {bilan.nouveaux} nouveaux ; HTTP [{statuts}]"
+
+
 def _alertes(engine: Engine, maintenant: datetime) -> str:
     from wsb.alertes import controler, envoi_discord, temoin_sauvegarde
 
@@ -155,6 +170,7 @@ JOBS: dict[str, Callable[[Engine, datetime], str]] = {
     "normalisation": _normalisation,
     "quotidien": _quotidien,
     "alertes": _alertes,
+    "station-wu": _station_wu,
 }
 
 
