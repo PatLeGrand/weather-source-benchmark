@@ -83,5 +83,9 @@ cellule, et la différence **appariée** entre deux sources sur leurs `valid_tim
 `wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
 Le plancher n'est pas encore en base : il est passé à la main. Les IC ne sont pas stockés : il
 faudra une migration (0012) qui ajoute des colonnes à `metric_aggregates`.
-Les comparaisons ne corrigent pas encore les tests multiples (FDR) : elles restent indicatives.
+Chaque paire est aussi testée par **Diebold–Mariano** (#142) : variance HAC de Newey–West,
+troncature = max(échéance haute de la tranche, 24 h, règle de Newey–West, bande d'Andrews),
+correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont ajustées par
+**Benjamini–Hochberg** sur les paires de chaque tranche. Verdict : un gagnant seulement si l'IC
+du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
 

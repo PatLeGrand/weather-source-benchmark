@@ -5,11 +5,15 @@ tranche d'échéance, une paire n'est retenue que si chaque source présente dan
 dispose d'au moins une paire QC-valide à la même `(location, valid_time)`. Les métriques sont
 celles du moteur #61 (`calculer_metriques`). Sans intervalle de confiance, le rapport porte un
 bandeau interdisant toute conclusion de classement ; avec `incertitude` (#141), il affiche les
-IC 95 % bootstrap par blocs et les différences appariées entre sources de chaque tranche.
+IC 95 % bootstrap par blocs et les différences appariées entre sources de chaque tranche,
+avec le test de Diebold-Mariano HAC (#142) et la correction FDR de Benjamini-Hochberg sur les
+paires de chaque tranche. Verdict : un gagnant seulement si l'IC bootstrap du ΔMAE exclut 0
+**et** la p-valeur DM (perte absolue) ajustée BH est sous 5 %, dans le même sens ;
+sinon `tied`.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -17,6 +21,7 @@ from sqlalchemy import Connection, or_, select
 
 from wsb.pipeline import appariement
 from wsb.pipeline import bootstrap as bs
+from wsb.pipeline import diebold_mariano as dm
 from wsb.pipeline.metriques import Metriques, calculer_metriques, erreur_circulaire
 from wsb.schema import (
     LEAD_BINS,
@@ -29,7 +34,18 @@ from wsb.schema import (
 )
 
 BANDEAU = "Sans intervalle de confiance : aucune conclusion de classement"
-NOTE_FDR = "Comparaisons sans correction FDR (Benjamini-Hochberg) : indicatives"
+NOTE_FDR = (
+    "Diebold-Mariano HAC (Newey-West, correction HLN) ; p ajustées Benjamini-Hochberg "
+    "sur les paires de chaque tranche ; verdict = IC bootstrap et p BH < 5 %"
+)
+# Borne haute de l'échéance par tranche (troncature HAC) ; « 72+ » : 7 jours, par prudence.
+HORIZON_TRANCHE = {
+    "0-6": timedelta(hours=6),
+    "6-24": timedelta(hours=24),
+    "24-48": timedelta(hours=48),
+    "48-72": timedelta(hours=72),
+    "72+": timedelta(days=7),
+}
 
 
 @dataclass(frozen=True)
@@ -151,11 +167,37 @@ def construire_rapport(lignes: Sequence[Ligne]) -> list[LigneRapport]:
 
 
 @dataclass(frozen=True)
+class ComparaisonDM:
+    """DM (pertes absolue et quadratique), p ajustées BH dans la tranche, verdict combiné."""
+
+    absolue: dm.ResultatDM
+    quadratique: dm.ResultatDM
+    p_bh_absolue: float | None
+    p_bh_quadratique: float | None
+    verdict: bs.StatutDifference
+
+
+def verdict(d: bs.Difference, p_bh: float | None, d_moyen_dm: float | None) -> bs.StatutDifference:
+    """Gagnant si l'IC bootstrap le désigne, `p_BH < 5 %` et le DM va dans le même sens.
+
+    Le bootstrap pondère par le nombre de paires par instant, le DM non : avec des effectifs
+    inégaux par instant ils peuvent diverger de signe ; on répond alors `tied`.
+    """
+    if d.statut == "insufficient_data" or p_bh is None or d_moyen_dm is None:
+        return "insufficient_data"
+    if d.statut == "tied" or p_bh >= dm.SEUIL:
+        return "tied"
+    meme_sens = (d_moyen_dm < 0) if d.statut == "a_meilleur" else (d_moyen_dm > 0)
+    return d.statut if meme_sens else "tied"
+
+
+@dataclass(frozen=True)
 class Incertitude:
     """IC par `(source, lead_bin)` et différences appariées `A - B` par tranche."""
 
     cellules: dict[tuple[str, str], bs.IntervallesCellule]
     comparaisons: list[tuple[str, str, str, bs.Difference]]  # (lead_bin, A, B, différence)
+    tests: dict[tuple[str, str, str], ComparaisonDM]  # (lead_bin, A, B) → DM, BH, verdict
     replicats: int
     graine: int
     plancher: float
@@ -206,7 +248,50 @@ def construire_incertitude(
                     plancher_incertitude=plancher,
                 )
                 comparaisons.append((lbin, a, b, d))
-    return Incertitude(cellules, comparaisons, replicats, graine, plancher)
+    return Incertitude(
+        cellules, comparaisons, _tests_dm(comparaisons, temps, erreurs), replicats, graine, plancher
+    )
+
+
+def _tests_dm(
+    comparaisons: Sequence[tuple[str, str, str, bs.Difference]],
+    temps: Callable[[tuple[str, str]], list[datetime]],
+    erreurs: Callable[[tuple[str, str]], list[float]],
+) -> dict[tuple[str, str, str], ComparaisonDM]:
+    """DM par paire, puis BH sur la famille des paires testables de chaque tranche."""
+    bruts: dict[tuple[str, str, str], tuple[dm.ResultatDM, dm.ResultatDM]] = {}
+    for lbin, a, b, _ in comparaisons:
+        ca, cb = (a, lbin), (b, lbin)
+        horizon = HORIZON_TRANCHE.get(lbin, max(HORIZON_TRANCHE.values()))
+        bruts[(lbin, a, b)] = (
+            dm.diebold_mariano(
+                temps(ca), erreurs(ca), temps(cb), erreurs(cb), horizon=horizon, perte="absolue"
+            ),
+            dm.diebold_mariano(
+                temps(ca), erreurs(ca), temps(cb), erreurs(cb), horizon=horizon, perte="quadratique"
+            ),
+        )
+    ajustees: dict[tuple[tuple[str, str, str], int], float] = {}
+    for lbin in {cle[0] for cle in bruts}:
+        for i in (0, 1):
+            famille = [
+                (cle, p)
+                for cle, r in bruts.items()
+                if cle[0] == lbin and (p := r[i].p_valeur) is not None
+            ]
+            p_bh = dm.benjamini_hochberg([p for _, p in famille])
+            ajustees.update({(cle, i): q for (cle, _), q in zip(famille, p_bh, strict=True)})
+    differences = {(lbin, a, b): d for lbin, a, b, d in comparaisons}
+    return {
+        cle: ComparaisonDM(
+            absolue=r_abs,
+            quadratique=r_quad,
+            p_bh_absolue=ajustees.get((cle, 0)),
+            p_bh_quadratique=ajustees.get((cle, 1)),
+            verdict=verdict(differences[cle], ajustees.get((cle, 0)), r_abs.d_moyen),
+        )
+        for cle, (r_abs, r_quad) in bruts.items()
+    }
 
 
 def _fmt_ic(i: bs.Intervalle | None, signe: str = "") -> str:
@@ -284,24 +369,44 @@ def formater(
     sortie += ["", *_tableau(entetes_ic, corps_ic, {3})]
 
     if incertitude.comparaisons:
-        corps_d = [
-            (
-                lbin,
-                f"{a} - {b}",
-                str(d.n_instants),
-                d.statut,
-                "—" if d.d_mae is None else f"{d.d_mae:+.3f}",
-                _fmt_ic(d.ic_mae, "+"),
-                "—" if d.p_a_meilleur is None else f"{d.p_a_meilleur:.2f}",
+
+        def p_fmt(p: float | None) -> str:
+            return "—" if p is None else f"{p:.3f}"
+
+        corps_d = []
+        for lbin, a, b, d in incertitude.comparaisons:
+            t = incertitude.tests[(lbin, a, b)]
+            corps_d.append(
+                (
+                    lbin,
+                    f"{a} - {b}",
+                    str(d.n_instants),
+                    t.verdict,
+                    "—" if d.d_mae is None else f"{d.d_mae:+.3f}",
+                    _fmt_ic(d.ic_mae, "+"),
+                    "—" if t.absolue.statistique is None else f"{t.absolue.statistique:+.2f}",
+                    p_fmt(t.absolue.p_valeur),
+                    p_fmt(t.p_bh_absolue),
+                    p_fmt(t.p_bh_quadratique),
+                )
             )
-            for lbin, a, b, d in incertitude.comparaisons
-        ]
-        entetes_d = ("lead_bin", "A - B", "instants", "statut", "ΔMAE", "IC ΔMAE", "P(A<B)")
+        entetes_d = (
+            "lead_bin",
+            "A - B",
+            "instants",
+            "verdict",
+            "ΔMAE",
+            "IC ΔMAE",
+            "DM |e|",
+            "p |e|",
+            "p BH |e|",
+            "p BH e²",
+        )
         note_plancher = (
             f"Plancher d'incertitude de la station : {incertitude.plancher:g} "
             "(écart de MAE en deçà → tied)"
             if incertitude.plancher > 0
-            else "Plancher d'incertitude de la station non fourni : statut fondé sur l'IC seul"
+            else "Plancher d'incertitude de la station non fourni : verdict sans plancher"
         )
-        sortie += ["", NOTE_FDR, note_plancher, *_tableau(entetes_d, corps_d, {2, 4, 6})]
+        sortie += ["", NOTE_FDR, note_plancher, *_tableau(entetes_d, corps_d, {2, 4, 6, 7, 8, 9})]
     return "\n".join(sortie)
