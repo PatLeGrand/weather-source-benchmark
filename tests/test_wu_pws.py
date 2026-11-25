@@ -30,6 +30,62 @@ MAINTENANT = datetime(2026, 11, 2, 5, tzinfo=UTC)
 CORPS = (Path(__file__).parent / "fixtures/wu_pws/all_1day.json").read_bytes()
 
 
+class _Moteur:
+    """Moteur réduit à une connexion de test : tout reste dans sa transaction annulée."""
+
+    def __init__(self, conn: Connection) -> None:
+        self.conn = conn
+
+    @contextmanager
+    def connect(self) -> Iterator[Connection]:
+        yield self.conn
+
+    begin = connect
+
+
+@pytest.mark.db
+def test_rattrapage_204_clot_le_jour_5xx_le_redemande(conn: Connection, tmp_path: Path) -> None:
+    code = "sta-test-wu-pws-150"
+    base = "https://api.weather.com/v2/pws/"
+
+    def archiver(statut: int, recu: datetime, chemin: str, jour: str | None = None) -> None:
+        url = f"{base}{chemin}?stationId=ISOREL43" + (f"&date={jour}" if jour else "")
+        conn.execute(
+            raw_payloads.insert().values(
+                sha256=f"{len(url) + statut:064x}",
+                body_sha256="b" * 64,
+                hash_version=1,
+                source=f"wu-pws/{code}",
+                fetched_at=recu,
+                url=url + "&apiKey=***",
+                http_status=statut,
+                body_bytes=0,
+                blob_path=f"wu-pws/{code}/{statut}-{jour}.json.gz",
+            )
+        )
+
+    archiver(200, datetime(2026, 10, 30, 16, tzinfo=UTC), "observations/all/1day")
+    archiver(204, datetime(2026, 10, 31, 6, tzinfo=UTC), "history/all", "20261030")
+    archiver(500, datetime(2026, 10, 31, 6, tzinfo=UTC), "history/all", "20261031")
+    requetes: list[str] = []
+
+    def repondre(request: httpx.Request) -> httpx.Response:
+        requetes.append(request.url.params.get("date", "courant"))
+        return httpx.Response(204)
+
+    with httpx.Client(transport=httpx.MockTransport(repondre)) as client:
+        collecter(
+            _Moteur(conn),  # type: ignore[arg-type]
+            client,
+            code,
+            env={"WU_API_KEY": CLE, "WU_STATION_ID": "ISOREL43"},
+            now=lambda: MAINTENANT,
+            racine=tmp_path,
+        )
+    # 30 oct. clos par le 204 ; 31 oct. (500) et 1er nov. (jamais demandé) redemandés.
+    assert requetes == ["20261031", "20261101", "courant"]
+
+
 def test_reponse_et_url(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="httpx")
 
