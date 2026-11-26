@@ -16,9 +16,9 @@ from wsb.pipeline.observations import (
     WU_PWS,
     Echantillon,
     Ligne,
-    _echantillons_wu,
     _releve_wu,
     deriver,
+    echantillons_wu,
     normaliser,
 )
 from wsb.referentiel import load_referentiel
@@ -303,7 +303,7 @@ def test_wu_reponse_reelle_ignore_l_intervalle_ouvert(tmp_path: Path) -> None:
     chemin = "wu-pws/sta-test/reel.json.gz"
     (tmp_path / chemin).parent.mkdir(parents=True)
     (tmp_path / chemin).write_bytes(gzip.compress(FIXTURE_WU.read_bytes()))
-    echs = _echantillons_wu([(7, CAPTURE_WU, chemin)], tmp_path)
+    echs = echantillons_wu([(7, CAPTURE_WU, chemin)], tmp_path)
     # Relevés de 16:29:37 à 16:54:20 ; le dernier est à moins de 5 min de la capture.
     temps = [e.recu.strftime("%H:%M:%S") for e in echs]
     assert temps[0] == "16:29:37"
@@ -316,7 +316,7 @@ def test_wu_premier_payload_archive_l_emporte(tmp_path: Path) -> None:
     t = H - 30 * M
     a = blob_wu(tmp_path, "a", [releve_wu(t, tempAvg=50.0)])
     b = blob_wu(tmp_path, "b", [releve_wu(t, tempAvg=68.0), releve_wu(t + 5 * M)])
-    echs = _echantillons_wu([(2, H + M, b), (1, H, a)], tmp_path)
+    echs = echantillons_wu([(2, H + M, b), (1, H, a)], tmp_path)
     assert [(e.payload_id, e.recu, e.champs["tempf"]) for e in echs] == [
         (1, t, "50.0"),
         (2, t + 5 * M, "50.0"),

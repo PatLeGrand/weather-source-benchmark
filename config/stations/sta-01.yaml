@@ -8,4 +8,6 @@ modele: YT60234     # à confirmer (#23)
 # Position exacte du mât à relever sur place (#23).
 emplacement: {lat: 46.01444, lon: -73.14893, altitude_m: 26.0}
 fuseau_console: America/Toronto
+# mise_en_service : à renseigner quand le capteur est dehors (#23). Absente : aucune paire
+# exploitable, donc aucun score (#158) ; les observations restent archivées.
 notes_site: "Coordonnées provisoires : bâtiment principal, mât non encore installé."

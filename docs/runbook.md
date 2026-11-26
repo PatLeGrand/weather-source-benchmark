@@ -10,6 +10,7 @@ Discord ([alertes.md](alertes.md)). On ne supprime jamais de données : on corri
 3. Reçu mais pas envoyé : réseau du Pi ou VPS (section suivante). Les mesures attendent dans
    `/var/lib/wsb/tampon.db` et repartent seules ; ne rien effacer.
 4. Sur le VPS, complétude de la veille : `sudo /opt/wsb/app/deploy/proprietaire.sh wsb status`.
+   Station WU (`wu-pws/<code>`) : relevés 5 min de la journée UTC sur 288 attendus.
 
 ## Pi redémarré
 Les services repartent seuls (`enable`). Vérifier les deux services, puis l'horloge

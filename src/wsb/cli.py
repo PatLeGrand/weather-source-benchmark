@@ -369,6 +369,7 @@ def report(
             except ValueError as e:
                 raise typer.BadParameter(str(e), param_hint="--variable") from None
             lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
+            sans_date = rapport.stations_sans_mise_en_service(conn)
     finally:
         engine.dispose()
     incertitude = (
@@ -378,7 +379,11 @@ def report(
         if replicats > 0
         else None
     )
-    typer.echo(rapport.formater(rapport.construire_rapport(lignes), code, debut, fin, incertitude))
+    typer.echo(
+        rapport.formater(
+            rapport.construire_rapport(lignes), code, debut, fin, incertitude, sans_date
+        )
+    )
 
 
 @app.command()

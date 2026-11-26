@@ -23,7 +23,7 @@ marque: VEVOR
 modele: YT60234
 emplacement: {lat: 45.50171, lon: -73.56732, altitude_m: 30.0}   # GPS, 5 décimales
 classe_omm: 4                   # 1 à 5, optionnel
-mise_en_service: 2026-10-21     # date UTC, optionnel
+mise_en_service: 2026-10-21     # date UTC ; absente → aucun score (#158)
 fuseau_console: America/Toronto # IANA, optionnel ; sert à la remise à zéro de la pluie
 serveur_ntp: pool.ntp.org       # optionnel
 notes_site: "..."               # optionnel

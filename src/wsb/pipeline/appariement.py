@@ -3,8 +3,14 @@
 Chaque observation horaire est appariée à toutes les prévisions visant la même location (celle
 de sa station), la même variable et le même `valid_time` ; pour une variable appariée par
 fenêtre (`config/variables.yaml`), les fenêtres doivent aussi être égales. L'échéance ne sert
-pas à la jointure : elle stratifie (`lead_bin`). `qc_ok` reprend `observation_valide` du QC
-(#58). Idempotent : une paire existante n'est jamais dupliquée, seul `qc_ok` est rafraîchi.
+pas à la jointure : elle stratifie (`lead_bin`). Idempotent : une paire existante n'est jamais
+dupliquée, seul `qc_ok` est rafraîchi.
+
+`qc_ok` = observation exploitable : `observation_valide` du QC (#58) **et** station en service
+(#158). En service : `stations.commissioned_on` renseignée et observation (début de fenêtre,
+sinon `valid_time`) à partir de 00:00 UTC ce jour-là. Date absente : toutes les paires de la
+station restent `qc_ok = false`, donc aucun score (`insufficient_data`). Rien n'est supprimé ;
+renseigner la date puis relancer l'appariement rafraîchit `qc_ok` des paires existantes.
 """
 
 from dataclasses import dataclass
@@ -15,6 +21,7 @@ from sqlalchemy import (
     Boolean,
     ColumnElement,
     Connection,
+    DateTime,
     Text,
     and_,
     case,
@@ -31,6 +38,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from wsb.pipeline import qc
 from wsb.schema import forecast_runs, forecasts, observations, pairs, qc_events, stations, variables
+
+# Table `observations` ou un de ses alias.
+Observations = Any
 
 ALGORITHME = "appariement-1"
 
@@ -61,6 +71,19 @@ def _qc_ok() -> ColumnElement[bool]:
     return and_(observations.c.qc_flags.contained_by(informatifs), not_(evenement_exclu))
 
 
+def en_service(obs: Observations = observations) -> ColumnElement[bool]:
+    """Vrai si l'observation `obs` date de la mise en service de sa station (`stations` joint).
+
+    `commissioned_on` est une date UTC : la borne est 00:00 UTC, explicitement (indépendante
+    du fuseau de session). Une fenêtre commencée avant la mise en service est exclue.
+    """
+    debut = func.timezone("UTC", cast(stations.c.commissioned_on, DateTime()))
+    return and_(
+        stations.c.commissioned_on.is_not(None),
+        func.coalesce(obs.c.window_start, obs.c.valid_time) >= debut,
+    )
+
+
 def _erreur() -> ColumnElement[float]:
     ecart = forecasts.c.value - observations.c.value
     # Variable circulaire : écart ramené dans [-180, 180[.
@@ -83,7 +106,7 @@ def apparier(conn: Connection) -> Bilan:
             forecasts.c.lead_time_hours,
             tranche(forecasts.c.lead_time_hours).label("lead_bin"),
             _erreur().label("error"),
-            _qc_ok().label("qc_ok"),
+            and_(_qc_ok(), en_service()).label("qc_ok"),
         )
         .select_from(observations)
         .join(stations, stations.c.id == observations.c.station_id)

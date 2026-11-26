@@ -123,3 +123,24 @@ def test_persistance_base(conn: Connection, ids_metriques: dict[str, Any]) -> No
     assert icon_c.score.ss_mae == 0.0
     assert not ne_bat_pas_persistance(gfs_c)
     assert ne_bat_pas_persistance(icon_c)
+
+
+def test_persistance_ignore_les_observations_avant_mise_en_service(
+    conn: Connection, ids_metriques: dict[str, Any]
+) -> None:
+    from wsb.schema import stations
+
+    var_id, code, circulaire = resoudre_variable(conn, "temperature")
+    minuit = datetime.combine(T.date(), datetime.min.time(), UTC)
+    _inserer_obs(conn, ids_metriques, code, minuit - H, 6.0)  # seule persistance possible
+    _inserer_obs(conn, ids_metriques, code, minuit + 2 * H, 10.0)
+    gfs = _inserer_run(conn, ids_metriques, "open-meteo/gfs_global", minuit + H)
+    _inserer_prev(conn, ids_metriques, gfs, code, minuit + 2 * H, 11.0)
+    conn.execute(stations.update().values(commissioned_on=minuit.date()))
+    apparier(conn)
+    fenetre = (minuit, minuit + 3 * H)
+    assert charger_persistance(conn, var_id, *fenetre, circulaire=circulaire) == ([], 1)
+
+    conn.execute(stations.update().values(commissioned_on=None))
+    apparier(conn)
+    assert charger_persistance(conn, var_id, *fenetre, circulaire=circulaire) == ([], 0)
