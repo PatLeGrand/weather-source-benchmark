@@ -69,7 +69,7 @@ def _formes_du_secret(secret: str, parametre: str) -> set[str]:
     """Formes sous lesquelles une réponse peut renvoyer la clé : brute, encodée pour une URL
     (comme httpx ou un serveur l'écrirait), échappée en JSON.
 
-    `_contient_secret` les compare en plus sans casse et après décodage `%xx` / `+`.
+    `contient_secret` les compare en plus sans casse et après décodage `%xx` / `+`.
     Contrôle non exhaustif : une clé renvoyée en base64 ou autrement transformée n'est pas
     détectée (limite documentée dans architecture-reference §11.3)."""
     encodee_httpx = str(httpx.URL("https://x/", params={parametre: secret}).query, "ascii")
@@ -83,7 +83,7 @@ def _formes_du_secret(secret: str, parametre: str) -> set[str]:
     }
 
 
-def _contient_secret(secret: str, parametre: str, *textes: str | bytes) -> bool:
+def contient_secret(secret: str, parametre: str, *textes: str | bytes) -> bool:
     """La clé, sous une de ses formes, figure-t-elle dans un des textes ? Comparaison sans
     casse, sur le texte tel quel et décodé (`%2d` minuscule, `+`). Les octets sont lus en
     latin-1 : une clé ASCII s'y retrouve quel que soit l'encodage réel du corps."""
@@ -326,7 +326,7 @@ class ProviderAdapter(ABC):
             # L'exception porte l'URL réelle, clé comprise : on ne la propage pas.
             raise FetchError(f"{self.source.id} : {type(e).__name__}") from None
         masquee = str(httpx.URL(base, params={**query, **({cle.parametre: MASQUE} if cle else {})}))
-        if secret is not None and _contient_secret(
+        if secret is not None and contient_secret(
             secret, cle.parametre if cle else "", masquee, response.content
         ):
             raise SecretError(f"{self.source.id} : la clé apparaîtrait dans l'archive")
@@ -351,7 +351,7 @@ def check_archivable(
       strict que le masquage par nom exact) vaut `MASQUE` ; celui de la source y figure une
       seule fois, masqué ; aucun n'apparaît en paramètre de chemin (`;appid=`) ;
     - aucune clé présente dans `env` n'apparaît dans l'URL ni dans le corps
-      (`_contient_secret`, non exhaustif). Ce contrôle-là dépend de `env` : sans les
+      (`contient_secret`, non exhaustif). Ce contrôle-là dépend de `env` : sans les
       variables de clé il ne voit rien, alors que les précédents s'appliquent toujours.
 
     Les messages ne contiennent jamais la clé ni l'URL."""
@@ -395,7 +395,7 @@ def check_archivable(
         secret = (env.get(c.variable_env) or "").strip()  # on cherche la clé nue
         if len(secret) < CLE_MIN:
             continue  # clé absente ici : rien à chercher ; trop courte : `_get` l'a refusée
-        if _contient_secret(secret, c.parametre, payload.url, payload.body):
+        if contient_secret(secret, c.parametre, payload.url, payload.body):
             raise SecretError(f"{source.id} : la clé {c.variable_env} apparaîtrait dans l'archive")
 
 

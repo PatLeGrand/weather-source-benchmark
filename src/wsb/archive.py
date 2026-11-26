@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 
 from sqlalchemy import Connection, func, insert, select
 
-from wsb.providers.base import RawPayload, SecretError, _contient_secret, check_archivable
+from wsb.providers.base import RawPayload, SecretError, check_archivable, contient_secret
 from wsb.registry import CONFIG_DIR, Registre
 from wsb.schema import SOURCE_RE, raw_payloads
 from wsb.station.enregistrement import MasquageError, secret_dans_texte
@@ -215,7 +215,7 @@ def archiver_wu_pws(
     """Refuse toute fuite de clé avant la moindre écriture, blob compris."""
     if not entree.source.startswith("wu-pws/"):
         raise ValueError("source non WU PWS")
-    if not secret or _contient_secret(secret, "apiKey", entree.url, entree.body):
+    if not secret or contient_secret(secret, "apiKey", entree.url, entree.body):
         raise SecretError("WU PWS : clé absente ou présente dans l'archive, rien n'est écrit")
     return _archiver(conn, racine or raw_dir(), entree)
 
