@@ -29,8 +29,55 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Grafana en lecture seule (#159). Profil « grafana » : absent de `up -d` (provision.sh), démarré
+  # par `docker compose up -d grafana` une fois les secrets créés (grafana-role.sh).
+  # Accessible uniquement par tunnel SSH ; aucune route Caddy.
+  grafana:
+    image: grafana/grafana-oss:12.4.3@sha256:2e986801428cd689c2358605289c90ab37d2b39e24808874971f54c99bcdc412
+    profiles: ["grafana"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      WSB_PG_DATABASE: ${POSTGRES_DB:?défini dans .env}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana/admin-password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: utc
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      # Secrets : dossier dédié (propriétaire uid 472, 500/400), seul monté dans le conteneur.
+      - /etc/wsb/grafana:/run/secrets/grafana:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana-dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   # Volume dédié à Postgres, créé par provision.sh et externe : `down -v` ne l'efface pas.
   pgdata:
     external: true
     name: wsb_pgdata
+  # État de Grafana (utilisateurs, préférences) : reconstructible, tout le reste est versionné.
+  grafana-data:
+    name: wsb_grafana_data

@@ -88,3 +88,27 @@ def test_downgrade_0011_refuse_si_journal_non_vide(conn: Connection) -> None:
     )
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
         command.downgrade(cfg, "0010")
+
+
+def test_wsb_lecture_ne_lit_que_le_schema_grafana(conn: Connection) -> None:
+    # Rôle de test dans la transaction annulée : CREATE ROLE est transactionnel.
+    command.upgrade(_config(conn), "head")
+    conn.execute(text("CREATE ROLE wsb_test_grafana NOLOGIN IN ROLE wsb_lecture"))
+    # Vue ajoutée après la migration : lisible grâce aux privilèges par défaut.
+    conn.execute(text("CREATE VIEW grafana.vue_future AS SELECT 1 AS x"))
+    conn.execute(text("SET LOCAL ROLE wsb_test_grafana"))
+    for vue in ("observations", "previsions", "vue_future"):
+        conn.execute(text(f"SELECT * FROM grafana.{vue} LIMIT 1"))
+        for droit in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            assert not conn.execute(
+                text("SELECT has_table_privilege(:t, :d)"), {"t": f"grafana.{vue}", "d": droit}
+            ).scalar()
+    for interdit in (
+        "SELECT 1 FROM public.observations LIMIT 1",
+        "SELECT 1 FROM public.raw_payloads LIMIT 1",
+        "CREATE VIEW grafana.x AS SELECT 1",
+    ):
+        conn.execute(text("SAVEPOINT s"))
+        with pytest.raises(DBAPIError, match="permission denied"):
+            conn.execute(text(interdit))
+        conn.execute(text("ROLLBACK TO SAVEPOINT s"))
