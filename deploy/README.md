@@ -27,9 +27,40 @@ jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-dep
 |---|---|---|
 | propriétaire | `/etc/wsb/.env` | migrations (`alembic`), `wsb seed`, `wsb normalize --replay` |
 | jobs et API (`wsb_app`) | `/etc/wsb/jobs.env` | lire le référentiel, ajouter à l'archive et aux tables dérivées ; jamais modifier le référentiel |
+| Grafana (`wsb_grafana`, membre de `wsb_lecture`) | `/etc/wsb/grafana/db-password` | `SELECT` sur les vues du schéma `grafana` seulement ; aucun accès aux tables `public` |
 
 Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
 `sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
+
+# Grafana en lecture seule (#159)
+
+Interne : aucune route Caddy, port sur `127.0.0.1:3000`. Prérequis : migration 0012 appliquée.
+
+```bash
+# 1. Fichiers de provisioning et compose (à refaire si deploy/vps/ change)
+sudo rm -rf /opt/wsb/grafana && sudo cp -r /opt/wsb/app/deploy/vps/grafana /opt/wsb/grafana
+sudo chmod -R u=rwX,go=rX /opt/wsb/grafana   # lisible par l'uid 472 du conteneur
+sudo install -m 644 /opt/wsb/app/deploy/vps/compose.yaml /opt/wsb/compose.yaml
+# 2. Rôle wsb_grafana + secrets /etc/wsb/grafana/{db-password,admin-password} (jamais affichés).
+#    Interrompu ? Le relancer : il resynchronise le mot de passe.
+sudo /opt/wsb/app/deploy/vps/grafana-role.sh
+# 3. Démarrage ; --force-recreate remonte le dossier recopié à l'étape 1
+cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recreate grafana
+```
+
+- **Accès** : `ssh -L 3000:127.0.0.1:3000 ubuntu@169.58.142.183`, puis http://localhost:3000
+  (identifiant `admin`, mot de passe : `sudo cat /etc/wsb/grafana/admin-password`).
+- **Secrets** : `/etc/wsb/grafana` (`500`, uid 472 = compte du conteneur) ne contient que ces deux
+  fichiers (`400`, uid 472) ; seul ce dossier est monté, en lecture seule. `/etc/wsb/.env` n'est
+  jamais exposé au conteneur.
+- **Vérifier** : Connections > Data sources > `wsb` > « Save & test » doit répondre OK ; dans
+  Explore, `SELECT count(*) FROM observations` (vue `grafana`) réussit et
+  `SELECT 1 FROM public.observations` échoue (`permission denied`).
+- **Arrêt** : `cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env stop grafana`.
+- **Rotation** : `sudo rm /etc/wsb/grafana/db-password && sudo /opt/wsb/app/deploy/vps/grafana-role.sh`
+  puis `docker compose … restart grafana`. Admin : changer le mot de passe dans l'interface ne
+  suffit pas ; supprimer `admin-password`, relancer le script, supprimer le volume
+  `wsb_grafana_data` (`docker volume rm`, Grafana arrêté) et redémarrer.
 
 # Station via Weather Underground (#151)
 

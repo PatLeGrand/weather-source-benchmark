@@ -120,6 +120,11 @@ install -d -m 755 -o "$ADMIN_USER" -g "$ADMIN_USER" "$APP_DIR"
 install -d -m 750 -o "$ADMIN_USER" -g "$ADMIN_USER" /srv/wsb /srv/wsb/raw
 install -d -m 700 -o root -g root /etc/wsb
 install -m 644 -o "$ADMIN_USER" -g "$ADMIN_USER" "$HERE/compose.yaml" "$APP_DIR/compose.yaml"
+# Provisioning Grafana (#159) : fichiers versionnés montés en lecture seule par le service grafana.
+rm -rf "$APP_DIR/grafana"
+cp -r "$HERE/grafana" "$APP_DIR/grafana"
+chown -R "$ADMIN_USER:$ADMIN_USER" "$APP_DIR/grafana"
+chmod -R u=rwX,go=rX "$APP_DIR/grafana"
 if [ ! -f "$ENV_FILE" ]; then
   # Revérifier après démarrage de Docker, y compris si son daemon était arrêté au début.
   if docker volume inspect wsb_pgdata >/dev/null 2>&1; then

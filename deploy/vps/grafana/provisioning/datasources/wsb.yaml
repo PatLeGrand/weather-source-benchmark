@@ -1,0 +1,23 @@
+# Source de données unique de Grafana (#159) : base wsb en lecture seule, schéma `grafana`.
+# Les valeurs ${...} viennent de l'environnement du conteneur (compose.yaml) ; le mot de passe
+# est lu dans un fichier hors dépôt (jamais ici).
+apiVersion: 1
+datasources:
+  - name: wsb
+    uid: wsb-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: db:5432
+    user: wsb_grafana
+    database: ${WSB_PG_DATABASE}
+    isDefault: true
+    editable: false
+    jsonData:
+      sslmode: disable # réseau Docker interne, sans TLS côté Postgres ; le port n'est jamais exposé
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: $__file{/run/secrets/grafana/db-password}
