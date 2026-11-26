@@ -147,7 +147,7 @@ def test_chaque_condition_alerte_une_fois_puis_se_retablit(
     cles = set(conn.execute(select(alerts.c.cle).where(alerts.c.resolved_at.is_(None))).scalars())
     assert {
         "station_muette:sta-test",
-        "completude:station:sta-test:",
+        "completude:station:station:sta-test:",
         "job:collecte",
         "quota:open-meteo:par_jour",
         "sauvegarde",
@@ -159,7 +159,7 @@ def test_chaque_condition_alerte_une_fois_puis_se_retablit(
         "Job collecte en échec (FetchError)",
         "Quota open-meteo par jour : 9/10",
         "Sauvegarde absente",
-        "Complétude 2026-11-10 UTC de sta-test : 0.0 %",
+        "Complétude 2026-11-10 UTC de station:sta-test : 0.0 %",
     ):
         assert any(attendu in ligne for ligne in lignes), attendu
 

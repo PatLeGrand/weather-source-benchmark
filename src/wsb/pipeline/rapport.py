@@ -10,6 +10,9 @@ avec le test de Diebold-Mariano HAC (#142) et la correction FDR de Benjamini-Hoc
 paires de chaque tranche. Verdict : un gagnant seulement si l'IC bootstrap du ΔMAE exclut 0
 **et** la p-valeur DM (perte absolue) ajustée BH est sous 5 %, dans le même sens ;
 sinon `tied`.
+
+Une station active sans date de mise en service (#158) n'a aucune paire exploitable : le
+rapport l'annonce en `insufficient_data` au lieu de rester muet.
 """
 
 import re
@@ -30,6 +33,7 @@ from wsb.schema import (
     pairs,
     provider_models,
     providers,
+    stations,
     variables,
 )
 
@@ -91,6 +95,17 @@ def resoudre_variable(conn: Connection, nom: str) -> tuple[int, str, bool]:
         raise ValueError(f"variable {nom!r} introuvable ou ambiguë (candidates : {codes})")
     r = retenues[0]
     return int(r.id), str(r.code), bool(r.circular)
+
+
+def stations_sans_mise_en_service(conn: Connection) -> list[str]:
+    """Codes des stations actives dont `commissioned_on` n'est pas renseignée."""
+    return list(
+        conn.execute(
+            select(stations.c.code)
+            .where(stations.c.active, stations.c.commissioned_on.is_(None))
+            .order_by(stations.c.code)
+        ).scalars()
+    )
 
 
 def charger_lignes(
@@ -316,6 +331,7 @@ def formater(
     debut: datetime,
     fin: datetime,
     incertitude: Incertitude | None = None,
+    sans_mise_en_service: Sequence[str] = (),
 ) -> str:
     """Tableau texte ; sans `incertitude`, précédé du bandeau « aucune conclusion »."""
     fmt = "%Y-%m-%d %H:%MZ"
@@ -331,6 +347,11 @@ def formater(
         premiere,
         f"Variable {variable} — fenêtre {debut:{fmt}} → {fin:{fmt}} (UTC), "
         "intersection des valid_time par tranche",
+        *(
+            f"Station {code} : insufficient_data (date de mise en service non renseignée, "
+            "aucune paire exploitable)"
+            for code in sans_mise_en_service
+        ),
     ]
     if not lignes:
         return "\n".join([*tete, "Aucune paire QC-valide commune sur la période."])

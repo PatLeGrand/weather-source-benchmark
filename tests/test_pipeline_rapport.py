@@ -18,6 +18,7 @@ from wsb.pipeline.rapport import (
     intersection,
     parser_duree,
     resoudre_variable,
+    stations_sans_mise_en_service,
 )
 
 __all__ = ["ids_metriques"]  # fixture réutilisée
@@ -106,3 +107,22 @@ def test_bout_en_bout_base(conn: Connection, ids_metriques: dict[str, Any]) -> N
     assert gfs.rmse == pytest.approx(math.sqrt(2.5))
     assert (icon.n, icon.me, icon.mae) == (2, 0.75, 0.75)
     assert icon.rmse == pytest.approx(math.sqrt(0.625))
+
+
+def test_station_sans_mise_en_service_annoncee() -> None:
+    texte = formater([], "temperature_2m", T, T, sans_mise_en_service=["sta-01"])
+    assert (
+        "Station sta-01 : insufficient_data (date de mise en service non renseignée, "
+        "aucune paire exploitable)"
+    ) in texte.splitlines()
+    assert "insufficient_data" not in formater([], "temperature_2m", T, T)
+
+
+@pytest.mark.db
+def test_stations_sans_mise_en_service(conn: Connection, ids_metriques: dict[str, Any]) -> None:
+    from wsb.schema import stations
+
+    assert stations_sans_mise_en_service(conn) == []
+    conn.execute(stations.update().values(commissioned_on=None))
+    codes = conn.execute(stations.select().where(stations.c.active)).all()
+    assert stations_sans_mise_en_service(conn) == sorted(r.code for r in codes)

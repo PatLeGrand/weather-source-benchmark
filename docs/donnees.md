@@ -60,8 +60,13 @@ prévisions de la location de sa station, même variable et même `valid_time` ;
 en plus pour les variables appariées par fenêtre. `error` = prévision − observation (écart
 ramené dans [-180, 180[ pour la direction). `lead_bin` : `0-6`, `6-24`, `24-48`, `48-72`, `72+`
 (borne basse incluse). Sans émission publiée, échéance et tranche restent NULL.
-`qc_ok` = aucun flag excluant (flags initiaux + `qc_events` `qc-1`), rafraîchi à chaque
-passage ; c'est la seule colonne mise à jour. Relancer ne crée aucun doublon.
+`qc_ok` = aucun flag excluant (flags initiaux + `qc_events` `qc-1`) **et** station en service
+(#158) : `commissioned_on` renseignée et observation (début de fenêtre, sinon `valid_time`) à
+partir de 00:00 UTC ce jour-là. Sans date, aucune paire de la station n'est exploitable
+(`insufficient_data` dans `wsb report`). `qc_ok` est rafraîchi à chaque passage ; c'est la
+seule colonne mise à jour. Relancer ne crée aucun doublon ; après avoir renseigné la date,
+relancer `wsb pair`, puis les métriques sur toute la période concernée (le job quotidien ne
+recalcule que les derniers jours).
 
 ## Métriques MVP (#61)
 Le module `wsb.pipeline.metriques` (`algorithm_version = "metriques-1"`) agrège les paires

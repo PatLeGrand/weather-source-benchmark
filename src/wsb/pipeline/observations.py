@@ -369,14 +369,42 @@ def _releve_wu(releve: Mapping[str, Any]) -> tuple[datetime, dict[str, str]] | N
     return t, champs
 
 
-def _echantillons_wu(
-    rows: Sequence[tuple[int, datetime, str]], racine: Path | None
+def source_station(conn: Connection, code: str) -> str:
+    """Source normalisée de la station : `wu-pws/<code>` dès qu'une réponse PWS 200 existe."""
+    source_wu = f"wu-pws/{code}"
+    a_wu = conn.execute(
+        select(raw_payloads.c.id)
+        .where(
+            raw_payloads.c.source == source_wu,
+            raw_payloads.c.http_status == 200,
+            raw_payloads.c.quarantine_reason.is_(None),
+        )
+        .limit(1)
+    ).first()
+    return source_wu if a_wu is not None else f"station:{code}"
+
+
+def echantillons_wu(
+    rows: Sequence[tuple[int, datetime, str]],
+    racine: Path | None,
+    *,
+    blob_illisible_ignore: bool = False,
 ) -> list[Echantillon]:
-    """Relevés des réponses PWS, dans l'ordre d'archivage ; le premier `obsTimeUtc` l'emporte."""
+    """Relevés des réponses PWS, dans l'ordre d'archivage ; le premier `obsTimeUtc` l'emporte.
+
+    Un blob absent ou corrompu lève, sauf avec `blob_illisible_ignore` (comptage seul) : la
+    normalisation ne doit pas clore une heure sans lui.
+    """
     vus: dict[datetime, Echantillon] = {}
     for pid, recu, blob in sorted(rows, key=lambda r: (r[1], r[0])):
         try:
-            doc = json.loads(lire_blob(blob, racine))
+            corps = lire_blob(blob, racine)
+        except (OSError, EOFError):
+            if blob_illisible_ignore:
+                continue
+            raise
+        try:
+            doc = json.loads(corps)
         except ValueError:
             continue
         releves = doc.get("observations") if isinstance(doc, dict) else None
@@ -406,7 +434,7 @@ def _echantillons(
         if dernier is not None:
             base = base.where(raw_payloads.c.fetched_at >= dernier - RETOUR - timedelta(days=2))
         rows = [(pid, recu, blob) for pid, recu, blob in conn.execute(base)]
-        echs = _echantillons_wu(rows, racine)
+        echs = echantillons_wu(rows, racine)
         if dernier is not None:
             echs = [e for e in echs if e.recu >= dernier - RETOUR] or echs[-AVANT:]
         return echs
@@ -443,17 +471,8 @@ def normaliser_station(
     dernier = conn.execute(
         select(func.max(observations.c.valid_time)).where(observations.c.station_id == station_id)
     ).scalar_one()
-    source_wu = f"wu-pws/{code}"
-    a_wu = conn.execute(
-        select(raw_payloads.c.id)
-        .where(
-            raw_payloads.c.source == source_wu,
-            raw_payloads.c.http_status == 200,
-            raw_payloads.c.quarantine_reason.is_(None),
-        )
-        .limit(1)
-    ).first()
-    source, profil = (source_wu, WU_PWS) if a_wu is not None else (f"station:{code}", CONSOLE)
+    source = source_station(conn, code)
+    profil = WU_PWS if source.startswith("wu-pws/") else CONSOLE
     echs = _echantillons(conn, source, dernier, racine)
     if not echs:
         return 0, 0

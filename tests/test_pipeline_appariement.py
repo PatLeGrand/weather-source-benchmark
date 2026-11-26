@@ -248,3 +248,49 @@ def test_qc_ok_herite_et_rafraichi(conn: Connection, ids: dict[str, int]) -> Non
         ).scalar_one()
         is False
     )
+
+
+def _mise_en_service(conn: Connection, ids: dict[str, int], jour: Any) -> None:
+    conn.execute(
+        s.stations.update().where(s.stations.c.id == ids["station"]).values(commissioned_on=jour)
+    )
+
+
+def test_sans_mise_en_service_aucune_paire_exploitable(
+    conn: Connection, ids: dict[str, int]
+) -> None:
+    _mise_en_service(conn, ids, None)
+    observation(conn, ids, "temperature_2m", T, 10.0)
+    prevision(conn, ids, run(conn, ids, T - H), "temperature_2m", T, 11.0)
+    assert apparier(conn).nouvelles == 1
+    assert [p[-1] for p in paires(conn)] == [False]
+
+
+def test_mise_en_service_renseignee_apres_coup(conn: Connection, ids: dict[str, int]) -> None:
+    """Borne à 00:00 UTC ; une fenêtre ouverte avant la mise en service reste exclue."""
+    _mise_en_service(conn, ids, None)
+    jour = T.date()
+    minuit = datetime.combine(jour, datetime.min.time(), UTC)
+    r = run(conn, ids, minuit - 12 * H)
+    cas = {
+        "veille": (minuit - H, False, False),
+        "minuit": (minuit, False, True),
+        "fenetre a cheval": (minuit, True, False),  # fenêtre [23:00 veille, 00:00]
+        "fenetre du jour": (minuit + H, True, True),
+    }
+    attendu = {}
+    for t, fenetre, ok in cas.values():
+        variable = "precipitation_1h" if fenetre else "temperature_2m"
+        observation(conn, ids, variable, t, 0.0, fenetre=fenetre)
+        attendu[prevision(conn, ids, r, variable, t, 1.0, fenetre=fenetre)] = ok
+    assert apparier(conn).nouvelles == len(cas)
+    assert {p[0]: p[-1] for p in paires(conn)} == dict.fromkeys(attendu, False)
+
+    _mise_en_service(conn, ids, jour)
+    # Session locale sans effet : la borne est 00:00 UTC.
+    conn.execute(text("SET LOCAL TIME ZONE 'America/Toronto'"))
+    bilan = apparier(conn)
+    assert (bilan.nouvelles, bilan.qc_modifiees) == (0, 2)
+    assert {p[0]: p[-1] for p in paires(conn)} == attendu
+    assert apparier(conn).qc_modifiees == 0  # idempotent
+    assert conn.execute(select(func.count()).select_from(s.observations)).scalar_one() == 4

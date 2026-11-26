@@ -1,7 +1,8 @@
 """Baseline de persistance et skill score (#123).
 
 Persistance : pour une paire QC-valide d'un run émis à `issued_at`, la prévision de référence
-est la dernière observation QC-valide de la même station et variable telle que
+est la dernière observation QC-valide (station en service, #158) de la même station et
+variable telle que
 `issued_at - AGE_MAX <= valid_time < issued_at`. Sans telle observation, la paire est écartée
 du fournisseur comme de la référence : les deux erreurs portent toujours sur les mêmes paires.
 
@@ -118,6 +119,7 @@ def charger_persistance(
             observations.c.valid_time < forecast_runs.c.issued_at,
             observations.c.valid_time >= forecast_runs.c.issued_at - AGE_MAX,
             appariement._qc_ok(),
+            appariement.en_service(),
         )
         .order_by(observations.c.valid_time.desc())
         .limit(1)

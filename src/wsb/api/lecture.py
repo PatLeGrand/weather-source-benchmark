@@ -25,6 +25,7 @@ from sqlalchemy import Connection, Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from wsb.db import create_engine_utc
+from wsb.pipeline.appariement import ALGORITHME
 from wsb.registry import Registre, load_registry
 from wsb.schema import job_runs, locations, pairs, variables
 
@@ -320,7 +321,14 @@ def creer_app(
 
     @api.get("/scores")
     def scores(conn: Conn) -> dict[str, Any]:
-        n = int(conn.execute(select(func.count()).select_from(pairs)).scalar_one())
+        # Paires exploitables seulement : QC valide et station en service (#158).
+        n = int(
+            conn.execute(
+                select(func.count())
+                .select_from(pairs)
+                .where(pairs.c.algorithm_version == ALGORITHME, pairs.c.qc_ok.is_(True))
+            ).scalar_one()
+        )
         # Sans intervalle de confiance (Phase 1), aucun chiffre de score n'est publié.
         raison = (
             "observations station non disponibles"
