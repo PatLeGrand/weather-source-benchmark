@@ -8,7 +8,12 @@ Après `wsb seed`, lancer `wsb ingest-climate-normals`. Chaque station de
 `config/stations/` utilise le premier résultat de la recherche nationale ECCC par proximité
 (rayon 200 km, coordonnées configurées). ECCC classe les composites du plus proche au plus
 lointain, selon leurs stations constitutives. Sans résultat, l'import échoue explicitement.
-Aucune station réelle n'est encore configurée dans ce dépôt.
+
+Station de référence de `sta-01` (Sorel-Tracy, 26 m), chargée sur le VPS le 2026-11-18 :
+**FLEURY** (QC), identifiant climatique `7022375`, 45°48′ N 73°00′ W, 30,5 m, soit
+**26,48 km** (distance donnée par ECCC) et **+4,5 m** d'altitude. Normale de la température
+moyenne quotidienne de code C ; série constitutive du 1991-01-01 au 2018-02-28. Payloads
+archivés : sélection 4246, valeurs 4248.
 
 Seule `temperature_2m` est couverte : moyenne mensuelle des températures moyennes
 quotidiennes, en °C via `wsb.units`. `valeur_climatologique(conn, location, variable,
