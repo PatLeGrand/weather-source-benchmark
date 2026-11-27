@@ -61,6 +61,12 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   puis `docker compose … restart grafana`. Admin : changer le mot de passe dans l'interface ne
   suffit pas ; supprimer `admin-password`, relancer le script, supprimer le volume
   `wsb_grafana_data` (`docker volume rm`, Grafana arrêté) et redémarrer.
+- **Tableaux de bord (#160)** : les JSON de `deploy/vps/grafana/dashboards/` sont rechargés en
+  60 s après l'étape 1, et ils ne sont pas modifiables dans l'interface : on modifie le JSON, puis on le
+  redéploie (`tests/test_grafana_dashboards.py` le valide). « Séries » compare les
+  observations de la station et les prévisions par fournisseur et tranche d'horizon, tout en
+  UTC. La période avant mise en service apparaît en gris et ne compte dans aucun score. La
+  complétude attend une vue `grafana.completude` (autre story) ; les métriques avec IC attendent #143.
 
 # Station via Weather Underground (#151)
 
