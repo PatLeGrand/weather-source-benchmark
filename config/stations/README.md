@@ -35,3 +35,6 @@ capteurs:                       # clé = code de variable de config/variables.ya
   hPa, m/s, degrés, mm), pas dans l'unité de la notice.
 - `abri` : `ventile` | `non_ventile` | `aucun`. Tous les champs d'un capteur sont optionnels.
 - Retirer un fichier ne supprime rien en base : la station passe à « inactive ».
+- Normales climatologiques : station ECCC la plus proche, choisie par
+  `wsb ingest-climate-normals` ; celle de `sta-01` est dans
+  [docs/providers/normales-eccc.md](../../docs/providers/normales-eccc.md).

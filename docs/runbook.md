@@ -39,6 +39,15 @@ Test sans risque : `sudo wsb-restore-test`. Restauration réelle :
 - Observations depuis une date (propriétaire) :
   `sudo /opt/wsb/app/deploy/proprietaire.sh wsb normalize --replay --since AAAA-MM-JJ`.
 
+## Charger les normales climatologiques (#140)
+Après `wsb seed` ou l'ajout d'une station, avec le compte des jobs (archive
+détenue par `wsb`, ne pas passer par `proprietaire.sh`) :
+`sudo systemd-run --wait --pipe -p User=wsb -p Group=wsb -p EnvironmentFile=/etc/wsb/jobs.env -p WorkingDirectory=/opt/wsb/app -E TZ=UTC /opt/wsb/app/.venv/bin/wsb ingest-climate-normals`.
+Relance sans risque : les normales présentes sont conservées et les réponses ECCC archivées
+de nouveau, sans rien supprimer. Une station déplacée garde son ancienne référence : en changer
+est une décision (issue). Contrôle : 12 lignes par station
+(`SELECT location_id, count(*) FROM climate_normals GROUP BY 1`).
+
 ## Déployer
 `deploy/deploy.sh` ([deploy/README.md](../deploy/README.md#déployer-la-démo-139)). En cas
 d'échec, les timers restent suspendus : corriger, puis relancer le script ou
