@@ -97,7 +97,7 @@ def test_wsb_lecture_ne_lit_que_le_schema_grafana(conn: Connection) -> None:
     # Vue ajoutée après la migration : lisible grâce aux privilèges par défaut.
     conn.execute(text("CREATE VIEW grafana.vue_future AS SELECT 1 AS x"))
     conn.execute(text("SET LOCAL ROLE wsb_test_grafana"))
-    for vue in ("observations", "previsions", "vue_future"):
+    for vue in ("observations", "previsions", "metriques", "vue_future"):
         conn.execute(text(f"SELECT * FROM grafana.{vue} LIMIT 1"))
         for droit in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
             assert not conn.execute(

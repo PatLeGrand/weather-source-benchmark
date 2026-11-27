@@ -7,7 +7,7 @@ Timers systemd du VPS (`deploy/vps/systemd/`), horaires en UTC. Chaque timer lan
 |---|---|---|
 | `collecte` | toutes les heures, hh:10 | sources dues à cette heure seulement |
 | `normalisation` | toutes les heures, hh:40 | normalisation et QC (#59) |
-| `quotidien` | 04:20, rattrapé au démarrage | appariement (#60) puis métriques de J-1 à J-3 (#61) |
+| `quotidien` | 04:20, rattrapé au démarrage | appariement (#60), métriques de J-1 à J-3 (#61), fenêtres 30 j, 90 j et cumul stratifiées avec IC (#143) |
 | `alertes` | toutes les 5 min | alertes Discord (`docs/alertes.md`, #67) |
 
 04:20 laisse passer les derniers runs 18Z de la veille (ECMWF : 18 h + 9 h = 03:00, collecté à

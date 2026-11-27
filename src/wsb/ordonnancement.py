@@ -4,7 +4,8 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
 - `collecte` (horaire) : seules les sources dues à cette heure, selon `cadence_snapshot_h`,
   décalées de la sortie des runs (premier run + délai de publication).
 - `normalisation` (horaire) : normalisation et QC du brut archivé (#59).
-- `quotidien` : appariement (#60) puis métriques des trois derniers jours UTC (#61).
+- `quotidien` : appariement (#60), métriques des trois derniers jours UTC (#61), puis
+  fenêtres 30 j, 90 j et cumul stratifiées avec IC (#143).
 - `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
 """
@@ -128,7 +129,7 @@ def _normalisation(engine: Engine, _maintenant: datetime) -> str:
 
 def _quotidien(engine: Engine, maintenant: datetime) -> str:
     from wsb.pipeline.appariement import apparier
-    from wsb.pipeline.metriques import calculer_et_stocker
+    from wsb.pipeline.metriques import FENETRES_GLISSANTES, calculer_et_stocker, calculer_fenetre
 
     with engine.begin() as conn:
         p = apparier(conn)
@@ -140,6 +141,13 @@ def _quotidien(engine: Engine, maintenant: datetime) -> str:
         with engine.begin() as conn:
             m = calculer_et_stocker(conn, debut, fin)
         bilans.append(f"{debut.date()} {m.cellules}c +{m.inserees} ~{m.modifiees} -{m.supprimees}")
+    # Fenêtres stratifiées avec IC (#143), finissant à J-1, une transaction par source et
+    # variable : une ligne par jour de calcul, l'historique sert au suivi de stabilité des
+    # classements (E15).
+    _, fin_veille = jour_utc(maintenant, 1)
+    for fenetre in FENETRES_GLISSANTES:
+        m = calculer_fenetre(engine.begin, fenetre, fin_veille)
+        bilans.append(f"{fenetre} {m.cellules}c +{m.inserees} ~{m.modifiees} -{m.supprimees}")
     return f"{p.nouvelles} nouvelles paires ; métriques " + ", ".join(bilans)
 
 

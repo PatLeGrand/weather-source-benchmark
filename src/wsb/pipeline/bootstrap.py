@@ -275,8 +275,30 @@ def intervalles(
     plancher: timedelta = PLANCHER_BLOC,
 ) -> IntervallesCellule:
     """IC percentile du ME, du MAE et du RMSE d'une cellule par bootstrap circulaire par blocs."""
+    return intervalles_microsecondes(
+        _microsecondes(valid_times),
+        erreurs,
+        replicats=replicats,
+        graine=graine,
+        niveau=niveau,
+        n_min=n_min,
+        plancher=plancher,
+    )
+
+
+def intervalles_microsecondes(
+    instants_us: NDArray[np.int64],
+    erreurs: Erreurs,
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    niveau: float = NIVEAU,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> IntervallesCellule:
+    """Comme `intervalles`, avec les `valid_time` en microsecondes UTC depuis l'époque."""
     _verifier(replicats, niveau)
-    instants, sommes = _sommes_par_instant(_microsecondes(valid_times), erreurs)
+    instants, sommes = _sommes_par_instant(np.asarray(instants_us, dtype=np.int64), erreurs)
     n = len(erreurs)
     if n < n_min or instants.size < 2:
         return IntervallesCellule("insufficient_data", n, instants.size, None, replicats, graine)

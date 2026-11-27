@@ -61,14 +61,15 @@ def tranche(lead: Any) -> ColumnElement[Any]:
     )
 
 
-def _qc_ok() -> ColumnElement[bool]:
+def qc_valide(obs: Observations = observations) -> ColumnElement[bool]:
+    """Vrai si l'observation `obs` n'a aucun flag excluant (initial ou `qc_events`)."""
     informatifs = cast(sorted(qc.FLAGS_INFORMATIFS), ARRAY(Text))
     evenement_exclu = exists().where(
-        qc_events.c.observation_id == observations.c.id,
+        qc_events.c.observation_id == obs.c.id,
         qc_events.c.algorithm_version == qc.ALGORITHME,
         qc_events.c.flag.not_in(qc.FLAGS_INFORMATIFS),
     )
-    return and_(observations.c.qc_flags.contained_by(informatifs), not_(evenement_exclu))
+    return and_(obs.c.qc_flags.contained_by(informatifs), not_(evenement_exclu))
 
 
 def en_service(obs: Observations = observations) -> ColumnElement[bool]:
@@ -106,7 +107,7 @@ def apparier(conn: Connection) -> Bilan:
             forecasts.c.lead_time_hours,
             tranche(forecasts.c.lead_time_hours).label("lead_bin"),
             _erreur().label("error"),
-            and_(_qc_ok(), en_service()).label("qc_ok"),
+            and_(qc_valide(), en_service()).label("qc_ok"),
         )
         .select_from(observations)
         .join(stations, stations.c.id == observations.c.station_id)
