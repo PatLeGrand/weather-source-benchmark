@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from wsb.pipeline.qc import FLAGS_INFORMATIFS
+
 DOSSIER = Path(__file__).resolve().parents[1] / "deploy/vps/grafana/dashboards"
 FICHIERS = sorted(DOSSIER.rglob("*.json"))
 IDS = [str(f.relative_to(DOSSIER).as_posix()) for f in FICHIERS]
@@ -33,6 +35,8 @@ RE_NEUTRES = re.compile(
 )
 # Variables de dashboard : $nom, ${nom} ou ${nom:format} ; les macros $__ sont exclues.
 RE_VARIABLE = re.compile(r"\$\{?(?!__)([A-Za-z]\w*)")
+# Liste des flags QC tolérés dans le tableau « Séries » : `qc_flags <@ ARRAY[...]`.
+RE_FLAGS_INFORMATIFS = re.compile(r"qc_flags\s*<@\s*ARRAY\[([^\]]*)\]", re.IGNORECASE)
 RE_INTERDIT = re.compile(r"\bpublic\.|pg_catalog|information_schema", re.IGNORECASE)
 
 
@@ -163,3 +167,17 @@ def test_variables_declarees(chemin: Path) -> None:
     texte = json.dumps(doc, ensure_ascii=False)
     utilisees = set(RE_VARIABLE.findall(texte))
     assert utilisees <= declarees, f"variables non déclarées : {sorted(utilisees - declarees)}"
+
+
+def test_flags_qc_informatifs_alignes_sur_le_pipeline() -> None:
+    """« Séries » sépare les relevés QC comme `appariement._qc_ok` (flags initiaux)."""
+    sqls = requetes_sql(charger(DOSSIER / "series.json"))
+    listes = {
+        frozenset(re.findall(r"'([^']+)'", liste))
+        for sql in sqls
+        for liste in RE_FLAGS_INFORMATIFS.findall(sql)
+    }
+    assert listes == {FLAGS_INFORMATIFS}
+    signalees = [s for s in sqls if re.search(r"NOT\s*\(\s*qc_flags\s*<@", s, re.IGNORECASE)]
+    valides = [s for s in sqls if RE_FLAGS_INFORMATIFS.search(s) and s not in signalees]
+    assert len(signalees) == 1 and len(valides) == 1, "attendu : une série valide, une signalée"

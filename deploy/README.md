@@ -65,7 +65,9 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   60 s après l'étape 1, et ils ne sont pas modifiables dans l'interface : on modifie le JSON, puis on le
   redéploie (`tests/test_grafana_dashboards.py` le valide). « Séries » compare les
   observations de la station et les prévisions par fournisseur et tranche d'horizon, tout en
-  UTC. La période avant mise en service apparaît en gris et ne compte dans aucun score. La
+  UTC. La période avant mise en service apparaît en gris et ne compte dans aucun score. Les
+  relevés portant un flag QC d'exclusion posé à la normalisation apparaissent en orange ; ceux
+  exclus par les contrôles QC ultérieurs ne sont pas visibles par le schéma `grafana`. La
   complétude attend une vue `grafana.completude` (autre story) ; les métriques avec IC attendent #143.
 
 # Station via Weather Underground (#151)
