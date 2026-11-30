@@ -61,14 +61,11 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   puis `docker compose … restart grafana`. Admin : changer le mot de passe dans l'interface ne
   suffit pas ; supprimer `admin-password`, relancer le script, supprimer le volume
   `wsb_grafana_data` (`docker volume rm`, Grafana arrêté) et redémarrer.
-- **Tableaux de bord (#160)** : les JSON de `deploy/vps/grafana/dashboards/` sont rechargés en
-  60 s après l'étape 1, et ils ne sont pas modifiables dans l'interface : on modifie le JSON, puis on le
-  redéploie (`tests/test_grafana_dashboards.py` le valide). « Séries » compare les
-  observations de la station et les prévisions par fournisseur et tranche d'horizon, tout en
-  UTC. La période avant mise en service apparaît en gris et ne compte dans aucun score. Les
-  relevés portant un flag QC d'exclusion posé à la normalisation apparaissent en orange ; ceux
-  exclus par les contrôles QC ultérieurs ne sont pas visibles par le schéma `grafana`. La
-  complétude attend une vue `grafana.completude` (autre story) ; les métriques avec IC attendent #143.
+- **Tableaux de bord (#160)** : JSON de `deploy/vps/grafana/dashboards/`, non modifiables dans
+  l'interface ; modifier le JSON (validé par `tests/test_grafana_dashboards.py`) et redéployer.
+  « Séries » : observations vs prévisions par source et tranche d'horizon, en UTC ; gris = avant
+  mise en service, orange = flag QC de normalisation (pas les `qc_events`). Limites : choisir
+  le lieu de la station (non lié), cumuls appariés sur `valid_time` seul.
 
 # Station via Weather Underground (#151)
 
