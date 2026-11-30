@@ -61,6 +61,11 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   puis `docker compose … restart grafana`. Admin : changer le mot de passe dans l'interface ne
   suffit pas ; supprimer `admin-password`, relancer le script, supprimer le volume
   `wsb_grafana_data` (`docker volume rm`, Grafana arrêté) et redémarrer.
+- **Tableaux de bord (#160)** : JSON de `deploy/vps/grafana/dashboards/`, non modifiables dans
+  l'interface ; modifier le JSON (validé par `tests/test_grafana_dashboards.py`) et redéployer.
+  « Séries » : observations vs prévisions par source et tranche d'horizon, en UTC ; gris = avant
+  mise en service, orange = flag QC de normalisation (pas les `qc_events`). Limites : choisir
+  le lieu de la station (non lié), cumuls appariés sur `valid_time` seul.
 
 # Station via Weather Underground (#151)
 
