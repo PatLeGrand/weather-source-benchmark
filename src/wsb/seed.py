@@ -7,6 +7,8 @@ l'état voulu à l'état en base et on n'écrit que la différence :
   de config/ dans git) ;
 - ligne en base absente de la config → `active = false`, jamais de DELETE (des mesures
   peuvent la référencer). Elle redevient active si elle revient dans la config.
+- planchers d'incertitude (#168) : exception, table en ajout seul ; un changement ajoute une
+  version datée au lieu de modifier la ligne.
 
 Garde-fou : l'unité, l'agrégation, la fenêtre, l'appariement et le caractère circulaire d'une
 variable déjà en base ne changent pas, car cela réinterpréterait en silence toutes les valeurs
@@ -16,6 +18,7 @@ Tout se fait dans la transaction de l'appelant, sous verrou consultatif : deux s
 concurrents s'exécutent l'un après l'autre.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -92,6 +95,52 @@ def _sync(
     if a_desactiver:
         conn.execute(update(table).where(table.c.id.in_(a_desactiver)).values(active=False))
     return Bilan(inserees, modifiees, len(a_desactiver)), ids
+
+
+def composer_plancher(capteur: float, representativite: float) -> float:
+    """Plancher d'incertitude : erreurs capteur et représentativité supposées indépendantes."""
+    return math.hypot(capteur, representativite)
+
+
+def _planchers(
+    conn: Connection, ref: Referentiel, sta_ids: dict[Cle, int], var_ids: dict[Cle, int]
+) -> Bilan:
+    """Ajoute une version de plancher par `(station, variable)` dont la valeur voulue a changé.
+
+    Table en ajout seul : jamais de mise à jour ni de suppression. La précision constructeur
+    du capteur (`capteurs.<variable>.precision`) remplace la composante capteur par défaut.
+    Une variable retirée de `planchers.yaml` garde sa dernière version.
+    """
+    t = schema.uncertainty_floors
+    # Dernière version de chaque couple : la plus récente écrase les précédentes.
+    en_base = {
+        (r.station_id, r.variable_id): r
+        for r in conn.execute(select(t).order_by(t.c.valid_from, t.c.id))
+    }
+    nouvelles = []
+    for s in ref.stations:
+        for var, p in sorted(ref.planchers.items()):
+            capteur = s.capteurs.get(var)
+            precision = capteur.precision if capteur is not None else None
+            composante = p.capteur if precision is None else precision
+            voulue: dict[str, Any] = {
+                "station_id": sta_ids[(s.id,)],
+                "variable_id": var_ids[(var,)],
+                "sensor_component": composante,
+                "sensor_source": "defaut" if precision is None else "constructeur",
+                "representativeness": p.representativite,
+                "justification": p.justification,
+            }
+            actuelle = en_base.get((voulue["station_id"], voulue["variable_id"]))
+            if actuelle is not None and all(actuelle._mapping[k] == v for k, v in voulue.items()):
+                continue
+            floor = composer_plancher(composante, p.representativite)
+            # Heure réelle d'insertion (pas celle du début de transaction) : deux seeds dans
+            # une même transaction donnent deux versions distinctes et ordonnées.
+            nouvelles.append({**voulue, "floor": floor, "valid_from": func.clock_timestamp()})
+    for ligne in nouvelles:
+        conn.execute(insert(t).values(ligne))
+    return Bilan(inserees=len(nouvelles))
 
 
 def seed(conn: Connection, ref: Referentiel) -> dict[str, Bilan]:
@@ -183,6 +232,8 @@ def seed(conn: Connection, ref: Referentiel) -> dict[str, Bilan]:
             for var, c in s.capteurs.items()
         ],
     )
+
+    bilans["uncertainty_floors"] = _planchers(conn, ref, sta_ids, var_ids)
 
     fournisseurs = ref.registre.fournisseurs
     bilans["providers"], prov_ids = _sync(

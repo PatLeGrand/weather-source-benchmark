@@ -337,14 +337,19 @@ def report(
     ] = 1000,
     graine: Annotated[int, typer.Option(help="Graine du bootstrap (reproductibilité).")] = 141,
     plancher: Annotated[
-        float,
-        typer.Option(min=0.0, help="Plancher d'incertitude de la station (unité de la variable)."),
-    ] = 0.0,
+        float | None,
+        typer.Option(
+            min=0.0,
+            help="Remplace le plancher d'incertitude lu en base (unité de la variable).",
+        ),
+    ] = None,
 ) -> None:
     """Rapport texte MAE/ME/RMSE par source et échéance, sur l'intersection des valid_time.
 
     Avec IC 95 % par bootstrap circulaire par blocs et différences appariées entre sources.
+    Le plancher d'incertitude est lu en base (#168) ; `--plancher` le remplace.
     """
+    import dataclasses
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
@@ -370,15 +375,22 @@ def report(
                 raise typer.BadParameter(str(e), param_hint="--variable") from None
             lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
             sans_date = rapport.stations_sans_mise_en_service(conn)
+            en_base = rapport.plancher_applicable(
+                conn, var_id, {li.location_id for li in lignes}, debut, fin
+            )
     finally:
         engine.dispose()
+    if plancher is not None:
+        valeur, origine = plancher, "option --plancher"
+    else:
+        valeur, origine = (en_base or 0.0), "lu en base"
     incertitude = (
-        rapport.construire_incertitude(
-            lignes, replicats=replicats, graine=graine, plancher=plancher
-        )
+        rapport.construire_incertitude(lignes, replicats=replicats, graine=graine, plancher=valeur)
         if replicats > 0
         else None
     )
+    if incertitude is not None:
+        incertitude = dataclasses.replace(incertitude, origine_plancher=origine)
     typer.echo(
         rapport.formater(
             rapport.construire_rapport(lignes), code, debut, fin, incertitude, sans_date

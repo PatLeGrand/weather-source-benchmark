@@ -98,12 +98,21 @@ cellule, et la différence **appariée** entre deux sources sur leurs `valid_tim
 - Moins de 200 paires ou de 3 blocs : `insufficient_data`, aucun IC.
 - Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
 
-`wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
-Le plancher n'est pas encore en base : il est passé à la main. Les IC par cellule et par strate
+`wsb report` affiche ces IC (`--replicats`, `--graine` ; `--replicats 0` = sans IC). Il lit le
+plancher en base ; `--plancher` le remplace. Les IC par cellule et par strate
 sont stockés dans `metric_aggregates` (#143) ; les différences entre sources ne le sont pas.
 Chaque paire est aussi testée par **Diebold–Mariano** (#142) : variance HAC de Newey–West,
 troncature = max(échéance haute de la tranche, 24 h, règle de Newey–West, bande d'Andrews),
 correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont ajustées par
 **Benjamini–Hochberg** sur les paires de chaque tranche. Verdict : un gagnant seulement si l'IC
 du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
+
+## Plancher d'incertitude (#168)
+`uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,
+`racine(capteur² + représentativité²)` dans l'unité canonique. Valeurs par défaut et
+justifications dans `config/planchers.yaml` ; la précision constructeur de la station
+(`capteurs.<variable>.precision`) remplace la composante capteur. `wsb seed` ajoute une version
+datée (`valid_from`, UTC) quand une valeur change, sans jamais modifier l'ancienne. Sur une
+période qui couvre plusieurs versions, le rapport prend la plus grande ; la première vaut aussi
+pour le passé. Pas de plancher pour la pluie (scores catégoriels).
 

@@ -3,7 +3,8 @@
 - `variables.yaml` (#29) : variables canoniques ;
 - `providers.yaml` (#28) : fournisseurs, modèles et sources, via `wsb.registry` ;
 - `zones.yaml` : zones géographiques ;
-- `stations/<id>.yaml` (#23) : une station, son emplacement et ses capteurs.
+- `stations/<id>.yaml` (#23) : une station, son emplacement et ses capteurs ;
+- `planchers.yaml` (#168) : composantes du plancher d'incertitude par variable.
 
 Une station a un seul emplacement, qui porte son identifiant (location `code` = station `id`).
 Les fichiers zones et stations sont optionnels : leur absence donne un référentiel sans zone ni
@@ -11,7 +12,7 @@ station.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
@@ -134,12 +135,26 @@ class Station(_Strict):
         return v
 
 
+class PlancherVariable(_Strict):
+    """Composantes du plancher d'incertitude d'une variable, dans son unité canonique."""
+
+    capteur: Annotated[float, Field(ge=0, allow_inf_nan=False)]  # défaut sans précision connue
+    representativite: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    justification: Annotated[str, Field(min_length=1)]
+
+
+class _FichierPlanchers(_Strict):
+    version: Literal[1]
+    planchers: dict[Slug, PlancherVariable] = Field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Referentiel:
     variables: list[VariableCanonique]
     registre: Registre
     zones: dict[str, Zone]
     stations: list[Station]
+    planchers: dict[str, PlancherVariable] = field(default_factory=dict)
 
 
 def _valider[M: BaseModel](path: Path, model: type[M]) -> M:
@@ -176,6 +191,19 @@ def load_referentiel(config_dir: Path = CONFIG_DIR) -> Referentiel:
             raise ValueError(f"{path} : capteurs de variables inconnues {inconnues}")
         stations.append(st)
 
+    planchers: dict[str, PlancherVariable] = {}
+    planchers_path = config_dir / "planchers.yaml"
+    if planchers_path.exists():
+        fp = _valider(planchers_path, _FichierPlanchers)
+        inconnues = sorted(set(fp.planchers) - set(codes))
+        if inconnues:
+            raise ValueError(f"{planchers_path} : variables inconnues {inconnues}")
+        planchers = dict(fp.planchers)
+
     return Referentiel(
-        variables=list(fv.variables), registre=registre, zones=zones, stations=stations
+        variables=list(fv.variables),
+        registre=registre,
+        zones=zones,
+        stations=stations,
+        planchers=planchers,
     )
