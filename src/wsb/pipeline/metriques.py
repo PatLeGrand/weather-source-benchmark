@@ -270,6 +270,15 @@ def _regime(
     return {(int(r.station_id), r.valid_time): float(r.value) for r in lignes}
 
 
+Regimes = tuple[dict[tuple[int, datetime], float], dict[tuple[int, datetime], float]]
+
+
+def lire_regimes(conn: Connection, debut: datetime, fin: datetime) -> Regimes:
+    """Pluie et vent mesurés sur `[debut, fin]`, lus une fois pour toutes les sources."""
+    pluie = _regime(conn, VARIABLE_PRECIPITATION, debut, fin)
+    return pluie, _regime(conn, VARIABLE_VENT, debut, fin)
+
+
 def _verifier_periode(period_start: datetime | None, period_end: datetime | None) -> None:
     if (period_start is not None and period_start.tzinfo is None) or (
         period_end is not None and period_end.tzinfo is None
@@ -336,6 +345,7 @@ def agreger_periode(
     graine: int = bs.GRAINE,
     provider_model_id: int | None = None,
     variable_id: int | None = None,
+    regimes: Regimes | None = None,
 ) -> list[AgregatCellule]:
     """Calcule les agrégats par `(provider, model, variable, lead_bin, période[, strate])`.
 
@@ -343,6 +353,8 @@ def agreger_periode(
     le maximum de `valid_time` parmi les paires retenues. `stratifier` ajoute les strates heure,
     saison et régime à la strate `toutes` ; `replicats > 0` calcule les IC bootstrap.
     `provider_model_id` / `variable_id` restreignent le calcul à une source et une variable.
+    `regimes` : pluie et vent déjà lus (`lire_regimes`) sur une période couvrant celle-ci ;
+    sinon ils sont lus ici.
     """
     _verifier_periode(period_start, period_end)
     if 0 < replicats < bs.REPLICATS_MIN:
@@ -387,8 +399,7 @@ def agreger_periode(
         requete = requete.join(
             observations, observations.c.id == pairs.c.observation_id
         ).add_columns(observations.c.station_id)
-        pluie = _regime(conn, VARIABLE_PRECIPITATION, debut, fin)
-        vent = _regime(conn, VARIABLE_VENT, debut, fin)
+        pluie, vent = regimes if regimes is not None else lire_regimes(conn, debut, fin)
 
     # Une source, une variable et une tranche d'échéance à la fois : la mémoire reste bornée par
     # ce morceau. Les lignes lues sont aussitôt rangées dans des tableaux compacts.
@@ -482,6 +493,7 @@ def calculer_et_stocker(
     graine: int = bs.GRAINE,
     provider_model_id: int | None = None,
     variable_id: int | None = None,
+    regimes: Regimes | None = None,
 ) -> BilanMetriques:
     """Calcule et stocke les métriques dans `metric_aggregates` ; l'appelant committe.
 
@@ -509,6 +521,7 @@ def calculer_et_stocker(
         graine=graine,
         provider_model_id=provider_model_id,
         variable_id=variable_id,
+        regimes=regimes,
     )
     conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("wsb-metriques"))))
 
@@ -664,6 +677,11 @@ def calculer_fenetre(
         debut = min(b[2] for b in blocs)
     if debut is None and not existants:
         return BilanMetriques(0, 0, 0, 0)
+    # Régimes lus une fois par fenêtre, pas une fois par source et variable.
+    regimes: Regimes = ({}, {})
+    if debut is not None:
+        with ouvrir() as conn:
+            regimes = lire_regimes(conn, debut, fin)
     bilan = BilanMetriques(0, 0, 0, 0)
     for pmid, vid in sorted({(b[0], b[1]) for b in blocs} | {(e[0], e[1]) for e in existants}):
         with ouvrir() as conn:
@@ -677,5 +695,6 @@ def calculer_fenetre(
                 graine=graine,
                 provider_model_id=pmid,
                 variable_id=vid,
+                regimes=regimes,
             )
     return bilan

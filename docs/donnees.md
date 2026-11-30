@@ -85,6 +85,9 @@ fenetre, period_start, period_end, strate_type, strate)` : `n`, `me`, `mae`, `rm
 - `statut = ok` seulement avec IC. Sous 200 paires ou 3 blocs : `insufficient_data`, sans IC.
   La vue `grafana.metriques` n'expose les scores que pour `ok`. Pas de conclusion saisonnière
   sous un an de données.
+- Chaque score porte sur les paires de sa source, pas sur l'intersection des `valid_time` :
+  la vue décrit une source, elle ne classe pas (classement : `wsb report`). Précipitations
+  exclues de la vue : voir les scores catégoriels (`wsb precip`).
 
 ## Intervalles de confiance (#141)
 `wsb.pipeline.bootstrap` (`bootstrap-cbb-1`) donne l'IC 95 % du biais, du MAE et du RMSE d'une

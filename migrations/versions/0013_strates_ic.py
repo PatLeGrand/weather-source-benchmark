@@ -54,8 +54,11 @@ CK_CI = " AND ".join(
 )
 
 # Scores lisibles par Grafana (#160). Métriques et IC seulement quand `statut = 'ok'` : aucune
-# valeur sans IC n'est exposée, donc aucun classement possible sans IC. Version d'algorithme
-# figée ici : une nouvelle version passera par une migration qui remplace la vue.
+# valeur sans IC n'est exposée. Vue descriptive, source par source : chaque score porte sur les
+# paires de sa propre source, pas sur l'intersection des `valid_time` ; elle ne sert pas à
+# classer les sources (différence appariée et Diebold-Mariano, `wsb report`). Précipitations
+# exclues : MAE/RMSE seuls y sont trompeurs, voir les scores catégoriels (`wsb precip`).
+# Version d'algorithme figée ici : une nouvelle version passera par une migration.
 VUE_METRIQUES = """
     SELECT p.code AS fournisseur, pm.code AS modele, p.code || '/' || pm.code AS source,
            v.code AS variable, v.unit, ma.lead_bin, ma.fenetre, ma.period_start, ma.period_end,
@@ -71,7 +74,7 @@ VUE_METRIQUES = """
     JOIN public.provider_models pm ON pm.id = ma.provider_model_id
     JOIN public.providers p ON p.id = pm.provider_id
     JOIN public.variables v ON v.id = ma.variable_id
-    WHERE ma.algorithm_version = 'metriques-2'
+    WHERE ma.algorithm_version = 'metriques-2' AND v.code <> 'precipitation_1h'
 """
 
 

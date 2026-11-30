@@ -545,6 +545,15 @@ def test_strates_valeurs_reference_et_ic(conn: Connection, jeu_strates: str) -> 
     assert vue[("heure", "00-03")]["mae"] is None
     assert vue[("heure", "00-03")]["n"] == 60
 
+    # Précipitations jamais exposées par la vue, même avec IC (MAE/RMSE seuls trompeurs).
+    pluie = dict(toutes._mapping)
+    pluie["variable_id"] = conn.execute(
+        select(s.variables.c.id).where(s.variables.c.code == "precipitation_1h")
+    ).scalar_one()
+    conn.execute(insert(s.metric_aggregates).values(**pluie))
+    variables_vue = conn.execute(text("SELECT DISTINCT variable FROM grafana.metriques")).scalars()
+    assert set(variables_vue) == {"temperature_2m"}
+
 
 @pytest.mark.db
 def test_fenetre_jour_sans_strate_ni_ic(conn: Connection, jeu_strates: str) -> None:
@@ -614,6 +623,21 @@ def test_cumul_purge_strate_obsolete_et_ancien_debut(
     assert second.supprimees == 13  # anciennes lignes au début D0, `vent/fort` compris
     assert {r.period_start for r in lignes} == {D0 + H}
     assert ("vent", "fort") not in {(r.strate_type, r.strate) for r in lignes}
+
+
+@pytest.mark.db
+def test_cumul_purge_quand_plus_aucune_paire(
+    conn: Connection, ids_metriques: dict[str, Any], jeu_strates: str
+) -> None:
+    ouvrir = lambda: nullcontext(conn)  # noqa: E731
+    fin = D0 + timedelta(days=JOURS) - timedelta(microseconds=1)
+    assert calculer_fenetre(ouvrir, "cumul", fin, replicats=200).inserees == 13
+    # Toute la température exclue : plus aucune paire, aucun début de cumul, régimes vides.
+    _exclure(conn, ids_metriques, "temperature_2m", D0, JOURS * 24)
+    apparier(conn)
+    bilan = calculer_fenetre(ouvrir, "cumul", fin, replicats=200)
+    assert (bilan.cellules, bilan.supprimees) == (0, 13)
+    assert conn.execute(select(s.metric_aggregates)).all() == []
 
 
 @pytest.mark.db
