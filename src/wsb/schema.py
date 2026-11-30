@@ -422,8 +422,19 @@ pairs = Table(
 )
 
 # Agrégats de métriques (#61) : recalculables depuis `pairs`, versionnés par `algorithm_version`.
-# Sans intervalle de confiance en Phase 1 : les colonnes `ci_low` et `ci_high` restent NULL
-# et aucune conclusion de classement ne peut en être tirée.
+# Fenêtre et strate (#143) : `jour` = une journée UTC, sans IC (`sans_ic`) ; `30j`, `90j` et
+# `cumul` = fenêtres glissantes stratifiées avec IC 95 % bootstrap. Un score n'est exploitable
+# que si `statut = 'ok'` (IC présents) ; sous l'effectif minimal : `insufficient_data`.
+FENETRES = ("jour", "30j", "90j", "cumul")
+STRATE_TYPES = ("toutes", "heure", "saison", "precipitation", "vent")
+STATUTS_METRIQUES = ("ok", "insufficient_data", "sans_ic")
+IC_METRIQUES = ("me", "mae", "rmse")
+
+
+def _dans(colonne: str, valeurs: tuple[str, ...]) -> str:
+    return f"{colonne} IN (" + ", ".join(f"'{v}'" for v in valeurs) + ")"
+
+
 metric_aggregates = Table(
     "metric_aggregates",
     metadata,
@@ -431,30 +442,42 @@ metric_aggregates = Table(
     Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), primary_key=True),
     Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
     Column("lead_bin", Text, primary_key=True),
+    Column("fenetre", Text, primary_key=True),
     Column("period_start", DateTime(timezone=True), primary_key=True),
     Column("period_end", DateTime(timezone=True), primary_key=True),
+    Column("strate_type", Text, primary_key=True),
+    Column("strate", Text, primary_key=True),
     Column("n", Integer, nullable=False),
     Column("me", Double, nullable=False),
     Column("mae", Double, nullable=False),
     Column("rmse", Double, nullable=False),
     Column("sigma", Double, nullable=False),
     Column("mae_debiaisee", Double, nullable=False),
-    Column("ci_low", Double),
-    Column("ci_high", Double),
-    CheckConstraint(
-        "lead_bin IN (" + ", ".join(f"'{b}'" for b in LEAD_BINS) + ")", name="lead_bin"
-    ),
+    Column("statut", Text, nullable=False),
+    *(Column(f"{m}_ci_{borne}", Double) for m in IC_METRIQUES for borne in ("low", "high")),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES), name="fenetre"),
+    CheckConstraint(_dans("strate_type", STRATE_TYPES), name="strate_type"),
+    CheckConstraint("(strate_type = 'toutes') = (strate = 'toutes')", name="strate"),
+    CheckConstraint(_dans("statut", STATUTS_METRIQUES), name="statut"),
     CheckConstraint("period_start <= period_end", name="period"),
     CheckConstraint("n > 0", name="n"),
     CheckConstraint(
         "mae >= 0 AND rmse >= 0 AND sigma >= 0 AND mae_debiaisee >= 0",
         name="non_negative",
     ),
+    # IC présents si et seulement si `ok` ; bornes ordonnées.
     CheckConstraint(
-        "(ci_low IS NULL) = (ci_high IS NULL) AND (ci_low IS NULL OR ci_low <= ci_high)",
+        " AND ".join(
+            f"((statut = 'ok') = ({m}_ci_low IS NOT NULL AND {m}_ci_high IS NOT NULL))"
+            f" AND ({m}_ci_low IS NULL) = ({m}_ci_high IS NULL)"
+            f" AND ({m}_ci_low IS NULL OR {m}_ci_low <= {m}_ci_high)"
+            for m in IC_METRIQUES
+        ),
         name="ci",
     ),
     Index(None, "variable_id", "period_start", "period_end"),
+    Index(None, "fenetre", "period_end"),  # dernière fenêtre calculée (Grafana)
 )
 
 # Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :

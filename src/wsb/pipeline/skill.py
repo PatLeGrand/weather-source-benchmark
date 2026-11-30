@@ -118,7 +118,7 @@ def charger_persistance(
             observations.c.variable_id == cible.c.variable_id,
             observations.c.valid_time < forecast_runs.c.issued_at,
             observations.c.valid_time >= forecast_runs.c.issued_at - AGE_MAX,
-            appariement._qc_ok(),
+            appariement.qc_valide(),
             appariement.en_service(),
         )
         .order_by(observations.c.valid_time.desc())

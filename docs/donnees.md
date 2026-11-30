@@ -68,13 +68,26 @@ seule colonne mise à jour. Relancer ne crée aucun doublon ; après avoir rense
 relancer `wsb pair`, puis les métriques sur toute la période concernée (le job quotidien ne
 recalcule que les derniers jours).
 
-## Métriques MVP (#61)
-Le module `wsb.pipeline.metriques` (`algorithm_version = "metriques-1"`) agrège les paires
+## Métriques (#61, #143)
+Le module `wsb.pipeline.metriques` (`algorithm_version = "metriques-2"`) agrège les paires
 QC-valides (`qc_ok = true`, hors snapshots sans `lead_bin`) dans la table dérivée
-`metric_aggregates` (migration `0007`) par `(provider_model_id, variable_id, lead_bin,
-period_start, period_end)` : `n`, `me`, `mae`, `rmse`, `sigma` (`ddof=0`) et `mae_debiaisee`.
-Les colonnes `ci_low` et `ci_high` sont prévues mais restent NULL en Phase 1 : aucune conclusion
-de classement n'est tirée sans intervalle de confiance.
+`metric_aggregates` (migrations `0007`, `0013`) par `(provider_model_id, variable_id, lead_bin,
+fenetre, period_start, period_end, strate_type, strate)` : `n`, `me`, `mae`, `rmse`, `sigma`
+(`ddof=0`), `mae_debiaisee`, `statut` et l'IC 95 % de `me`, `mae` et `rmse`.
+- `fenetre = jour` : une journée UTC, strate `toutes`, sans IC (`statut = sans_ic`).
+- `30j`, `90j`, `cumul` (depuis la première paire exploitable) : calculées chaque jour jusqu'à
+  J-1, stratifiées, avec IC bootstrap (ci-dessous). L'historique des fenêtres est conservé.
+- Strates, en UTC : `heure` (tranches de 3 h, `00-03` … `21-24`), `saison` (`DJF`, `MAM`, `JJA`,
+  `SON`), `precipitation` (`precipitant` si la station mesure ≥ 0,2 mm sur l'heure, sinon
+  `sec`), `vent` (`fort` si le vent moyen mesuré ≥ 5,5 m/s, Beaufort 4, sinon `faible`). Le
+  régime vient de l'observation QC-valide de la même station et heure ; sans elle, la paire
+  n'entre dans aucune strate de ce régime.
+- `statut = ok` seulement avec IC. Sous 200 paires ou 3 blocs : `insufficient_data`, sans IC.
+  La vue `grafana.metriques` n'expose les scores que pour `ok`. Pas de conclusion saisonnière
+  sous un an de données.
+- Chaque score porte sur les paires de sa source, pas sur l'intersection des `valid_time` :
+  la vue décrit une source, elle ne classe pas (classement : `wsb report`). Précipitations
+  exclues de la vue : voir les scores catégoriels (`wsb precip`).
 
 ## Intervalles de confiance (#141)
 `wsb.pipeline.bootstrap` (`bootstrap-cbb-1`) donne l'IC 95 % du biais, du MAE et du RMSE d'une
@@ -86,8 +99,8 @@ cellule, et la différence **appariée** entre deux sources sur leurs `valid_tim
 - Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
 
 `wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
-Le plancher n'est pas encore en base : il est passé à la main. Les IC ne sont pas stockés : il
-faudra une migration (0012) qui ajoute des colonnes à `metric_aggregates`.
+Le plancher n'est pas encore en base : il est passé à la main. Les IC par cellule et par strate
+sont stockés dans `metric_aggregates` (#143) ; les différences entre sources ne le sont pas.
 Chaque paire est aussi testée par **Diebold–Mariano** (#142) : variance HAC de Newey–West,
 troncature = max(échéance haute de la tranche, 24 h, règle de Newey–West, bande d'Andrews),
 correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont ajustées par
