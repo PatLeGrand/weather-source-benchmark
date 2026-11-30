@@ -1,8 +1,8 @@
 # Plateforme de comparaison et sélection de sources météorologiques
-## Document d'architecture — v0.1 (proposition, à valider)
+## Document d'architecture — v1.0 (validée)
 
-> Statut : **proposition**. Aucune ligne de code n'a été écrite. Ce document doit être
-> validé (ou amendé) avant implémentation.
+> Statut : **v1.0 validée le 2026-11-11 (UTC) par Patrick et Zohra**.
+> Le développement est en cours ; la sortie MVP reste à démontrer.
 
 ---
 
@@ -570,12 +570,17 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 - `raw_payloads` — id, source, fetched_at, url, http_status, sha256, chemin du blob gzip
 
 **Données normalisées**
-- `observations` — station_id, variable_id, valid_time (UTC), value, qc_flags, payload_id
-- `forecast_runs` — id, provider_id, model_id, location_id, issued_at, fetched_at, payload_id
+- `observations` — station_id, variable_id, valid_time (UTC), value, window_start/end,
+  qc_flags initiaux, payload_id
+- `forecast_runs` — id, provider_model_id (source du registre, jointure vers fournisseur et
+  modèle), location_id, issued_at nullable, fetched_at, payload_id initial
 - `forecasts` — run_id, variable_id, valid_time, lead_time_hours, value, window_start,
-  window_end, [probabilité si applicable]
+  window_end, payload_id, [probabilité si applicable]
   *(clé unique : provider, model, location, issued_at, valid_time, variable)*
 - `observations_external` — mêmes champs, pour les stations officielles voisines
+- `payload_normalisations` (#137, ajout seul) — payload_id, version_normaliseur, traite_le,
+  resultat (succes/echec), nb_runs, nb_previsions, motif : un payload journalisé pour la
+  version courante n'est plus re-parsé (sauf `--retraiter`) ; `raw_payloads` reste intact
 
 **Données dérivées (recalculables)**
 - `pairs` — forecast_id, observation_id, variable, lead_time_hours, error, abs_error,
@@ -592,9 +597,32 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 **Principes transverses :**
 1. Tout en **UTC**, sans exception.
 2. `raw_payloads`, `observations`, `forecasts` sont **append-only**. Jamais d'UPDATE.
+   Mécanisme (#39) : trigger `ajout_seul()` sur UPDATE/DELETE/TRUNCATE, et rôle `wsb_app`
+   limité à SELECT + INSERT ; les tables normalisées (#40) réutilisent les deux.
+   Implémentation #40 : `forecast_runs`, `qc_events` et `provider_incidents` sont aussi en
+   ajout seul. Le QC ultérieur ajoute des événements sans réécrire les flags initiaux.
+   Sans heure d'émission publiée, on garde un snapshot (`fetched_at`) et une échéance NULL.
+   Détails et contraintes : `docs/donnees.md`. Le rejeu #59 devra respecter ces protections.
 3. Les tables dérivées sont **entièrement recalculables** et versionnées par
    `algorithm_version` — indispensable pour comparer d'anciennes décisions.
 4. Les données QC-rejetées ne sont **pas supprimées** : elles sont exclues par filtre.
+5. **Aucun secret dans l'archive** (#82) — seule exception au brut intégral, la même pour la
+   station (`PASSWORD`, §13.3) et pour tous les fournisseurs :
+   - le paramètre d'authentification est déclaré par fournisseur (`providers.yaml`,
+     `cle.parametre`) et remplacé par `***`, **par nom exact**, avant hash, archivage et logs
+     (`ProviderAdapter._get`) ; le `sha256` porte sur l'URL masquée, donc reste stable ;
+   - appels portant une clé : HTTPS obligatoire, redirections jamais suivies ; les logs
+     `httpx`/`httpcore` sous WARNING sont coupés (ils contiennent l'URL réelle) ;
+   - garde à l'écriture : l'archive (#39, `wsb.archive.archiver_payload`) appelle
+     `check_archivable` avant tout INSERT et toute écriture de blob ; elle
+     refuse un paramètre d'auth non masqué (nom comparé sans casse, séparateurs `&` et `;`,
+     y compris dans le chemin), une URL HTTP, avec identifiants (même vides) ou fragment,
+     et toute clé de l'environnement retrouvée dans l'URL ou le corps ;
+   - limites : la recherche de la clé ne marche que si l'archiveur a les variables de clé
+     dans son environnement ; elle couvre, sans casse, la clé brute, encodée URL (`%xx`
+     de toute casse) et échappée JSON, pas une clé transformée autrement (base64…) ; une
+     réponse qui contient la clé n'est pas archivée (perte assumée plutôt que fuite) ; une
+     clé bordée d'espaces dans `env` est refusée à l'appel.
 
 ## 11.4 Ordre de grandeur du volume
 
@@ -728,6 +756,10 @@ Conséquence : le plancher d'incertitude en température est d'**au moins ~1 °C
 d'écarts entre fournisseurs seront « ex æquo » (§12.4). Un second capteur de température
 dans un abri ventilé (§9.4) reste fortement recommandé.
 
+**Topologie cible :** le Raspberry Pi assure uniquement la collecte station, son tampon
+et sa transmission au VPS. Le VPS héberge PostgreSQL, l’archive brute, la collecte
+des prévisions, le pipeline et l’API prévue ; aucun pipeline analytique sur le Pi.
+
 ### Collecte : interception de l'envoi Weather Underground (décision)
 
 La console envoie ses mesures en HTTP GET selon le protocole PWS de Weather Underground
@@ -821,18 +853,19 @@ quitter la conversation.
 
 # 16. Roadmap
 
-## Phase 0 — Cadrage (1–2 semaines) — *aucun code de pipeline*
+## Phase 0 — Cadrage (1–2 semaines, jalon historique)
 - ~~Choix et commande de la station~~ — fait : VEVOR YT60234 installée (§13.3).
 - ~~Vérifier l'interception de l'envoi WU~~ — fait le 2026-10-21 (§13.3).
 - Saisir les métadonnées de la station (§8.1).
-- Étude de 6–8 fournisseurs : variables, échéances, quotas, coûts, **conditions
-  d'utilisation**, modèle sous-jacent. Sélection de 3–4 pour le MVP.
+- Quatre fournisseurs retenus : **Open-Meteo (multi-modèles), OpenWeatherMap,
+  WeatherAPI et Environnement Canada (GeoMet)** ; registre dans `config/providers.yaml`.
 - Validation de ce document.
 - **Livrable** : registre des fournisseurs + schéma de données figé.
 
 ## Phase 1 — MVP : *acquérir avant tout* (semaines 2–6) — la phase la plus importante
 - Schéma Postgres + migrations.
-- Collecteur station + 3 adaptateurs fournisseurs.
+- Collecteur station sur Pi + adaptateurs des quatre fournisseurs sur VPS.
+- PostgreSQL, archive et pipeline sur VPS ; API prévue sur VPS.
 - Archive brute + normalisation + QC de base.
 - Ordonnancement + monitoring de complétude + **sauvegardes**.
 - Moteur d'appariement.

@@ -1,0 +1,24 @@
+[Unit]
+Description=WSB Pi shipper
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=wsb
+Group=wsb
+WorkingDirectory=/opt/wsb
+Environment=TZ=UTC
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/wsb/pi.env
+StateDirectory=wsb
+ExecStart=/opt/wsb/.venv/bin/wsb station-sender --tampon /var/lib/wsb/tampon.db
+Restart=always
+RestartSec=2s
+StandardOutput=journal
+StandardError=journal
+
+
+[Install]
+WantedBy=multi-user.target

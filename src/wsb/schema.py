@@ -1,0 +1,539 @@
+"""Schéma PostgreSQL (SQLAlchemy Core). Les migrations Alembic en sont la trace figée.
+
+Référentiel (#38) : tables lentes, chargées depuis `config/` par `wsb seed`. Une ligne qui
+disparaît de la config n'est jamais supprimée (des mesures peuvent la référencer) : elle passe
+à `active = false`. Chaque table a un `code` stable (clé du YAML) et un `id` technique.
+"""
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    Double,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    MetaData,
+    SmallInteger,
+    Table,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.sql.schema import SchemaItem
+
+# Noms de contraintes déterministes : la migration et le modèle restent comparables.
+metadata = MetaData(
+    naming_convention={
+        "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+        "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        "pk": "pk_%(table_name)s",
+    }
+)
+
+# Vocabulaire repris tel quel des YAML (pas de traduction, source unique de vérité).
+AGGREGATION_TYPES = ("instant", "mean", "max", "sum")
+APPARIEMENTS = ("valid_time", "fenetre")
+ZONE_TYPES = ("ville", "bassin", "region")
+ABRIS = ("ventile", "non_ventile", "aucun")
+DROITS = ("autorisee", "limitee", "interdite", "non_documente")
+SOURCES_HEURE_RUN = ("reponse", "meta_json", "parametre_requete", "aucune")
+
+_SLUG = "[a-z0-9]+([-_][a-z0-9]+)*"
+# Source d'un payload brut : « fournisseur/modèle » ou « station:<id> ».
+SOURCE_RE = f"^({_SLUG}/{_SLUG}|station:{_SLUG})$"
+
+
+def _in(col: str, values: tuple[str, ...]) -> str:
+    return f"{col} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _id() -> Column[int]:
+    return Column("id", SmallInteger, Identity(always=True), primary_key=True)
+
+
+def _code() -> Column[str]:
+    return Column("code", Text, nullable=False, unique=True)
+
+
+def _active() -> Column[bool]:
+    return Column("active", Boolean, nullable=False, server_default=true())
+
+
+variables = Table(
+    "variables",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("unit", Text, nullable=False),
+    Column("aggregation_type", Text, nullable=False),
+    Column("window_minutes", Integer),
+    Column("pairing", Text, nullable=False),
+    Column("circular", Boolean, nullable=False, server_default=false()),
+    Column("valid_min", Double, nullable=False),
+    Column("valid_max", Double, nullable=False),
+    _active(),
+    CheckConstraint(_in("aggregation_type", AGGREGATION_TYPES), name="aggregation_type"),
+    CheckConstraint(_in("pairing", APPARIEMENTS), name="pairing"),
+    CheckConstraint("window_minutes > 0", name="window_minutes"),
+    CheckConstraint("valid_min < valid_max", name="valid_range"),
+)
+
+zones = Table(
+    "zones",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    # none_as_null : None devient SQL NULL, pas le JSON `null`.
+    Column("perimeter", JSONB(none_as_null=True)),  # GeoJSON, non exploité au MVP
+    _active(),
+    CheckConstraint(_in("kind", ZONE_TYPES), name="kind"),
+)
+
+locations = Table(
+    "locations",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("lat", Double, nullable=False),
+    Column("lon", Double, nullable=False),
+    Column("elevation_m", Double),
+    Column("zone_id", SmallInteger, ForeignKey("zones.id"), nullable=False),
+    _active(),
+    CheckConstraint("lat BETWEEN -90 AND 90", name="lat"),
+    CheckConstraint("lon BETWEEN -180 AND 180", name="lon"),
+)
+
+stations = Table(
+    "stations",
+    metadata,
+    _id(),
+    _code(),
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), nullable=False),
+    Column("brand", Text, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("wmo_site_class", SmallInteger),
+    Column("commissioned_on", Date),  # date UTC
+    Column("console_timezone", Text),  # IANA ; sert à la remise à zéro de la pluie (#29)
+    Column("ntp_server", Text),
+    Column("siting_notes", Text),
+    _active(),
+    CheckConstraint("wmo_site_class BETWEEN 1 AND 5", name="wmo_site_class"),
+)
+
+sensors = Table(
+    "sensors",
+    metadata,
+    _id(),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    # Précision constructeur, dans l'unité canonique de la variable (base de uncertainty_floor).
+    Column("accuracy", Double),
+    Column("height_m", Double),
+    Column("shelter", Text),
+    Column("note", Text),
+    _active(),
+    UniqueConstraint("station_id", "variable_id"),
+    CheckConstraint("accuracy > 0", name="accuracy"),
+    CheckConstraint("height_m >= 0", name="height_m"),
+    CheckConstraint(_in("shelter", ABRIS), name="shelter"),
+)
+
+providers = Table(
+    "providers",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("base_url", Text, nullable=False),
+    # Nom de la variable d'environnement de la clé, jamais sa valeur.
+    Column("api_key_env", Text),
+    Column("api_key_param", Text),
+    Column("licence_name", Text, nullable=False),
+    Column("licence_url", Text, nullable=False),
+    Column("attribution", Text, nullable=False),
+    Column("storage_right", Text, nullable=False),
+    Column("redistribution_right", Text, nullable=False),
+    Column("run_time_source", Text, nullable=False),
+    Column("quota", JSONB, nullable=False),
+    Column("fiche", Text, nullable=False),
+    _active(),
+    CheckConstraint("(api_key_env IS NULL) = (api_key_param IS NULL)", name="api_key"),
+    CheckConstraint(_in("storage_right", DROITS), name="storage_right"),
+    CheckConstraint(_in("redistribution_right", DROITS), name="redistribution_right"),
+    CheckConstraint(_in("run_time_source", SOURCES_HEURE_RUN), name="run_time_source"),
+)
+
+# Modèle numérique sous-jacent (`modele_sous_jacent`) : deux fournisseurs qui servent le même
+# modèle ne sont pas des sources indépendantes (architecture §1.2-B).
+models = Table(
+    "models",
+    metadata,
+    _id(),
+    _code(),
+    _active(),
+)
+
+# Une source comparée « fournisseur/modèle » du registre (config/providers.yaml).
+provider_models = Table(
+    "provider_models",
+    metadata,
+    _id(),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("code", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("model_id", SmallInteger, ForeignKey("models.id")),  # NULL = inconnu
+    Column("runs_utc", ARRAY(SmallInteger)),  # NULL = pas de run publié
+    Column("max_lead_h", Integer, nullable=False),
+    Column("snapshot_every_h", Integer, nullable=False),
+    _active(),
+    UniqueConstraint("provider_id", "code"),
+    CheckConstraint("max_lead_h > 0", name="max_lead_h"),
+    CheckConstraint("snapshot_every_h > 0", name="snapshot_every_h"),
+)
+
+
+# Archive brute (#39) : append-only. Un trigger refuse UPDATE, DELETE et TRUNCATE, et le rôle
+# applicatif `wsb_app` n'a que SELECT et INSERT (migration 0002). Le corps est dans un blob
+# gzip sous WSB_RAW_DIR, à `blob_path` ; la table en garde les métadonnées.
+raw_payloads = Table(
+    "raw_payloads",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("sha256", Text, nullable=False, unique=True),
+    Column("hash_version", SmallInteger, nullable=False),
+    # « fournisseur/modèle » du registre, ou « station:<id> ».
+    Column("source", Text, nullable=False),
+    Column("location", Text),  # code de location (fournisseurs) ; NULL pour la station
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    Column("ingested_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("url", Text, nullable=False),  # clé masquée
+    Column("http_status", SmallInteger, nullable=False),
+    Column("body_bytes", Integer, nullable=False),
+    # sha256 du corps brut (non compressé) : intégrité du blob. Différent de `sha256`, qui
+    # identifie le contenu pour le dédoublonnage selon les règles de chaque producteur.
+    Column("body_sha256", Text, nullable=False),
+    Column("blob_path", Text, nullable=False, unique=True),
+    # Non NULL : archivé mais ignoré par la normalisation (docs/collecte.md).
+    Column("quarantine_reason", Text),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
+    CheckConstraint("body_sha256 ~ '^[0-9a-f]{64}$'", name="body_sha256"),
+    CheckConstraint("hash_version > 0", name="hash_version"),
+    CheckConstraint(f"source ~ '{SOURCE_RE}'", name="source"),
+    CheckConstraint("http_status BETWEEN 100 AND 599", name="http_status"),
+    CheckConstraint("body_bytes >= 0", name="body_bytes"),
+    Index(None, "source", "fetched_at"),
+)
+
+
+# Données normalisées (#40). Les cinq tables sont en ajout seul (migration 0004).
+# Les flags initiaux restent sur l'observation ; les contrôles ultérieurs ajoutent des
+# qc_events, sans modifier la mesure. Les fenêtres sont étiquetées par leur fin UTC.
+def _mesure() -> list[SchemaItem]:
+    return [
+        Column("valid_time", DateTime(timezone=True), nullable=False),
+        Column("value", Double, nullable=False),
+        Column("window_start", DateTime(timezone=True)),
+        Column("window_end", DateTime(timezone=True)),
+        CheckConstraint(
+            "value > '-Infinity'::float8 AND value < 'Infinity'::float8", name="value_finite"
+        ),
+        CheckConstraint(
+            "(window_start IS NULL AND window_end IS NULL) OR "
+            "(window_start IS NOT NULL AND window_end IS NOT NULL "
+            "AND window_start < window_end AND window_end = valid_time)",
+            name="window",
+        ),
+    ]
+
+
+observations = Table(
+    "observations",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    UniqueConstraint("station_id", "variable_id", "valid_time"),
+    Index(None, "valid_time"),
+)
+
+forecast_runs = Table(
+    "forecast_runs",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    # Source fournisseur/modèle, y compris les modèles propriétaires non identifiés.
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), nullable=False),
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), nullable=False),
+    Column("issued_at", DateTime(timezone=True)),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint("issued_at <= fetched_at", name="issued_at"),
+    Index(
+        "uq_forecast_runs_known_run",
+        "provider_model_id",
+        "location_id",
+        "issued_at",
+        unique=True,
+        postgresql_where=text("issued_at IS NOT NULL"),
+    ),
+    # Sans heure de run publiée : on identifie le snapshot, jamais un faux run.
+    Index(
+        "uq_forecast_runs_snapshot",
+        "provider_model_id",
+        "location_id",
+        "fetched_at",
+        unique=True,
+        postgresql_where=text("issued_at IS NULL"),
+    ),
+)
+
+forecasts = Table(
+    "forecasts",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("run_id", BigInteger, ForeignKey("forecast_runs.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    # Calculé à l'insertion depuis forecast_runs. NULL si issued_at est inconnu.
+    Column("lead_time_hours", Double),
+    Column("probability", Double),  # fraction [0, 1], NULL pour une prévision déterministe
+    # Un run peut être complété par plusieurs payloads : provenance de chaque valeur.
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint(
+        "lead_time_hours >= 0 AND lead_time_hours < 'Infinity'::float8", name="lead_time_hours"
+    ),
+    CheckConstraint("probability BETWEEN 0 AND 1", name="probability"),
+    UniqueConstraint("run_id", "valid_time", "variable_id"),
+    Index(None, "valid_time"),
+    Index(None, "payload_id"),
+)
+
+# Suivi des payloads fournisseur normalisés (#137), en ajout seul (migration 0011). Un payload
+# est traité pour une version du normaliseur dès qu'une ligne existe, succès ou échec : il
+# n'est plus re-parsé au passage suivant, sauf retraitement explicite. `raw_payloads` reste
+# intact. `motif` (échec seulement) : type et message tronqué de l'erreur.
+NORMALISATION_RESULTATS = ("succes", "echec")
+
+payload_normalisations = Table(
+    "payload_normalisations",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    Column("version_normaliseur", Text, nullable=False),
+    Column("traite_le", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("resultat", Text, nullable=False),
+    Column("nb_runs", Integer, nullable=False),  # runs nouvellement insérés
+    Column("nb_previsions", Integer, nullable=False),  # prévisions nouvellement insérées
+    Column("motif", Text),
+    CheckConstraint(
+        "resultat IN (" + ", ".join(f"'{r}'" for r in NORMALISATION_RESULTATS) + ")",
+        name="resultat",
+    ),
+    CheckConstraint(
+        "(resultat = 'echec') = (motif IS NOT NULL) "
+        "AND nb_runs >= 0 AND nb_previsions >= 0 "
+        "AND (resultat = 'succes' OR (nb_runs = 0 AND nb_previsions = 0))",
+        name="bilan",
+    ),
+    Index(None, "payload_id", "version_normaliseur"),
+)
+
+qc_events = Table(
+    "qc_events",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("observation_id", BigInteger, ForeignKey("observations.id")),
+    Column("window_start", DateTime(timezone=True), nullable=False),
+    Column("window_end", DateTime(timezone=True), nullable=False),
+    Column("flag", Text, nullable=False),
+    Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("algorithm_version", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("window_start <= window_end", name="window"),
+    Index(None, "station_id", "variable_id", "window_start"),
+)
+
+provider_incidents = Table(
+    "provider_incidents",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("location_id", SmallInteger, ForeignKey("locations.id")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id")),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("message", Text, nullable=False),  # jamais de secret ni d'URL non masquée
+    Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Index(None, "provider_id", "occurred_at"),
+)
+
+# Un appel HTTP fournisseur par ligne, enregistré avant l'envoi (#54) : compteur de quota
+# persistant, compté par jour UTC. Ajout seul, comme les journaux de #40.
+provider_calls = Table(
+    "provider_calls",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("provider_id", SmallInteger, ForeignKey("providers.id"), nullable=False),
+    Column("called_at", DateTime(timezone=True), nullable=False),
+    Index(None, "provider_id", "called_at"),
+)
+
+# Données dérivées (#60) : recalculables depuis observations et forecasts, versionnées par
+# `algorithm_version`. Pas en ajout seul : seul `qc_ok` est rafraîchi quand le QC évolue.
+LEAD_BINS = ("0-6", "6-24", "24-48", "48-72", "72+")
+
+pairs = Table(
+    "pairs",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("forecast_id", BigInteger, ForeignKey("forecasts.id"), primary_key=True),
+    Column("observation_id", BigInteger, ForeignKey("observations.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("valid_time", DateTime(timezone=True), nullable=False),
+    # NULL si l'émission du run est inconnue (snapshot) : la paire n'entre dans aucune tranche.
+    Column("lead_time_hours", Double),
+    Column("lead_bin", Text),
+    Column("error", Double, nullable=False),  # prévision - observation
+    Column("qc_ok", Boolean, nullable=False),
+    CheckConstraint(
+        "lead_bin IN (" + ", ".join(f"'{b}'" for b in LEAD_BINS) + ")", name="lead_bin"
+    ),
+    CheckConstraint("(lead_time_hours IS NULL) = (lead_bin IS NULL)", name="lead"),
+    Index(None, "variable_id", "valid_time"),
+)
+
+# Agrégats de métriques (#61) : recalculables depuis `pairs`, versionnés par `algorithm_version`.
+# Fenêtre et strate (#143) : `jour` = une journée UTC, sans IC (`sans_ic`) ; `30j`, `90j` et
+# `cumul` = fenêtres glissantes stratifiées avec IC 95 % bootstrap. Un score n'est exploitable
+# que si `statut = 'ok'` (IC présents) ; sous l'effectif minimal : `insufficient_data`.
+FENETRES = ("jour", "30j", "90j", "cumul")
+STRATE_TYPES = ("toutes", "heure", "saison", "precipitation", "vent")
+STATUTS_METRIQUES = ("ok", "insufficient_data", "sans_ic")
+IC_METRIQUES = ("me", "mae", "rmse")
+
+
+def _dans(colonne: str, valeurs: tuple[str, ...]) -> str:
+    return f"{colonne} IN (" + ", ".join(f"'{v}'" for v in valeurs) + ")"
+
+
+metric_aggregates = Table(
+    "metric_aggregates",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("lead_bin", Text, primary_key=True),
+    Column("fenetre", Text, primary_key=True),
+    Column("period_start", DateTime(timezone=True), primary_key=True),
+    Column("period_end", DateTime(timezone=True), primary_key=True),
+    Column("strate_type", Text, primary_key=True),
+    Column("strate", Text, primary_key=True),
+    Column("n", Integer, nullable=False),
+    Column("me", Double, nullable=False),
+    Column("mae", Double, nullable=False),
+    Column("rmse", Double, nullable=False),
+    Column("sigma", Double, nullable=False),
+    Column("mae_debiaisee", Double, nullable=False),
+    Column("statut", Text, nullable=False),
+    *(Column(f"{m}_ci_{borne}", Double) for m in IC_METRIQUES for borne in ("low", "high")),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES), name="fenetre"),
+    CheckConstraint(_dans("strate_type", STRATE_TYPES), name="strate_type"),
+    CheckConstraint("(strate_type = 'toutes') = (strate = 'toutes')", name="strate"),
+    CheckConstraint(_dans("statut", STATUTS_METRIQUES), name="statut"),
+    CheckConstraint("period_start <= period_end", name="period"),
+    CheckConstraint("n > 0", name="n"),
+    CheckConstraint(
+        "mae >= 0 AND rmse >= 0 AND sigma >= 0 AND mae_debiaisee >= 0",
+        name="non_negative",
+    ),
+    # IC présents si et seulement si `ok` ; bornes ordonnées.
+    CheckConstraint(
+        " AND ".join(
+            f"((statut = 'ok') = ({m}_ci_low IS NOT NULL AND {m}_ci_high IS NOT NULL))"
+            f" AND ({m}_ci_low IS NULL) = ({m}_ci_high IS NULL)"
+            f" AND ({m}_ci_low IS NULL OR {m}_ci_low <= {m}_ci_high)"
+            for m in IC_METRIQUES
+        ),
+        name="ci",
+    ),
+    Index(None, "variable_id", "period_start", "period_end"),
+    Index(None, "fenetre", "period_end"),  # dernière fenêtre calculée (Grafana)
+)
+
+# Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :
+# `en_cours` jusqu'à la fin (une ligne restée `en_cours` signale un processus tué), `saute`
+# quand le verrou anti-chevauchement est déjà pris. `detail` : bilan court ou type d'erreur.
+JOB_STATUTS = ("en_cours", "succes", "echec", "saute")
+
+job_runs = Table(
+    "job_runs",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("job", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("status", Text, nullable=False),
+    Column("detail", Text),
+    CheckConstraint("status IN (" + ", ".join(f"'{s}'" for s in JOB_STATUTS) + ")", name="status"),
+    CheckConstraint(
+        "(status = 'en_cours') = (finished_at IS NULL) "
+        "AND (finished_at IS NULL OR finished_at >= started_at)",
+        name="fin",
+    ),
+    Index(None, "job", "started_at"),
+)
+
+
+climate_normals = Table(
+    "climate_normals",
+    metadata,
+    Column("location_id", SmallInteger, ForeignKey("locations.id"), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("month", SmallInteger, primary_key=True),
+    Column("value", Double, nullable=False),
+    Column("climate_id", Text, nullable=False),
+    Column("station_name", Text, nullable=False),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    Column("selection_payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    CheckConstraint("month BETWEEN 1 AND 12", name="month"),
+    CheckConstraint(
+        "value > '-Infinity'::float8 AND value < 'Infinity'::float8", name="value_finite"
+    ),
+)
+
+
+# Alertes de monitoring (#67) : une ligne par épisode d'une condition, soldée (`resolved_at`)
+# au rétablissement, jamais supprimée. Au plus un épisode ouvert par clé.
+alerts = Table(
+    "alerts",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("cle", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("opened_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True)),
+    CheckConstraint("resolved_at IS NULL OR resolved_at >= opened_at", name="fin"),
+    Index(
+        "ux_alerts_cle_ouverte", "cle", unique=True, postgresql_where=text("resolved_at IS NULL")
+    ),
+)

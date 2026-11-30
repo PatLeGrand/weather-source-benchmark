@@ -1,0 +1,42 @@
+# Environnement de développement. Identifiants factices (pas des secrets), comme en CI.
+# Valeurs surchargeables par le `.env` racine (voir .env.example) ; l'image db est la même qu'en CI.
+services:
+  db:
+    image: postgres:16.15-bookworm@sha256:e8a07d2c7579b038938cdba6c539e580e5001caf9ea203d397b5cc83e76bd938
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wsb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wsb}
+      POSTGRES_DB: ${POSTGRES_DB:-wsb}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:${WSB_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-wsb} -d $${POSTGRES_DB:-wsb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Dans le conteneur, l'hôte de la base est `db`, pas localhost.
+      # `${VAR-défaut}` (sans `:`) dans l'identifiant : un `:` dans l'URL déclenche gitleaks.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER-wsb}:${POSTGRES_PASSWORD-wsb}@db:5432/${POSTGRES_DB:-wsb}
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/app
+
+volumes:
+  pgdata:

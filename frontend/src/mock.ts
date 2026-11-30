@@ -1,0 +1,144 @@
+import type { Endpoints, Lieu, Variable } from "./types";
+
+const HOUR = 3_600_000;
+export const lieux: Lieu[] = [
+  { code: "montreal", nom: "Montréal", lat: 45.5, lon: -73.57 },
+  { code: "quebec", nom: "Québec", lat: 46.81, lon: -71.21 },
+  { code: "sherbrooke", nom: "Sherbrooke", lat: 45.4, lon: -71.89 },
+];
+export const variables: Variable[] = [
+  { code: "temperature_2m", nom: "Température de l’air", unite: "degC" },
+  { code: "wind_speed_10m", nom: "Vitesse moyenne du vent", unite: "m/s" },
+  { code: "precipitation_1h", nom: "Précipitations", unite: "mm" },
+  { code: "relative_humidity_2m", nom: "Humidité relative", unite: "percent" },
+  { code: "pressure_msl", nom: "Pression au niveau de la mer", unite: "hPa" },
+];
+const providers = [
+  {
+    id: "open-meteo/gem_regional",
+    nom: "Open-Meteo - GEM régional",
+    modele: "gem_regional",
+  },
+  {
+    id: "environnement-canada/rdps",
+    nom: "Environnement Canada - RDPS",
+    modele: "rdps",
+  },
+  {
+    id: "openweathermap/forecast5",
+    nom: "OpenWeatherMap - Prévision 5 jours",
+    modele: "forecast5",
+  },
+  {
+    id: "weatherapi/forecast",
+    nom: "WeatherAPI.com - Forecast",
+    modele: "forecast",
+  },
+];
+export function hash(value: string): number {
+  let seed = 2166136261;
+  for (const char of value)
+    seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  return seed >>> 0;
+}
+function noise(key: string): number {
+  return hash(key) / 0xffffffff - 0.5;
+}
+
+export function mock<K extends keyof Endpoints>(
+  endpoint: K,
+  params: URLSearchParams,
+): Endpoints[K] {
+  const now = Date.now();
+  const start = Math.floor(now / HOUR) * HOUR;
+  const iso = (offset: number) => new Date(start + offset * HOUR).toISOString();
+  const variable =
+    variables.find((v) => v.code === params.get("variable")) ?? variables[0];
+  const lieu = lieux.find((l) => l.code === params.get("lieu")) ?? lieux[0];
+  const requestedHours = Number(params.get("heures") ?? 48);
+  const heures =
+    Number.isInteger(requestedHours) &&
+    requestedHours >= 1 &&
+    requestedHours <= 240
+      ? requestedHours
+      : 48;
+  const rain = variable.code === "precipitation_1h";
+  const data: Endpoints = {
+    sante: {
+      statut: "ok",
+      base: true,
+      derniere_collecte: iso(0),
+      derniere_normalisation: iso(0),
+      genere_le: new Date(now).toISOString(),
+    },
+    sources: providers.map((p, i) => ({
+      id: p.id,
+      nom: p.nom,
+      statut: i === 3 ? "retard" : "ok",
+      derniere_collecte: iso(i === 3 ? -2 : 0),
+      appels_24h: i === 3 ? 23 : 24,
+      incidents_24h: i === 3 ? 1 : 0,
+      completude_24h: [100, 97.9, 100, 91.7][i],
+    })),
+    lieux,
+    variables,
+    scores: {
+      disponible: false,
+      raison: "observations station non disponibles",
+      paires: 0,
+    },
+    previsions: {
+      lieu: lieu.code,
+      variable: variable.code,
+      unite: variable.unite,
+      exclues: rain
+        ? [{ source: "weatherapi/forecast", raison: "sémantique non tranchée" }]
+        : [],
+      series: providers
+        .filter((p) => !rain || p.id !== "weatherapi/forecast")
+        .map((p, i) => ({
+          source: p.id,
+          modele: p.modele,
+          emis_le: iso(0),
+          points: Array.from({ length: heures + 1 }, (_, h) => {
+            const t = iso(h);
+            // Québec en novembre : UTC−5. La phase reste indépendante du navigateur.
+            const localHour = (new Date(t).getUTCHours() + 19) % 24;
+            const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
+            const n = noise(`${lieu.code}:${variable.code}:${t}:${p.id}`);
+            const bias = [-0.65, 0.45, 0.85, -0.15][i];
+            const episode =
+              Math.max(0, Math.sin((h - 6) / 3)) * (h > 7 && h < 19 ? 1.8 : 0) +
+              (h > 33 && h < 39 ? 0.7 : 0);
+            const values: Record<string, number> = {
+              temperature_2m:
+                2 +
+                3.3 * cycle +
+                bias +
+                n * 0.8 -
+                (lieu.code === "montreal" ? 0 : 2),
+              wind_speed_10m: Math.max(
+                0,
+                4 + 1.4 * Math.sin(h / 7) + bias * 0.6 + n * 0.8,
+              ),
+              precipitation_1h:
+                lieu.code === "quebec"
+                  ? 0
+                  : Math.max(
+                      0,
+                      episode * (1 + bias * 0.18) +
+                        (episode > 0 ? n * 0.25 : 0),
+                    ),
+              relative_humidity_2m: Math.min(
+                100,
+                Math.max(0, 74 - 9 * cycle + bias * 3 + n * 3),
+              ),
+              pressure_msl: 1015 + 4 * Math.cos(h / 15) + bias + n * 0.5,
+            };
+            return { t, v: Math.round(values[variable.code] * 10) / 10 };
+          }),
+        })),
+    },
+  };
+  return data[endpoint];
+}

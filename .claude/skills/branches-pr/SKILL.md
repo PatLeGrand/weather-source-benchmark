@@ -31,12 +31,22 @@ Sans issue (rare, outillage) : `chore/<slug>`.
 | `chore` / `ci` | outillage, dépendances, CI, config Claude |
 
 ## 1. Démarrer une feature
+**Toujours créer la branche liée à l'issue**, pour que la branche apparaisse dans le
+panneau « Development » de l'issue :
 ```bash
 git fetch origin
-git switch -c feat/23-metadonnees-station origin/develop
+gh issue develop 23 --base develop --name feat/23-metadonnees-station --checkout
 ```
+Pourquoi : `Closes #23` ne lie une PR à son issue que si elle vise la branche par défaut
+(`main`). Nos PR visent `develop` : sans branche liée, l'issue ne montre aucune branche.
+Le lien ne se pose qu'à la création. Une branche déjà poussée ne peut plus être liée par
+l'API (GitHub l'ignore sans erreur).
+**La branche liée ne lie pas la PR** (constaté sur #27 / PR #83) : le lien PR ↔ issue se
+pose à la main, voir §4.
+
 Vérifier d'abord `git status` : un arbre sale suit la branche, ne pas embarquer des
 changements sans rapport.
+Puis, avant le premier fichier modifié : `kanban.sh <n°> en-cours --assign` (skill `kanban`).
 
 ## 2. Commits sur la branche
 Messages en français, format `type(portée): description` (portée optionnelle = `comp:` de
@@ -74,6 +84,20 @@ Closes #23
 - [ ] aucune clé d'API, tout en UTC
 ```
 - Toujours passer `--base develop` explicitement (la branche par défaut du dépôt est `main`).
+- Après création, **demander à l'utilisateur de lier la PR à l'issue** : la carte du kanban
+  n'affiche que le champ « Linked pull requests », et aucune API publique, à notre
+  connaissance, ne pose ce lien. Dans l'issue : panneau Development → engrenage → cocher la
+  PR. Puis vérifier (`gh issue develop --list` ne montre que la branche) ; `gh` remplace
+  `{owner}` / `{repo}` tout seul :
+  ```bash
+  gh api graphql -F owner='{owner}' -F repo='{repo}' \
+    -f query='query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){
+      issue(number:<n°>){closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number}}}}}' \
+    --jq '.data.repository.issue.closedByPullRequestsReferences.nodes[].number'
+  ```
+  La commande doit afficher le n° de la PR. **Sortie vide (même avec code retour 0) = PR non
+  liée** : ne pas conclure « vérifié », redemander à l'utilisateur de faire le lien.
+- Carte du kanban : `kanban.sh <n°> en-revue` (skill `kanban`).
 
 ## 5. Fusionner (squash dans develop)
 Conditions : approbation de l'autre personne + CI verte + demande explicite de l'utilisateur.
@@ -86,6 +110,8 @@ git switch develop && git pull --ff-only
 (le squash n'est pas vu comme « mergé » par git, d'où `-D`).
 Le corps du squash ne garde que `Closes #N` (+ une ligne de contexte si utile), pas la liste
 des commits intermédiaires.
+Puis carte du kanban : `kanban.sh <n°> termine` (skill `kanban`) : la PR vers `develop` ne
+ferme pas l'issue, donc rien ne bouge tout seul.
 
 ## 6. Release (develop → main)
 ```bash
@@ -96,12 +122,32 @@ Pourquoi pas de squash ici : squasher une branche longue durée fait diverger `m
 `develop` (conflits à chaque release suivante). Les `Closes #N` arrivent sur `main` à ce
 moment-là, donc les issues se ferment à la release tant que `main` reste la branche par défaut.
 
+## 7. Kanban
+Projet GitHub : https://github.com/users/PatLeGrand/projects/1. Colonnes : À faire · En cours ·
+En revue · Terminé. Celui qui fait avancer l'issue déplace sa carte : **En cours** à la création
+de la branche (§1), **En revue** à l'ouverture de la PR (§4), **Terminé** au merge dans
+`develop` (§5). PR fermée sans merge → retour en À faire.
+Normalement via `kanban.sh` (skill `kanban`) ; commandes manuelles ci-dessous en secours.
+```bash
+# id de la carte de l'issue N
+gh project item-list 1 --owner PatLeGrand --limit 200 --format json \
+  --jq '.items[] | select(.content.number==N) | .id'
+# changer son statut
+gh project item-edit --project-id PVT_kwHODMm2LM4BpI5h --id <id carte> \
+  --field-id PVTSSF_lAHODMm2LM4BpI5hzhnl1xA --single-select-option-id <option>
+```
+Options : À faire `3321aca8` · En cours `4b503382` · En revue `cc25791c` · Terminé `4b437470`.
+Le jeton `gh` doit avoir le scope `project` (`gh auth refresh -s project`).
+
 ## Correctif urgent sur main (hotfix)
 `hotfix/<issue>-<slug>` tirée de `origin/main` → PR vers `main` en squash → puis PR
 `main → develop` en merge commit pour redescendre le correctif.
 
 ## Pièges
 - `gh pr merge --delete-branch` sur une PR dont la tête est `develop` supprimerait `develop`.
-- Une PR vers `develop` ne ferme pas l'issue au merge (GitHub ne le fait que sur la branche
-  par défaut) : la fermeture arrive avec la release, ou à la main sur le kanban.
+- Une PR vers `develop` ne ferme pas l'issue au merge et n'est pas liée par `Closes #N`
+  (GitHub ne le fait que sur la branche par défaut) : d'où la branche liée (§1) et le lien
+  manuel de la PR (§4). La fermeture arrive avec la release, ou à la main sur le kanban.
+- `git switch -c … origin/develop` règle l'amont sur `develop` : un `git push` nu
+  pousserait vers `develop`. Pousser avec `git push -u origin HEAD`.
 - Ne jamais réécrire l'historique de `main` ou `develop` (pas de force-push).

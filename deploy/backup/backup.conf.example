@@ -1,0 +1,10 @@
+# Modèle de /etc/wsb/backup.conf (root:root, 0600). Valeurs réelles hors dépôt (#66).
+RESTIC_REPOSITORY=rclone:b2:NOM-DU-BUCKET/wsb
+RESTIC_PASSWORD_FILE=/etc/wsb/restic-password
+# Clé B2 du VPS : listBuckets, listFiles, readFiles, writeFiles ; jamais deleteFiles.
+RCLONE_CONFIG_B2_TYPE=b2
+RCLONE_CONFIG_B2_ACCOUNT=ID-DE-LA-CLE
+RCLONE_CONFIG_B2_KEY=CLE-APPLICATIVE
+RCLONE_CONFIG_B2_HARD_DELETE=false
+WSB_RAW_DIR=/srv/wsb/raw
+WSB_DUMP_DIR=/var/backups/wsb

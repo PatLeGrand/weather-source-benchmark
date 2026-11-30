@@ -33,3 +33,7 @@ Thumbs.db
 
 # Captures de diagnostic de la station (contiennent des mesures brutes)
 capture-wu*.log
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

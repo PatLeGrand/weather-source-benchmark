@@ -1,0 +1,11 @@
+# Contrôle des alertes de monitoring (#67) toutes les 5 minutes : station muette > 15 min.
+[Unit]
+Description=wsb : alertes de monitoring
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00 UTC
+AccuracySec=30s
+Unit=wsb-job@alertes.service
+
+[Install]
+WantedBy=timers.target

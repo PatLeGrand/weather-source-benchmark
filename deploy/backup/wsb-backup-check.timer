@@ -1,0 +1,9 @@
+[Unit]
+Description=Contrôle quotidien de la sauvegarde wsb à 06:00 UTC (#66)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

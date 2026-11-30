@@ -1,0 +1,5 @@
+version: 1
+zones:
+  sorel-tracy:
+    nom: Sorel-Tracy
+    type: ville

@@ -1,0 +1,15 @@
+# Aucune clé ni donnée ne doit entrer dans l'image.
+.env
+.env.*
+data/
+.venv/
+.git
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+docs/*.pdf
+docs/*.xlsx

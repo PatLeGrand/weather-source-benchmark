@@ -1,0 +1,213 @@
+# Dictionnaire des variables canoniques — MVP (issue #29)
+#
+# Référence unique de la sémantique des variables : la normalisation (#56, #57), le QC (#58)
+# et l'appariement (#60) s'y conforment. Toute modification passe par une PR revue.
+#
+# Unités : °C, %, hPa, m/s, degrés, mm (SI ou dérivées admises ; 1 mm = 1 kg/m²).
+# Codes d'unité utilisés : degC degF K percent hPa Pa inHg m/s km/h mph deg mm in
+#
+# Le mapping champ / unité / sémantique par fournisseur est dans config/providers.yaml (#28).
+# Ce fichier garde la définition canonique, les règles station et le vocabulaire de
+# sémantique (bas de fichier).
+
+version: 1
+
+convention:
+  fuseau: UTC                       # sans exception, y compris les étiquettes de fenêtre
+  etiquette_fenetre: fin            # une fenêtre ]H−1h, H] est étiquetée H
+  intervalle: "]debut, fin]"        # ouvert au début, fermé à la fin
+  pas: 1h
+  horloge_station: received_at      # heure de réception UTC du collecteur (Pi sous NTP).
+                                    # `dateutc` de la console sert seulement de contrôle
+                                    # (1 h d'avance constatée le 2026-10-21).
+  appariement:                      # valeur du champ `appariement` de chaque variable
+    valid_time: >
+      Égalité sur valid_time = H. Pour les variables instantanées, et pour les moyennes
+      10 min station appariées à une valeur instantanée fournisseur (vent).
+    fenetre: >
+      Égalité sur (window_start, window_end). Une prévision tri-horaire n'est jamais
+      appariée à une observation horaire.
+
+# QC commun (implémenté par #58). Aucune donnée n'est supprimée : la valeur et ses flags
+# sont conservés, les flags marqués « exclu » retirent seulement la valeur des scores.
+qc_commun:
+  HORS_PLAGE:  {condition: "valeur hors plage_valide", consequence: exclu}
+  INCOMPLETE:  {condition: "min_echantillons non atteint, ou trou de données (règles ci-dessous)", consequence: exclu}
+  CALME:       {condition: "vitesse vectorielle moyenne < 0,5 m/s (direction du vent seulement)", consequence: exclu}
+
+# Règles d'agrégation des échantillons station (dédoublonnés, ~1 toutes les 78 s) vers H.
+regles_station:
+  plus_proche:
+    description: >
+      échantillon le plus proche de H dans [H−5 min, H+5 min] ; à égalité, le plus ancien.
+      Valeur instantanée (pas de fenêtre) : elle n'est figée qu'à H+5 min.
+    tolerance_min: 5
+  moyenne_10min:
+    description: moyenne des échantillons de ]H−10 min, H] (moyenne 10 min, convention OMM)
+    fenetre_min: 10
+    min_echantillons: 5             # ~7,7 attendus
+  moyenne_vectorielle_10min:
+    description: >
+      moyenne vectorielle (u, v) pondérée par la vitesse sur ]H−10 min, H] ; jamais de
+      moyenne arithmétique des angles. Si la vitesse vectorielle moyenne < 0,5 m/s :
+      direction NULL (jamais 0, qui est le nord) et flag CALME (exclu).
+    fenetre_min: 10
+    min_echantillons: 5
+    seuil_calme_ms: 0.5
+  max_1h:
+    description: maximum des échantillons de ]H−1h, H]
+    fenetre_min: 60
+    min_echantillons: 35            # ~75 % des ~46 attendus
+  cumul_journalier_differencie:
+    description: voir variable precipitation_1h (dérivation depuis dailyrainin)
+
+variables:
+
+  - code: temperature_2m
+    nom: Température de l'air
+    unite: degC
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: -50, max: 45}
+    station: {champ: tempf, unite_source: degF, regle: plus_proche}
+
+  - code: relative_humidity_2m
+    nom: Humidité relative
+    unite: percent
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: 1, max: 100}
+    station: {champ: humidity, unite_source: percent, regle: plus_proche}
+
+  - code: dew_point_2m
+    nom: Point de rosée
+    unite: degC
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: -60, max: 35}
+    station: {champ: dewptf, unite_source: degF, regle: plus_proche}
+    note: calculé par la console à partir de T et HR — pas une mesure indépendante
+
+  - code: pressure_msl
+    nom: Pression ramenée au niveau de la mer
+    unite: hPa
+    aggregation_type: instant
+    appariement: valid_time
+    plage_valide: {min: 870, max: 1085}
+    station: {champ: baromin, unite_source: inHg, regle: plus_proche}
+    note: >
+      baromin est la pression « relative » (REL) de la console, ramenée au niveau de la mer
+      par un décalage réglé à la main. Non réglé, REL = ABS → biais d'environ 1 hPa par 8 m
+      d'altitude. À vérifier et calibrer contre un METAR voisin (#23). La pression station
+      (ABS) n'est pas transmise par la console : hors MVP.
+
+  - code: wind_speed_10m
+    nom: Vitesse moyenne du vent
+    unite: m/s
+    aggregation_type: mean
+    fenetre: 10min
+    appariement: valid_time         # moyenne 10 min station ↔ valeur instantanée fournisseur
+    plage_valide: {min: 0, max: 75}
+    station: {champ: windspeedmph, unite_source: mph, regle: moyenne_10min}
+    note: >
+      Capteur probablement sous 10 m (hauteur dans #23) : sous-estimation systématique
+      attendue, non corrigée au MVP. La valeur instantanée d'un modèle représente une
+      moyenne : on l'apparie à la moyenne 10 min station se terminant à H.
+
+  - code: wind_direction_10m
+    nom: Direction du vent (provenance)
+    unite: deg
+    aggregation_type: mean
+    circulaire: true                 # moyenne vectorielle ; erreur ((f − o + 180) mod 360) − 180
+    fenetre: 10min
+    appariement: valid_time
+    plage_valide: {min: 0, max: 360} # 360 normalisé en 0
+    station: {champ: winddir, unite_source: deg, regle: moyenne_vectorielle_10min}
+    note: résolution capteur possiblement 22,5° (16 secteurs)
+
+  - code: wind_gusts_10m
+    nom: Rafale maximale sur l'heure
+    unite: m/s
+    aggregation_type: max
+    fenetre: 1h
+    appariement: fenetre
+    plage_valide: {min: 0, max: 100}
+    station: {champ: windgustmph, unite_source: mph, regle: max_1h}
+    note: définition de la rafale console inconnue (pic sur l'intervalle capteur ~16–20 s ?)
+
+  - code: precipitation_1h
+    nom: Précipitations totales (liquide + équivalent en eau de la neige)
+    unite: mm
+    aggregation_type: sum
+    fenetre: 1h
+    appariement: fenetre
+    plage_valide: {min: 0, max: 200}
+    station:
+      champ: dailyrainin
+      unite_source: in
+      regle: cumul_journalier_differencie
+      controle: rainin               # sémantique non confirmée (cumul 60 min glissant ou taux ?)
+      derivation: |
+        dailyrainin est un compteur remis à zéro à minuit LOCAL de la console (horloge
+        console non fiable). On différencie le compteur, et une baisse n'est acceptée comme
+        remise à zéro que si elle en a toutes les caractéristiques.
+        1. Échantillons dédoublonnés triés par received_at ; d_i = dailyrainin, comparé en
+           centièmes de pouce entiers (pas de flottants) ; conversion en mm à la fin.
+           r = dernier compteur retenu. Le calcul se fait sur la série continue : r est repris
+           du dernier échantillon avant la fenêtre calculée, de sorte qu'un recalcul complet et
+           un calcul incrémental donnent le même résultat.
+        2. Pour chaque échantillon i :
+           - d_i ≥ r : Δ_i = d_i − r ; r ← d_i.
+           - d_i < r (baisse) : on attend l'échantillon suivant, puis :
+             a. d_(i+1) ≥ r → creux transitoire : Δ_i = 0, r inchangé.
+             b. baisse confirmée (d_(i+1) < r), received_at_i entre 23:00 et 01:00 heure
+                locale de la station, et d_i ≤ 2 centièmes de pouce (≈ 0,5 mm) → remise à zéro : Δ_i = d_i ; r ← d_i.
+                (Fenêtre large car l'horloge console dérive ; fuseau dans
+                config/stations/sta-01.yaml, #23. Sans fuseau connu, toute baisse confirmée
+                relève de c.)
+             c. baisse confirmée sinon (pic suivi d'un retour, redémarrage de la console,
+                remise à zéro ambiguë) → Δ_i = 0 ; r ← d_i.
+             Si l'échantillon suivant n'arrive pas dans les 15 min : on applique c et l'heure
+             de la baisse est INCOMPLETE.
+             Zone suspecte (a, b et c) : COMPTEUR_ANORMAL sur l'heure de la baisse en a et c
+             (en b, une remise à zéro par temps sec ne doit pas exclure l'heure de minuit
+             chaque nuit) et sur chaque heure contenant un incrément positif (Δ_i > 0, y
+             compris Δ_i = d_i en b) reçu dans
+             [received_at_i − 30 min, received_at_i + 30 min]. Couvre le pic avant la baisse
+             (même étalé sur plusieurs incréments ou plusieurs heures) et le retour, total ou
+             partiel, après un double creux.
+           - Δ_i > 1 mm et intensité Δ_i / (received_at_i − received_at_(i−1)) > 200 mm/h
+             (≈ 4,3 mm en 78 s) : COMPTEUR_ANORMAL sur l'heure.
+        3. P(H) = Σ Δ_i des échantillons reçus dans ]H−1h, H]. Chaque incrément tombe dans
+           une seule heure : les cumuls horaires s'additionnent sans double compte.
+        Principe : une anomalie du compteur exclut l'heure, elle ne fabrique pas de pluie.
+        Coût accepté : la pluie réelle des 30 min qui entourent une vraie remise à zéro est
+        exclue (heures rares : pluie autour de minuit).
+        Limite résiduelle : un pic ou un creux qui dure plus de 30 min, avec des variations
+        sous 200 mm/h, n'est pas détecté.
+        Perte : la pluie tombée entre le dernier échantillon avant la remise à zéro et la
+        remise à zéro n'est pas comptée. Elle est bornée par l'écart entre ces deux
+        échantillons ; au-delà de 5 min, l'heure est INCOMPLETE (voir qc).
+      qc:
+        - {flag: INCOMPLETE, consequence: exclu, condition: "écart > 15 min entre deux échantillons touchant la fenêtre, ou remise à zéro entre deux échantillons espacés de > 5 min"}
+        - {flag: COMPTEUR_ANORMAL, consequence: exclu, condition: "incrément positif ou baisse dans la zone suspecte de ±30 min autour d'une baisse, ou intensité > 200 mm/h (étape 2)"}
+        - {flag: PRECIP_SOLIDE_POSSIBLE, consequence: exclu, condition: "T ≤ +2 °C à H, ou T ≤ 0 °C dans les 72 h précédentes : auget non chauffé, neige non mesurée puis comptée à la fonte"}
+        - {flag: PLUIE_INCOHERENTE, consequence: informatif, condition: "|rainin(H) − P(H)| > max(0,5 mm ; 20 %). Informatif tant que la sémantique de rainin (cumul 60 min ou taux instantané) n'est pas confirmée et le seuil recalibré sur les premières pluies ; passera ensuite à exclu"}
+      note: >
+        Résolution 0,01 in = 0,254 mm : le seuil catégoriel 0,2 mm (phase 2) vaut 1 incrément.
+        Au Québec, PRECIP_SOLIDE_POSSIBLE exclura la plupart des heures de novembre à mars :
+        la pluie station n'est en pratique comparable qu'à la saison chaude.
+
+# Normalisation fournisseur → convention (#57), selon `semantique` :
+#   instant                    → valid_time = heure donnée
+#   somme_heure_precedente     → fenêtre ]t−1h, t] étiquetée t (déjà conforme)
+#   somme_heure_suivante       → fenêtre ]t, t+1h] étiquetée t+1h
+#   max_heure_precedente       → idem somme_heure_precedente
+#   somme_3h_precedentes       → fenêtre ]t−3h, t] étiquetée t ; jamais appariée à une
+#                                variable horaire (pas de fenêtre station 3 h au MVP)
+#   cumul_depuis_debut_du_run  → P(t) = C(t) − C(t−1h)
+#   inconnue                   → variable NON normalisée (donc non comparée) tant que la
+#                                fiche ne l'a pas tranchée
+
+# Collectées en brut mais hors MVP (non comparées en phase 1) : UV, solarRadiation,
+# pression station (non transmise).

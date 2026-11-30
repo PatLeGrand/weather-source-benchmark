@@ -1,0 +1,9 @@
+# Empreintes gitleaks ignorées (commit:fichier:règle:ligne). Une ligne = un cas justifié.
+# Clé réelle : seulement APRÈS révocation (voir CONTRIBUTING.md, section Secrets).
+
+# Placeholder `user:pass@hote` dans un message d'aide, avant la règle url-credentials
+934a436cff23b09c162384e3ee1db37c9767f03b:src/wsb/db.py:url-credentials:14
+31a9d3f68c696b8bab9559a26209917f26ef4fcb:migrations/env.py:url-credentials:23
+
+# Clé factice de test du client WU (constante renommée `CLE` ensuite), #150
+fe4c70dde1d35c313cb22aac028102f50a26db4a:tests/test_wu_pws.py:generic-api-key:22

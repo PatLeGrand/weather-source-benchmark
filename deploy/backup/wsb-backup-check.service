@@ -1,0 +1,6 @@
+[Unit]
+Description=Contrôle de fraîcheur de la sauvegarde wsb (#66)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsb-backup-check

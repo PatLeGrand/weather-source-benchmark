@@ -1,0 +1,19 @@
+# Job planifié wsb (#65) : `wsb job %i`, lancé par les timers wsb-*.timer.
+# Un service oneshot encore actif n'est pas relancé par son timer ; le verrou en base
+# couvre en plus les lancements manuels concurrents.
+[Unit]
+Description=wsb : job planifie %i
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=wsb
+Group=wsb
+Environment=TZ=UTC
+EnvironmentFile=/etc/wsb/jobs.env
+WorkingDirectory=/opt/wsb/app
+ExecStart=/opt/wsb/app/.venv/bin/wsb job %i
+TimeoutStartSec=50min
+NoNewPrivileges=true
+PrivateTmp=true

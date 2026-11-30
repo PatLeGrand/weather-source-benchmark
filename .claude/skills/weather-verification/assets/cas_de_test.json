@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "convention_erreur": "f - o",
+  "convention_sigma": "ddof=0",
+  "cas": [
+    {
+      "id": "temperature_biais_et_dispersion",
+      "description": "4 paires continues avec erreurs [2.0, -1.0, 4.0, 3.0] : les 5 metriques (me, mae, rmse, sigma, mae_debiaisee) ont des valeurs distinctes",
+      "variable": "temperature_2m",
+      "circulaire": false,
+      "paires": [
+        {"f": 12.0, "o": 10.0},
+        {"f": 9.0, "o": 10.0},
+        {"f": 14.0, "o": 10.0},
+        {"f": 13.0, "o": 10.0}
+      ],
+      "attendu": {
+        "n": 4,
+        "erreurs": [2.0, -1.0, 4.0, 3.0],
+        "me": 2.0,
+        "mae": 2.5,
+        "rmse": 2.7386127875258306,
+        "sigma": 1.8708286933869707,
+        "mae_debiaisee": 1.5
+      }
+    },
+    {
+      "id": "pression_biais_constant_pur",
+      "description": "3 paires avec erreur constante +2.0 hPa : sigma et mae_debiaisee doivent valoir exactement 0.0",
+      "variable": "pressure_msl",
+      "circulaire": false,
+      "paires": [
+        {"f": 1015.0, "o": 1013.0},
+        {"f": 1012.5, "o": 1010.5},
+        {"f": 1020.0, "o": 1018.0}
+      ],
+      "attendu": {
+        "n": 3,
+        "erreurs": [2.0, 2.0, 2.0],
+        "me": 2.0,
+        "mae": 2.0,
+        "rmse": 2.0,
+        "sigma": 0.0,
+        "mae_debiaisee": 0.0
+      }
+    },
+    {
+      "id": "vent_direction_passage_nord_symetrique",
+      "description": "Passage par 0/360 deg : (10 vs 350 -> +20) et (350 vs 10 -> -20), un calcul lineaire donnerait 340 deg",
+      "variable": "wind_direction_10m",
+      "circulaire": true,
+      "paires": [
+        {"f": 10.0, "o": 350.0},
+        {"f": 350.0, "o": 10.0},
+        {"f": 0.0, "o": 0.0},
+        {"f": 90.0, "o": 90.0}
+      ],
+      "attendu": {
+        "n": 4,
+        "erreurs": [20.0, -20.0, 0.0, 0.0],
+        "me": 0.0,
+        "mae": 10.0,
+        "rmse": 14.142135623730951,
+        "sigma": 14.142135623730951,
+        "mae_debiaisee": 10.0
+      }
+    },
+    {
+      "id": "vent_direction_biais_et_antipodal",
+      "description": "Passage 355->5 (+10), ecart +30, antipodal 180->0 (-180) et accord parfait : verifie le repli dans [-180, 180[",
+      "variable": "wind_direction_10m",
+      "circulaire": true,
+      "paires": [
+        {"f": 5.0, "o": 355.0},
+        {"f": 45.0, "o": 15.0},
+        {"f": 180.0, "o": 0.0},
+        {"f": 270.0, "o": 270.0}
+      ],
+      "attendu": {
+        "n": 4,
+        "erreurs": [10.0, 30.0, -180.0, 0.0],
+        "me": -35.0,
+        "mae": 55.0,
+        "rmse": 91.37833441248533,
+        "sigma": 84.40971508067067,
+        "mae_debiaisee": 72.5
+      }
+    }
+  ],
+  "contingence": [
+    {
+      "id": "pluie_seuil_1mm",
+      "description": "Table de contingence sur N=100 heures (H=12, M=8, FA=3, CN=77) au seuil 1.0 mm",
+      "seuil_mm": 1.0,
+      "h": 12,
+      "m": 8,
+      "fa": 3,
+      "cn": 77,
+      "attendu": {
+        "n": 100,
+        "pod": 0.6,
+        "far": 0.2,
+        "fbi": 0.75,
+        "csi": 0.5217391304347826,
+        "he": 3.0,
+        "ets": 0.45
+      }
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+# Tables normalisées
+
+Migration `0004` (#40), appliquée avec `make migrate`. Les dates sont des `timestamptz` ;
+les connexions `create_engine_utc` les lisent en UTC. Le référentiel vient de `wsb seed`.
+
+- `observations` : station, variable canonique, `valid_time`, valeur dans l'unité canonique,
+  `window_start/end`, flags QC initiaux et `payload_id` vers l'archive brute.
+- `forecast_runs` : `provider_model_id` (source fournisseur/modèle du registre), lieu,
+  `issued_at` réel, `fetched_at` et payload initial. Cela couvre aussi les modèles propriétaires
+  dont le modèle numérique sous-jacent est inconnu.
+- `forecasts` : run, variable, `valid_time`, valeur, fenêtres, `lead_time_hours`, probabilité
+  facultative (fraction entre 0 et 1) et payload d'origine de chaque valeur.
+- `qc_events` : station, variable, période, flag, détails JSON, version d'algorithme et
+  observation facultative. Un trou de données peut être signalé sans observation.
+- `provider_incidents` : fournisseur, date, type, message masqué, détails JSON ; lieu et
+  payload facultatifs pour pouvoir signaler une panne avant réception d'une réponse.
+- `provider_calls` (migration `0005`, #54) : un appel HTTP fournisseur par ligne, enregistré
+  avant l'envoi ; compteur de quota persistant, compté par jour UTC.
+- `payload_normalisations` (migration `0011`, #137) : une ligne par traitement d'un payload
+  fournisseur (version du normaliseur, succès ou échec avec motif). Un payload traité n'est plus
+  re-parsé ; `wsb normalize-forecasts --retraiter` ou une nouvelle version le re-parse.
+
+Les fenêtres sont soit toutes deux absentes (instantané), soit strictement croissantes avec
+`window_end = valid_time` (fin de fenêtre). Les valeurs non finies sont refusées ; les valeurs
+hors plage physique restent stockables pour être signalées par QC.
+
+Un run publié est unique par `(provider_model_id, location_id, issued_at)`. Ses prévisions
+sont uniques par `(run_id, valid_time, variable_id)` : cela impose l'unicité fournisseur /
+modèle / lieu / émission / validité / variable. Recollecter le même run ne crée pas une nouvelle
+prévision ; plusieurs payloads peuvent compléter le run, chacun restant traçable.
+Sans émission publiée, `issued_at` reste NULL : le snapshot est identifié par la source,
+le lieu et `fetched_at`. Son échéance reste NULL. Sinon un trigger calcule les heures
+fractionnaires depuis l'émission, refuse une échéance fournie incohérente ou une validité
+antérieure à l'émission. Les deux tables de mesures ont un index sur `valid_time`.
+
+Ces tables sont en **ajout seul** : triggers refusant UPDATE/DELETE/TRUNCATE et rôle
+`wsb_app` limité à SELECT/INSERT, comme l'archive brute. Au rejeu, utiliser
+`INSERT … ON CONFLICT DO NOTHING`, jamais un upsert qui modifie une ligne.
+Le downgrade refuse toute table non vide.
+
+Les contrôles QC ultérieurs ajoutent des événements : ils ne modifient pas `observations`.
+Le moteur QC (#58) devra combiner les flags initiaux et les événements de sa version pour
+filtrer les mesures. Le mécanisme de recalcul versionné (#59) reste à définir : il ne peut
+pas purger ces tables avec le rôle applicatif. Cette migration ne normalise aucune donnée
+(#56 et #57).
+
+## Normalisation des observations (#56)
+`wsb normalize-observations` (module `wsb.pipeline.observations`) transforme les envois
+station archivés en lignes horaires selon `config/variables.yaml` : heure de réception UTC,
+unités canoniques, `payload_id` du dernier échantillon utilisé. Une heure H n'est calculée
+qu'une fois close (un envoi reçu à H + 45 min ou après) ; les envois sans horloge
+synchronisée ou en quarantaine sont ignorés. Relancer ne crée aucun doublon.
+Pression : seule `pressure_msl` (champ `baromin`) existe ; la pression station n'est pas
+transmise par la console. Vent calme : pas de direction, un `qc_events` `CALME`.
+
+## Appariement (#60)
+`wsb pair` (module `wsb.pipeline.appariement`, `algorithm_version = "appariement-1"`) remplit
+la table dérivée `pairs` (migration `0006`) : chaque observation est appariée à toutes les
+prévisions de la location de sa station, même variable et même `valid_time` ; fenêtres égales
+en plus pour les variables appariées par fenêtre. `error` = prévision − observation (écart
+ramené dans [-180, 180[ pour la direction). `lead_bin` : `0-6`, `6-24`, `24-48`, `48-72`, `72+`
+(borne basse incluse). Sans émission publiée, échéance et tranche restent NULL.
+`qc_ok` = aucun flag excluant (flags initiaux + `qc_events` `qc-1`) **et** station en service
+(#158) : `commissioned_on` renseignée et observation (début de fenêtre, sinon `valid_time`) à
+partir de 00:00 UTC ce jour-là. Sans date, aucune paire de la station n'est exploitable
+(`insufficient_data` dans `wsb report`). `qc_ok` est rafraîchi à chaque passage ; c'est la
+seule colonne mise à jour. Relancer ne crée aucun doublon ; après avoir renseigné la date,
+relancer `wsb pair`, puis les métriques sur toute la période concernée (le job quotidien ne
+recalcule que les derniers jours).
+
+## Métriques (#61, #143)
+Le module `wsb.pipeline.metriques` (`algorithm_version = "metriques-2"`) agrège les paires
+QC-valides (`qc_ok = true`, hors snapshots sans `lead_bin`) dans la table dérivée
+`metric_aggregates` (migrations `0007`, `0013`) par `(provider_model_id, variable_id, lead_bin,
+fenetre, period_start, period_end, strate_type, strate)` : `n`, `me`, `mae`, `rmse`, `sigma`
+(`ddof=0`), `mae_debiaisee`, `statut` et l'IC 95 % de `me`, `mae` et `rmse`.
+- `fenetre = jour` : une journée UTC, strate `toutes`, sans IC (`statut = sans_ic`).
+- `30j`, `90j`, `cumul` (depuis la première paire exploitable) : calculées chaque jour jusqu'à
+  J-1, stratifiées, avec IC bootstrap (ci-dessous). L'historique des fenêtres est conservé.
+- Strates, en UTC : `heure` (tranches de 3 h, `00-03` … `21-24`), `saison` (`DJF`, `MAM`, `JJA`,
+  `SON`), `precipitation` (`precipitant` si la station mesure ≥ 0,2 mm sur l'heure, sinon
+  `sec`), `vent` (`fort` si le vent moyen mesuré ≥ 5,5 m/s, Beaufort 4, sinon `faible`). Le
+  régime vient de l'observation QC-valide de la même station et heure ; sans elle, la paire
+  n'entre dans aucune strate de ce régime.
+- `statut = ok` seulement avec IC. Sous 200 paires ou 3 blocs : `insufficient_data`, sans IC.
+  La vue `grafana.metriques` n'expose les scores que pour `ok`. Pas de conclusion saisonnière
+  sous un an de données.
+- Chaque score porte sur les paires de sa source, pas sur l'intersection des `valid_time` :
+  la vue décrit une source, elle ne classe pas (classement : `wsb report`). Précipitations
+  exclues de la vue : voir les scores catégoriels (`wsb precip`).
+
+## Intervalles de confiance (#141)
+`wsb.pipeline.bootstrap` (`bootstrap-cbb-1`) donne l'IC 95 % du biais, du MAE et du RMSE d'une
+cellule, et la différence **appariée** entre deux sources sur leurs `valid_time` communs.
+- Bootstrap circulaire par blocs ; l'unité tirée est le `valid_time` (tous runs et stations).
+- Bloc : règle de Politis–White, jamais moins de 24 h, sur une grille horaire réelle (les trous
+  restent vides). IC percentile, B = 1000 (200 au minimum), graine 141.
+- Moins de 200 paires ou de 3 blocs : `insufficient_data`, aucun IC.
+- Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
+
+`wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
+Le plancher n'est pas encore en base : il est passé à la main. Les IC par cellule et par strate
+sont stockés dans `metric_aggregates` (#143) ; les différences entre sources ne le sont pas.
+Chaque paire est aussi testée par **Diebold–Mariano** (#142) : variance HAC de Newey–West,
+troncature = max(échéance haute de la tranche, 24 h, règle de Newey–West, bande d'Andrews),
+correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont ajustées par
+**Benjamini–Hochberg** sur les paires de chaque tranche. Verdict : un gagnant seulement si l'IC
+du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
+
