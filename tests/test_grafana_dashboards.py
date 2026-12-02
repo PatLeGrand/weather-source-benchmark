@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from wsb.pipeline.qc import FLAGS_INFORMATIFS
+from wsb.schema import FENETRES, IC_METRIQUES, LEAD_BINS, STRATE_TYPES
 
 DOSSIER = Path(__file__).resolve().parents[1] / "deploy/vps/grafana/dashboards"
 FICHIERS = sorted(DOSSIER.rglob("*.json"))
@@ -181,3 +182,84 @@ def test_flags_qc_informatifs_alignes_sur_le_pipeline() -> None:
     signalees = [s for s in sqls if re.search(r"NOT\s*\(\s*qc_flags\s*<@", s, re.IGNORECASE)]
     valides = [s for s in sqls if RE_FLAGS_INFORMATIFS.search(s) and s not in signalees]
     assert len(signalees) == 1 and len(valides) == 1, "attendu : une série valide, une signalée"
+
+
+# --- « Métriques » (#160) : afficher la vue `grafana.metriques`, sans classer ni calculer. ---
+
+METRIQUES = DOSSIER / "metriques.json"
+# Colonnes de score de la vue : seules à pouvoir être vides (`insufficient_data`).
+COLONNES_SCORES = tuple(
+    f"{m}{suffixe}" for m in IC_METRIQUES for suffixe in ("", "_ci_low", "_ci_high")
+)
+RE_ORDER_BY = re.compile(r"\border\s+by\b(.*)$", re.IGNORECASE | re.DOTALL)
+RE_CALCUL = re.compile(
+    r"\b(?:avg|sum|min|max|sqrt|abs|power|stddev\w*|variance|percentile\w*|rank|dense_rank"
+    r"|row_number|ntile|greatest|least)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def table_metriques(doc: Any) -> tuple[dict[str, Any], str]:
+    """Le panneau qui lit `grafana.metriques` (un seul attendu) et son SQL."""
+    trouves = [
+        (p, c["rawSql"])
+        for p in panneaux(doc)
+        for c in p.get("targets", [])
+        if "grafana.metriques" in c.get("rawSql", "")
+    ]
+    assert len(trouves) == 1, "attendu : un seul panneau de métriques"
+    return trouves[0]
+
+
+def options_custom(doc: Any, nom: str) -> list[str]:
+    (variable,) = [v for v in doc["templating"]["list"] if v["name"] == nom]
+    assert variable["type"] == "custom"
+    valeurs = [o["value"] for o in variable["options"]]
+    assert variable["query"].split(",") == valeurs
+    return valeurs
+
+
+def test_metriques_filtres_alignes_sur_le_schema() -> None:
+    doc = charger(METRIQUES)
+    assert options_custom(doc, "horizon") == list(LEAD_BINS)
+    assert options_custom(doc, "strate_type") == list(STRATE_TYPES)
+    # Les agrégats journaliers n'ont jamais d'IC (`sans_ic`) : pas de fenêtre `jour`.
+    assert options_custom(doc, "fenetre") == [f for f in FENETRES if f != "jour"]
+    _, sql = table_metriques(doc)
+    ordre = re.search(r"array_position\(ARRAY\[([^\]]*)\]", sql)
+    assert ordre is not None
+    assert re.findall(r"'([^']+)'", ordre.group(1)) == list(LEAD_BINS)
+
+
+def test_metriques_aucun_classement() -> None:
+    """Ordre fixe (horizon, strate, source) : jamais trié sur un score, un IC ou N."""
+    panneau, sql = table_metriques(charger(METRIQUES))
+    ordre = RE_ORDER_BY.search(sql)
+    assert ordre is not None, "ordre d'affichage non fixé"
+    colonnes = set(re.findall(r"\b[a-z_]+\b", RE_NEUTRES.sub(" ", ordre.group(1)).lower()))
+    assert colonnes <= {"array_position", "array", "lead_bin", "strate", "source"}, colonnes
+    assert not panneau.get("options", {}).get("sortBy"), "tri initial sur une colonne"
+    assert not panneau.get("transformations"), "transformation (tri, calcul) interdite"
+
+
+def test_metriques_aucun_calcul() -> None:
+    """Les scores et leurs IC sont lus tels quels dans la vue, jamais recalculés."""
+    _, sql = table_metriques(charger(METRIQUES))
+    assert not RE_CALCUL.search(sql), f"calcul dans Grafana : {sql}"
+    for colonne in COLONNES_SCORES:
+        assert re.search(rf'\b{colonne} AS "', sql), f"{colonne} absente ou transformée"
+
+
+def test_metriques_insufficient_data_et_effectif_visibles() -> None:
+    panneau, sql = table_metriques(charger(METRIQUES))
+    assert re.search(r'\bn AS "', sql) and re.search(r"\bstatut\b", sql)
+    alias = dict(re.findall(r'\b(\w+) AS "([^"]+)"', sql))
+    vides = [
+        re.compile(o["matcher"]["options"].strip("/"))
+        for o in panneau["fieldConfig"]["overrides"]
+        if o["matcher"]["id"] == "byRegexp"
+        and {"id": "noValue", "value": "insufficient_data"} in o["properties"]
+    ]
+    assert vides, "aucune cellule vide affichée comme insufficient_data"
+    for colonne in COLONNES_SCORES:
+        assert any(r.search(alias[colonne]) for r in vides), f"{colonne} : vide non signalé"
