@@ -16,7 +16,7 @@ rapport l'annonce en `insufficient_data` au lieu de rester muet.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -34,6 +34,7 @@ from wsb.schema import (
     provider_models,
     providers,
     stations,
+    uncertainty_floors,
     variables,
 )
 
@@ -106,6 +107,47 @@ def stations_sans_mise_en_service(conn: Connection) -> list[str]:
             .order_by(stations.c.code)
         ).scalars()
     )
+
+
+def plancher_applicable(
+    conn: Connection,
+    variable_id: int,
+    location_ids: Iterable[int],
+    debut: datetime,
+    fin: datetime,
+) -> float | None:
+    """Plancher d'incertitude (#168) applicable à `[debut, fin]` pour les stations des lieux.
+
+    Une version vaut de son `valid_from` à la suivante ; la première vaut aussi pour le passé.
+    Plusieurs versions ou stations sur la période : la plus grande (prudence). `None` si aucune
+    station de ces lieux n'a de plancher pour la variable.
+    """
+    if debut.tzinfo is None or fin.tzinfo is None:
+        raise ValueError("debut et fin doivent être horodatés avec fuseau (UTC)")
+    lieux = sorted(set(location_ids))
+    if not lieux:
+        return None
+    t = uncertainty_floors
+    versions = conn.execute(
+        select(t.c.station_id, t.c.valid_from, t.c.floor)
+        .join(stations, stations.c.id == t.c.station_id)
+        .where(t.c.variable_id == variable_id, stations.c.location_id.in_(lieux))
+        .order_by(t.c.station_id, t.c.valid_from)
+    ).all()
+    retenus: list[float] = []
+    for i, v in enumerate(versions):
+        suivante = versions[i + 1] if i + 1 < len(versions) else None
+        premiere = i == 0 or versions[i - 1].station_id != v.station_id
+        fin_validite = (
+            suivante.valid_from
+            if suivante is not None and suivante.station_id == v.station_id
+            else None
+        )
+        commence_avant_fin = premiere or v.valid_from <= fin
+        finit_apres_debut = fin_validite is None or fin_validite > debut
+        if commence_avant_fin and finit_apres_debut:
+            retenus.append(float(v.floor))
+    return max(retenus) if retenus else None
 
 
 def charger_lignes(
@@ -216,6 +258,7 @@ class Incertitude:
     replicats: int
     graine: int
     plancher: float
+    origine_plancher: str = "fourni par l'appelant"
 
 
 def construire_incertitude(
@@ -228,7 +271,7 @@ def construire_incertitude(
     """Bootstrap par blocs sur l'intersection : IC par cellule et paires de sources par tranche.
 
     `plancher` : plancher d'incertitude de la station (unité de la variable) ; un écart de MAE
-    plus petit donne `tied`. Pas encore stocké en base : fourni par l'appelant.
+    plus petit donne `tied`. Lu en base par l'appelant (`plancher_applicable`, #168).
     """
     if plancher < 0:
         raise ValueError("le plancher d'incertitude doit être positif ou nul")
@@ -425,7 +468,7 @@ def formater(
         )
         note_plancher = (
             f"Plancher d'incertitude de la station : {incertitude.plancher:g} "
-            "(écart de MAE en deçà → tied)"
+            f"({incertitude.origine_plancher} ; écart de MAE en deçà → tied)"
             if incertitude.plancher > 0
             else "Plancher d'incertitude de la station non fourni : verdict sans plancher"
         )

@@ -1,13 +1,16 @@
 """`wsb seed` : idempotence, mises à jour, jamais de suppression."""
 
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Connection, select, text
+from sqlalchemy.exc import DBAPIError
 
 from wsb import schema
 from wsb.referentiel import load_referentiel
+from wsb.registry import CONFIG_DIR
 from wsb.seed import SeedError, seed
 
 pytestmark = pytest.mark.db
@@ -105,6 +108,81 @@ def test_modification_retrait_retour(conn: Connection, config_dir: Path) -> None
     b = seed(conn, load_referentiel(config_dir))
     assert (b["stations"].inserees, b["stations"].modifiees) == (0, 1)
     assert conn.execute(select(schema.stations.c.active)).scalars().all() == [True]
+
+
+def _planchers(conn: Connection) -> list[Any]:
+    t = schema.uncertainty_floors
+    return list(
+        conn.execute(
+            select(t, schema.variables.c.code.label("variable"))
+            .join(schema.variables)
+            .join(schema.stations)
+            .where(schema.stations.c.code == "sta-test")
+            .order_by(schema.variables.c.code, t.c.valid_from)
+        ).all()
+    )
+
+
+def test_planchers_versions_en_ajout_seul(conn: Connection, config_dir: Path) -> None:
+    shutil.copy(CONFIG_DIR / "planchers.yaml", config_dir / "planchers.yaml")
+    b = seed(conn, load_referentiel(config_dir))
+    lignes = {r.variable: r for r in _planchers(conn)}
+    assert b["uncertainty_floors"].inserees == len(lignes) == 7
+    # Précision constructeur de la station (1,0 °C) et représentativité 0,5 °C.
+    t = lignes["temperature_2m"]
+    assert (t.sensor_component, t.sensor_source, t.representativeness) == (
+        1.0,
+        "constructeur",
+        0.5,
+    )
+    assert t.floor == pytest.approx(1.118033988749895, rel=1e-12)  # racine(1 + 0,25)
+    # Sans précision constructeur : composante par défaut (1,0 et 1,5 m/s).
+    v = lignes["wind_speed_10m"]
+    assert (v.sensor_source, v.floor) == ("defaut", pytest.approx(1.8027756377319946, rel=1e-12))
+
+    assert seed(conn, load_referentiel(config_dir))["uncertainty_floors"].vide
+
+    # Nouvelle précision : nouvelle version, l'ancienne reste.
+    _remplacer(config_dir / "stations" / "sta-test.yaml", "precision: 1.0", "precision: 0.5")
+    b = seed(conn, load_referentiel(config_dir))
+    assert b["uncertainty_floors"].inserees == 1
+    ancienne, nouvelle = [r for r in _planchers(conn) if r.variable == "temperature_2m"]
+    assert ancienne.floor == pytest.approx(1.118033988749895, rel=1e-12)
+    assert nouvelle.floor == pytest.approx(0.7071067811865476, rel=1e-12)  # racine(0,5)
+    assert ancienne.valid_from < nouvelle.valid_from
+
+    # Ajout seul : aucune modification ni suppression, même en SQL direct.
+    for sql in (
+        "UPDATE uncertainty_floors SET floor = floor",
+        "DELETE FROM uncertainty_floors",
+    ):
+        with pytest.raises(DBAPIError, match="ajout seul"), conn.begin_nested():
+            conn.execute(text(sql))
+
+
+@pytest.mark.parametrize(
+    ("plancher", "composante", "contrainte"),
+    [
+        ("2.0", "1.0", "ck_uncertainty_floors_floor"),  # incohérent avec ses composantes
+        ("'Infinity'", "1.0", "ck_uncertainty_floors_components"),  # tout serait `tied`
+        ("'NaN'", "1.0", "ck_uncertainty_floors_components"),  # seuil neutralisé
+        ("'NaN'", "'NaN'", "ck_uncertainty_floors_components"),
+    ],
+)
+def test_plancher_invalide_refuse(
+    conn: Connection, config_dir: Path, plancher: str, composante: str, contrainte: str
+) -> None:
+    seed(conn, load_referentiel(config_dir))
+    with pytest.raises(DBAPIError, match=contrainte), conn.begin_nested():
+        conn.execute(
+            text(
+                "INSERT INTO uncertainty_floors (station_id, variable_id, valid_from, floor, "
+                "sensor_component, sensor_source, representativeness, justification) "
+                f"SELECT s.id, v.id, now(), {plancher}::float8, {composante}::float8, "
+                "'defaut', 1.0, 'x' FROM stations s, variables v "
+                "WHERE s.code = 'sta-test' AND v.code = 'temperature_2m'"
+            )
+        )
 
 
 def test_perimetre_absent_en_null_sql(conn: Connection, config_dir: Path) -> None:

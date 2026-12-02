@@ -16,6 +16,33 @@ def test_config_reelle() -> None:
     assert fenetres["temperature_2m"] is None
 
 
+def test_planchers_config_reelle() -> None:
+    planchers = load_referentiel().planchers
+    assert planchers["temperature_2m"].capteur == 1.5  # constructeur, de -20 à 10 °C
+    assert planchers["temperature_2m"].representativite == 0.5
+    assert planchers["pressure_msl"].capteur == 5.0
+    assert "precipitation_1h" not in planchers  # jugée par scores catégoriels
+
+
+def test_planchers_variable_inconnue(config_dir: Path) -> None:
+    (config_dir / "planchers.yaml").write_text(
+        "version: 1\nplanchers:\n  neige: {capteur: 1, representativite: 1, justification: x}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="variables inconnues"):
+        load_referentiel(config_dir)
+
+
+def test_planchers_negatif_refuse(config_dir: Path) -> None:
+    (config_dir / "planchers.yaml").write_text(
+        "version: 1\nplanchers:\n"
+        "  temperature_2m: {capteur: -1, representativite: 1, justification: x}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="mal formé"):
+        load_referentiel(config_dir)
+
+
 def test_config_de_test(config_dir: Path) -> None:
     ref = load_referentiel(config_dir)
     assert list(ref.zones) == ["zone-test"]

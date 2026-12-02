@@ -32,7 +32,8 @@ capteurs:                       # clé = code de variable de config/variables.ya
 ```
 
 - `precision` : précision constructeur (±) **dans l'unité canonique** de la variable (°C, %,
-  hPa, m/s, degrés, mm), pas dans l'unité de la notice.
+  hPa, m/s, degrés, mm), pas dans l'unité de la notice. Elle entre dans le plancher
+  d'incertitude (`config/planchers.yaml`) à la place de la valeur par défaut.
 - `abri` : `ventile` | `non_ventile` | `aucun`. Tous les champs d'un capteur sont optionnels.
 - Retirer un fichier ne supprime rien en base : la station passe à « inactive ».
 - Normales climatologiques : station ECCC la plus proche, choisie par

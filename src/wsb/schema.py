@@ -153,6 +153,40 @@ sensors = Table(
     CheckConstraint(_in("shelter", ABRIS), name="shelter"),
 )
 
+# Plancher d'incertitude (#168, architecture §9.1) par station et variable, unité canonique.
+# Ajout seul (trigger) : une nouvelle valeur est une nouvelle version, valable à partir de
+# `valid_from` (UTC) jusqu'à la version suivante ; la première vaut aussi pour le passé.
+# `floor = sqrt(sensor_component² + representativeness²)`, vérifié par contrainte.
+SOURCES_CAPTEUR = ("constructeur", "defaut")
+uncertainty_floors = Table(
+    "uncertainty_floors",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("valid_from", DateTime(timezone=True), nullable=False),
+    Column("floor", Double, nullable=False),
+    Column("sensor_component", Double, nullable=False),
+    Column("sensor_source", Text, nullable=False),
+    Column("representativeness", Double, nullable=False),
+    Column("justification", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("station_id", "variable_id", "valid_from"),
+    CheckConstraint(
+        # PostgreSQL classe NaN au-dessus de +Infinity : `< 'Infinity'` refuse aussi NaN.
+        "sensor_component >= 0 AND representativeness >= 0 AND floor >= 0"
+        " AND sensor_component < 'Infinity'::float8 AND representativeness < 'Infinity'::float8"
+        " AND floor < 'Infinity'::float8",
+        name="components",
+    ),
+    CheckConstraint(
+        "abs(floor - sqrt(sensor_component ^ 2 + representativeness ^ 2)) <= 1e-9 * (1 + floor)",
+        name="floor",
+    ),
+    CheckConstraint(_in("sensor_source", SOURCES_CAPTEUR), name="sensor_source"),
+    CheckConstraint("justification <> ''", name="justification"),
+)
+
 providers = Table(
     "providers",
     metadata,
