@@ -14,7 +14,7 @@ import {
 import { api, mockStore } from "./api";
 import {
   chartRows,
-  OBSERVATION_HOURS,
+  observationHours,
   completeness,
   discardedObservations,
   isAccumulation,
@@ -277,7 +277,8 @@ function ForecastChart({
   const ownData = observed && !rain;
   const forecastData = ownData ? rows : undefined;
   // Graduations datées dès que l'axe dépasse 48 h (observations comprises).
-  const dated = heures + (observed ? OBSERVATION_HOURS : 0) > 48;
+  const passe = observationHours(heures);
+  const dated = heures + (observed ? passe : 0) > 48;
   return (
     <div
       className={dispersion ? "chart chart-small" : "chart"}
@@ -285,7 +286,7 @@ function ForecastChart({
       aria-label={
         dispersion
           ? `Écart max–min entre les sources, en ${unit}, sur ${heures} heures`
-          : `Prévisions de ${ids.length} sources sur ${heures} heures${observed ? `, avec les observations de la station des ${OBSERVATION_HOURS} dernières heures` : ""}, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
+          : `Prévisions de ${ids.length} sources sur ${heures} heures${observed ? `, avec les observations de la station des ${passe} dernières heures` : ""}, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
       }
     >
       <ResponsiveContainer width="100%" height="100%">
@@ -487,13 +488,15 @@ export default function App() {
     () => (forecasts.data ? chartRows(forecasts.data) : []),
     [forecasts.data],
   );
-  // Observations de la station : fenêtre passée fixe, mêmes lieu/variable.
+  // Observations de la station : fenêtre passée de même durée que l'horizon, mêmes
+  // lieu/variable.
+  const heuresPassees = observationHours(heures);
   const observations = useResource(
     "observations",
     new URLSearchParams({
       lieu: place,
       variable,
-      heures: String(OBSERVATION_HOURS),
+      heures: String(heuresPassees),
     }).toString(),
   );
   const series = useMemo(
@@ -692,7 +695,7 @@ export default function App() {
               <p className="eyebrow">REGARDS CROISÉS</p>
               <h2 id="forecast-title">
                 {hasObservations
-                  ? `${OBSERVATION_HOURS} dernières heures et ${heures} prochaines heures`
+                  ? `${heuresPassees} dernières heures et ${heures} prochaines heures`
                   : `Les prochaines ${heures} heures`}
               </h2>
               <p className="muted">

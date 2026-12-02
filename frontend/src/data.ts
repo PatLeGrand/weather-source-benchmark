@@ -67,8 +67,12 @@ export interface ChartRow {
   /** Observation de la station ; null = trou à afficher, absent = pas d'observation. */
   observation?: number | null;
 }
-/** Fenêtre passée (heures) demandée pour les observations du graphique. */
-export const OBSERVATION_HOURS = 24;
+/** Plafond de la fenêtre passée accepté par `/api/observations` (heures). */
+export const OBSERVATION_HOURS_MAX = 240;
+/** Fenêtre passée des observations : même durée que l'horizon des prévisions, plafonnée. */
+export function observationHours(horizon: number): number {
+  return Math.min(Math.max(1, Math.round(horizon)), OBSERVATION_HOURS_MAX);
+}
 const HOUR_MS = 3_600_000;
 export interface ObservationPoint {
   t: number;
