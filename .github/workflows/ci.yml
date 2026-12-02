@@ -95,3 +95,35 @@ jobs:
 
       - name: Tests (pytest)
         run: uv run pytest
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Version exacte épinglée (reproductibilité) : Node 22 LTS embarque npm 10.9.x,
+      # compatible avec le npm@10.9.2 du README du frontend.
+      - name: Installer Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      - name: Typage (TypeScript)
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
