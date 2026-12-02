@@ -170,6 +170,27 @@ def test_variables_declarees(chemin: Path) -> None:
     assert utilisees <= declarees, f"variables non déclarées : {sorted(utilisees - declarees)}"
 
 
+@pytest.mark.parametrize("chemin", FICHIERS, ids=IDS)
+def test_variables_multiples_tolerent_la_liste_vide(chemin: Path) -> None:
+    """Une variable multiple sans valeur (base vide) ne doit pas produire `IN ()`.
+
+    `= ANY(ARRAY[...]::text[])` reste valide sur une liste vide et ne renvoie aucune ligne.
+    """
+    doc = charger(chemin)
+    multiples = {
+        v["name"] for v in doc["templating"]["list"] if v.get("multi") or v.get("includeAll")
+    }
+    for p in panneaux(doc):
+        for c in p.get("targets", []):
+            sql = c.get("rawSql", "")
+            for nom in multiples:
+                usages = re.findall(rf"(.{{0,7}})\$\{{{nom}(?::\w+)?\}}(.{{0,9}})", sql)
+                for avant, apres in usages:
+                    assert avant.endswith("ARRAY[") and apres.startswith("]::text[]"), (
+                        f"{chemin.name} : ${nom} hors de ANY(ARRAY[...]::text[])"
+                    )
+
+
 def test_flags_qc_informatifs_alignes_sur_le_pipeline() -> None:
     """« Séries » sépare les relevés QC comme `appariement._qc_ok` (flags initiaux)."""
     sqls = requetes_sql(charger(DOSSIER / "series.json"))
