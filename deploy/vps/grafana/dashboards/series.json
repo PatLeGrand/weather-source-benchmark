@@ -391,7 +391,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT valid_time AS time, source AS metric, value FROM (SELECT DISTINCT ON (source, valid_time) source, valid_time, value FROM grafana.previsions WHERE lieu = '${lieu}' AND variable = '${variable}' AND source IN (${source:sqlstring}) AND $__timeFilter(valid_time) AND CASE '${horizon}' WHEN '0-6' THEN lead_time_hours < 6 WHEN '6-24' THEN lead_time_hours >= 6 AND lead_time_hours < 24 WHEN '24-48' THEN lead_time_hours >= 24 AND lead_time_hours < 48 WHEN '48-72' THEN lead_time_hours >= 48 AND lead_time_hours < 72 WHEN '72+' THEN lead_time_hours >= 72 ELSE FALSE END ORDER BY source, valid_time, lead_time_hours ASC, issued_at DESC NULLS LAST) AS dernier_run ORDER BY 1, 2",
+          "rawSql": "SELECT valid_time AS time, source AS metric, value FROM (SELECT DISTINCT ON (source, valid_time) source, valid_time, value FROM grafana.previsions WHERE lieu = '${lieu}' AND variable = '${variable}' AND source = ANY(ARRAY[${source:sqlstring}]::text[]) AND $__timeFilter(valid_time) AND CASE '${horizon}' WHEN '0-6' THEN lead_time_hours < 6 WHEN '6-24' THEN lead_time_hours >= 6 AND lead_time_hours < 24 WHEN '24-48' THEN lead_time_hours >= 24 AND lead_time_hours < 48 WHEN '48-72' THEN lead_time_hours >= 48 AND lead_time_hours < 72 WHEN '72+' THEN lead_time_hours >= 72 ELSE FALSE END ORDER BY source, valid_time, lead_time_hours ASC, issued_at DESC NULLS LAST) AS dernier_run ORDER BY 1, 2",
           "refId": "C"
         }
       ]
