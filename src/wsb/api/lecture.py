@@ -11,23 +11,35 @@ Contrat :
   `[{source, raison}]`, raison « variable non servie » ou « sémantique non tranchée »
   (`semantique: inconnue` dans le registre). Champ additif, trié par `source` ; une source
   exclue n'apparaît jamais dans `series`.
+- `/api/observations` (#177) : mesures de la station du lieu, unité canonique, sur
+  `]maintenant - heures, maintenant]`. Rien n'est filtré : chaque point porte `valide`
+  (QC sans flag excluant **et** station en service, mêmes règles que l'appariement).
+  `raison` explique l'absence de données exploitables, sinon `null`.
 """
 
 import os
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import Connection, Engine, func, select, text
+from sqlalchemy import Connection, Engine, and_, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from wsb.db import create_engine_utc
-from wsb.pipeline.appariement import ALGORITHME
+from wsb.pipeline.appariement import ALGORITHME, en_service, qc_valide
 from wsb.registry import Registre, load_registry
-from wsb.schema import job_runs, locations, pairs, variables
+from wsb.schema import (
+    job_runs,
+    locations,
+    observations,
+    pairs,
+    sensors,
+    stations,
+    variables,
+)
 
 ORIGINES_DEV = ["http://localhost:5173"]
 # Marge au-delà de la cadence de collecte (`cadence_snapshot_h` du registre) avant « retard ».
@@ -35,6 +47,11 @@ MARGE_RETARD = timedelta(hours=1)
 RAISON_NON_SERVIE = "variable non servie"
 RAISON_SEMANTIQUE = "sémantique non tranchée"
 HEURES_MAX = 240
+# `/api/observations` : pourquoi aucune donnée exploitable n'est affichable.
+SANS_STATION = "aucune station pour ce lieu"
+NON_MESUREE = "variable non mesurée par la station"
+PAS_EN_SERVICE = "station pas encore en service"
+SANS_OBSERVATION = "aucune observation valide sur la période"
 
 
 def iso_utc(dt: datetime | None) -> str | None:
@@ -61,6 +78,26 @@ def statut_source(
         return "inconnu"
     seuil = timedelta(hours=cadence_h) + MARGE_RETARD
     return "ok" if maintenant - dernier_succes < seuil else "retard"
+
+
+def raison_observations(
+    station: str | None,
+    mesuree: bool,
+    mise_en_service: date | None,
+    maintenant: datetime,
+    valides: int,
+) -> str | None:
+    """Raison de l'absence d'observation exploitable, la plus en amont d'abord ; `None` sinon.
+
+    `mise_en_service` est une date UTC : la station est en service dès 00:00 UTC ce jour-là.
+    """
+    if station is None:
+        return SANS_STATION
+    if not mesuree:
+        return NON_MESUREE
+    if mise_en_service is None or datetime.combine(mise_en_service, time(), UTC) > maintenant:
+        return PAS_EN_SERVICE
+    return SANS_OBSERVATION if valides == 0 else None
 
 
 def sources_exclues(registre: Registre, actives: set[str], variable: str) -> list[dict[str, str]]:
@@ -266,13 +303,8 @@ def creer_app(
         )
         return [{"code": r.code, "nom": r.name, "unite": r.unit} for r in conn.execute(requete)]
 
-    @api.get("/previsions")
-    def previsions(
-        conn: Conn,
-        lieu: Annotated[str, Query(min_length=1)],
-        variable: Annotated[str, Query(min_length=1)],
-        heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
-    ) -> dict[str, Any]:
+    def lieu_et_variable(conn: Connection, lieu: str, variable: str) -> tuple[int, Any]:
+        """Id du lieu actif et ligne (id, unit) de la variable active ; 404 sinon."""
         lieu_id = conn.execute(
             select(locations.c.id).where(locations.c.code == lieu, locations.c.active)
         ).scalar_one_or_none()
@@ -285,6 +317,16 @@ def creer_app(
         ).one_or_none()
         if var is None:
             raise HTTPException(404, f"variable inconnue : {variable}")
+        return int(lieu_id), var
+
+    @api.get("/previsions")
+    def previsions(
+        conn: Conn,
+        lieu: Annotated[str, Query(min_length=1)],
+        variable: Annotated[str, Query(min_length=1)],
+        heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
+    ) -> dict[str, Any]:
+        lieu_id, var = lieu_et_variable(conn, lieu, variable)
         instant = maintenant()
         params = {
             "lieu": lieu_id,
@@ -317,6 +359,80 @@ def creer_app(
             "unite": var.unit,
             "series": list(series.values()),
             "exclues": exclues,
+        }
+
+    @api.get("/observations")
+    def liste_observations(
+        conn: Conn,
+        lieu: Annotated[str, Query(min_length=1)],
+        variable: Annotated[str, Query(min_length=1)],
+        heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
+    ) -> dict[str, Any]:
+        lieu_id, var = lieu_et_variable(conn, lieu, variable)
+        instant = maintenant()
+        debut = instant - timedelta(hours=heures)
+        # Une station par lieu en pratique (le seed crée le lieu depuis la station). Sinon :
+        # celle qui a un capteur pour la variable (actif d'abord), puis par code.
+        capteur = (
+            select(sensors.c.active)
+            .where(sensors.c.station_id == stations.c.id, sensors.c.variable_id == var.id)
+            .scalar_subquery()
+        )
+        station = conn.execute(
+            select(
+                stations.c.id,
+                stations.c.code,
+                stations.c.commissioned_on,
+                capteur.is_not(None).label("mesuree"),
+            )
+            .where(stations.c.location_id == lieu_id, stations.c.active)
+            .order_by(capteur.is_(True).desc(), capteur.is_not(None).desc(), stations.c.code)
+            .limit(1)
+        ).one_or_none()
+        points: list[dict[str, Any]] = []
+        mesuree = False
+        if station is not None:
+            # Un capteur désactivé garde son historique : la variable reste « mesurée ».
+            mesuree = bool(station.mesuree)
+            # Observations flaggées ou antérieures à la mise en service : renvoyées, marquées.
+            requete = (
+                select(
+                    observations.c.valid_time,
+                    observations.c.value,
+                    and_(qc_valide(), en_service()).label("valide"),
+                )
+                .select_from(
+                    observations.join(stations, stations.c.id == observations.c.station_id)
+                )
+                .where(
+                    observations.c.station_id == station.id,
+                    observations.c.variable_id == var.id,
+                    observations.c.valid_time > debut,
+                    observations.c.valid_time <= instant,
+                )
+                .order_by(observations.c.valid_time)
+            )
+            points = [
+                {"t": iso_utc(r.valid_time), "v": r.value, "valide": bool(r.valide)}
+                for r in conn.execute(requete)
+            ]
+        mise_en_service = station.commissioned_on if station is not None else None
+        return {
+            "lieu": lieu,
+            "variable": variable,
+            "unite": var.unit,
+            "station": station.code if station is not None else None,
+            "mise_en_service": mise_en_service.isoformat() if mise_en_service else None,
+            "debut": iso_utc(debut),
+            "fin": iso_utc(instant),
+            "points": points,
+            "raison": raison_observations(
+                station.code if station is not None else None,
+                mesuree or bool(points),
+                mise_en_service,
+                instant,
+                sum(p["valide"] for p in points),
+            ),
         }
 
     @api.get("/scores")

@@ -1,7 +1,7 @@
 """API de lecture (#18) : contrat JSON, UTC et valeurs de référence sur une base jetable."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -10,10 +10,20 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, insert, select, text
+from sqlalchemy import Connection, Engine, insert, select, text, update
 from sqlalchemy.engine import make_url
 
-from wsb.api.lecture import creer_app, iso_utc, sources_exclues, statut_source
+from wsb.api.lecture import (
+    NON_MESUREE,
+    PAS_EN_SERVICE,
+    SANS_OBSERVATION,
+    SANS_STATION,
+    creer_app,
+    iso_utc,
+    raison_observations,
+    sources_exclues,
+    statut_source,
+)
 from wsb.db import create_engine_utc
 from wsb.referentiel import load_referentiel
 from wsb.registry import load_registry
@@ -22,11 +32,15 @@ from wsb.schema import (
     forecasts,
     job_runs,
     locations,
+    observations,
     provider_calls,
     provider_incidents,
     provider_models,
     providers,
+    qc_events,
     raw_payloads,
+    sensors,
+    stations,
     variables,
 )
 from wsb.seed import seed
@@ -270,7 +284,7 @@ def _remplir(conn: Connection) -> None:
 
 
 @pytest.fixture
-def client(pg_url: str, config_dir: Path) -> Iterator[TestClient]:
+def base(pg_url: str, config_dir: Path) -> Iterator[tuple[Engine, TestClient]]:
     nom = f"wsb_api_{uuid4().hex}"
     admin = create_engine_utc(pg_url, isolation_level="AUTOCOMMIT")
     with admin.connect() as c:
@@ -287,12 +301,18 @@ def client(pg_url: str, config_dir: Path) -> Iterator[TestClient]:
             seed(c, load_referentiel(config_dir))
             _remplir(c)
         registre = load_registry(config_dir / "providers.yaml", config_dir / "variables.yaml")
-        yield TestClient(creer_app(engine=engine, horloge=lambda: MAINTENANT, registre=registre))
+        app = creer_app(engine=engine, horloge=lambda: MAINTENANT, registre=registre)
+        yield engine, TestClient(app)
     finally:
         engine.dispose()
         with admin.connect() as c:
             c.execute(text(f'DROP DATABASE "{nom}"'))
         admin.dispose()
+
+
+@pytest.fixture
+def client(base: tuple[Engine, TestClient]) -> TestClient:
+    return base[1]
 
 
 @pytest.mark.db
@@ -412,3 +432,200 @@ def test_scores_indisponibles(client: TestClient) -> None:
         "raison": "observations station non disponibles",
         "paires": 0,
     }
+
+
+# --- Observations (#177) ---------------------------------------------------------------
+
+
+def test_raison_observations() -> None:
+    service = date(2026, 10, 21)
+    assert raison_observations(None, False, None, MAINTENANT, 0) == SANS_STATION
+    assert raison_observations("sta", False, service, MAINTENANT, 3) == NON_MESUREE
+    assert raison_observations("sta", True, None, MAINTENANT, 3) == PAS_EN_SERVICE
+    # Mise en service = 00:00 UTC du jour : demain -> pas encore, aujourd'hui -> en service.
+    assert raison_observations("sta", True, date(2026, 11, 19), MAINTENANT, 0) == PAS_EN_SERVICE
+    assert raison_observations("sta", True, date(2026, 11, 18), MAINTENANT, 1) is None
+    assert raison_observations("sta", True, service, MAINTENANT, 0) == SANS_OBSERVATION
+    assert raison_observations("sta", True, service, MAINTENANT, 2) is None
+
+
+def _observations(engine: Engine) -> None:
+    """Température de `sta-test` (mise en service le 2026-10-21) autour de `MAINTENANT`."""
+    with engine.begin() as conn:
+        station = conn.execute(
+            select(stations.c.id).where(stations.c.code == "sta-test")
+        ).scalar_one()
+        temp = conn.execute(
+            select(variables.c.id).where(variables.c.code == "temperature_2m")
+        ).scalar_one()
+        payload = _payload(conn, 50, "station:sta-test", MAINTENANT, location=None)
+
+        precip = conn.execute(
+            select(variables.c.id).where(variables.c.code == "precipitation_1h")
+        ).scalar_one()
+
+        def obs(
+            delta: timedelta,
+            v: float,
+            flags: list[str] | None = None,
+            var: int = temp,
+            fenetre: timedelta | None = None,
+        ) -> int:
+            fin = MAINTENANT + delta
+            return int(
+                conn.execute(
+                    insert(observations)
+                    .values(
+                        station_id=station,
+                        variable_id=var,
+                        valid_time=fin,
+                        value=v,
+                        window_start=fin - fenetre if fenetre else None,
+                        window_end=fin if fenetre else None,
+                        qc_flags=flags or [],
+                        payload_id=payload,
+                    )
+                    .returning(observations.c.id)
+                ).scalar_one()
+            )
+
+        def evenement(obs_id: int, flag: str, version: str) -> None:
+            conn.execute(
+                insert(qc_events).values(
+                    station_id=station,
+                    variable_id=temp,
+                    observation_id=obs_id,
+                    window_start=MAINTENANT - H,
+                    window_end=MAINTENANT - H,
+                    flag=flag,
+                    algorithm_version=version,
+                )
+            )
+
+        obs(-48 * H, 9.0)  # borne basse exclue
+        obs(-13 * H, -0.5)  # 2026-11-17 23:00 UTC
+        # Événement d'une autre version du QC : ignoré.
+        evenement(obs(-3 * H, 1.5), "SAUT", "qc-0")
+        # 10:00 manquante : trou, jamais comblé.
+        evenement(obs(-H, 7.0), "SAUT", "qc-1")
+        obs(-30 * timedelta(minutes=1), 40.0, ["HORS_PLAGE"])
+        obs(timedelta(0), 2.5, ["PLUIE_INCOHERENTE"])  # flag informatif : reste valide
+        obs(H, 3.0)  # futur
+        # Cumul 2026-11-17 23:30 -> 2026-11-18 00:30 UTC, à cheval sur minuit.
+        obs(-11 * H - 30 * timedelta(minutes=1), 0.4, var=precip, fenetre=H)
+
+
+def _get_obs(client: TestClient, **params: Any) -> Any:
+    r = client.get("/api/observations", params={"lieu": "sta-test"} | params)
+    assert r.status_code == 200
+    return r.json()
+
+
+@pytest.mark.db
+def test_observations(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    vide = _get_obs(client, variable="temperature_2m")
+    assert (vide["points"], vide["raison"]) == ([], SANS_OBSERVATION)
+
+    _observations(engine)
+    assert _get_obs(client, variable="temperature_2m") == {
+        "lieu": "sta-test",
+        "variable": "temperature_2m",
+        "unite": "degC",
+        "station": "sta-test",
+        "mise_en_service": "2026-10-21",
+        "debut": "2026-11-16T12:00:00Z",
+        "fin": "2026-11-18T12:00:00Z",
+        "points": [
+            {"t": "2026-11-17T23:00:00Z", "v": -0.5, "valide": True},
+            {"t": "2026-11-18T09:00:00Z", "v": 1.5, "valide": True},
+            {"t": "2026-11-18T11:00:00Z", "v": 7.0, "valide": False},
+            {"t": "2026-11-18T11:30:00Z", "v": 40.0, "valide": False},
+            {"t": "2026-11-18T12:00:00Z", "v": 2.5, "valide": True},
+        ],
+        "raison": None,
+    }
+    court = _get_obs(client, variable="temperature_2m", heures=1)
+    assert [p["t"] for p in court["points"]] == [
+        "2026-11-18T11:30:00Z",
+        "2026-11-18T12:00:00Z",
+    ]
+    # Capteur absent de la station.
+    hum = _get_obs(client, variable="relative_humidity_2m")
+    assert (hum["unite"], hum["points"], hum["raison"]) == ("percent", [], NON_MESUREE)
+    assert _get_obs(client, variable="precipitation_1h")["points"] == [
+        {"t": "2026-11-18T00:30:00Z", "v": 0.4, "valide": True}
+    ]
+
+
+@pytest.mark.db
+def test_observations_mise_en_service(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    _observations(engine)
+
+    def service(jour: date | None) -> Any:
+        with engine.begin() as conn:
+            conn.execute(
+                update(stations).where(stations.c.code == "sta-test").values(commissioned_on=jour)
+            )
+        return _get_obs(client, variable="temperature_2m")
+
+    # En service le jour même à 00:00 UTC : la mesure de la veille à 23:00 est marquée.
+    jour = service(date(2026, 11, 18))
+    assert [p["valide"] for p in jour["points"]] == [False, True, False, False, True]
+    assert (jour["mise_en_service"], jour["raison"]) == ("2026-11-18", None)
+    # Fenêtre commencée avant la mise en service (#158) : marquée, même finie après.
+    pluie = _get_obs(client, variable="precipitation_1h")
+    assert pluie["points"] == [{"t": "2026-11-18T00:30:00Z", "v": 0.4, "valide": False}]
+    assert pluie["raison"] == SANS_OBSERVATION
+    # Pas encore en service (demain ou date absente) : tout est renvoyé, rien de valide.
+    for date_service in (date(2026, 11, 19), None):
+        attente = service(date_service)
+        assert len(attente["points"]) == 5
+        assert not any(p["valide"] for p in attente["points"])
+        assert attente["raison"] == PAS_EN_SERVICE
+
+
+@pytest.mark.db
+def test_observations_lieu_sans_station(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    with engine.begin() as conn:
+        conn.execute(update(stations).values(active=False))
+    r = _get_obs(client, variable="temperature_2m")
+    assert (r["station"], r["mise_en_service"], r["points"]) == (None, None, [])
+    assert r["raison"] == SANS_STATION
+
+
+@pytest.mark.db
+def test_observations_capteurs(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    _observations(engine)
+    with engine.begin() as conn:
+        lieu = conn.execute(
+            select(locations.c.id).where(locations.c.code == "sta-test")
+        ).scalar_one()
+        # Seconde station du lieu, triée avant, sans capteur : la station mesurée l'emporte.
+        conn.execute(insert(stations).values(code="aaa", location_id=lieu, brand="X", model="Y"))
+    assert _get_obs(client, variable="temperature_2m")["station"] == "sta-test"
+    # Capteur désactivé : l'historique reste affiché, sans « variable non mesurée ».
+    with engine.begin() as conn:
+        conn.execute(update(sensors).values(active=False))
+    r = _get_obs(client, variable="temperature_2m")
+    assert (r["station"], len(r["points"]), r["raison"]) == ("sta-test", 5, None)
+    hum = _get_obs(client, variable="relative_humidity_2m")
+    assert (hum["station"], hum["raison"]) == ("aaa", NON_MESUREE)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("params", "code"),
+    [
+        ({"lieu": "inconnu", "variable": "temperature_2m"}, 404),
+        ({"lieu": "sta-test", "variable": "inconnue"}, 404),
+        ({"lieu": "sta-test", "variable": "temperature_2m", "heures": 0}, 422),
+        ({"lieu": "sta-test", "variable": "temperature_2m", "heures": 241}, 422),
+        ({"variable": "temperature_2m"}, 422),
+    ],
+)
+def test_observations_erreurs(client: TestClient, params: dict[str, Any], code: int) -> None:
+    assert client.get("/api/observations", params=params).status_code == code

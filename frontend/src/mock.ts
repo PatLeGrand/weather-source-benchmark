@@ -1,4 +1,4 @@
-import type { Endpoints, Lieu, Variable } from "./types";
+import type { Endpoints, Lieu, Observations, Variable } from "./types";
 
 const HOUR = 3_600_000;
 export const lieux: Lieu[] = [
@@ -63,7 +63,77 @@ export function mock<K extends keyof Endpoints>(
       ? requestedHours
       : 48;
   const rain = variable.code === "precipitation_1h";
+  // Valeur plausible à h heures de l'heure courante (négatif = passé), partagée avec les observations.
+  const valueAt = (h: number, t: string, bias: number, n: number) => {
+    // Québec en novembre : UTC−5. La phase reste indépendante du navigateur.
+    const localHour = (new Date(t).getUTCHours() + 19) % 24;
+    const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
+    const episode =
+      Math.max(0, Math.sin((h - 6) / 3)) * (h > 7 && h < 19 ? 1.8 : 0) +
+      (h > 33 && h < 39 ? 0.7 : 0);
+    const values: Record<string, number> = {
+      temperature_2m:
+        2 + 3.3 * cycle + bias + n * 0.8 - (lieu.code === "montreal" ? 0 : 2),
+      wind_speed_10m: Math.max(
+        0,
+        4 + 1.4 * Math.sin(h / 7) + bias * 0.6 + n * 0.8,
+      ),
+      precipitation_1h:
+        lieu.code === "quebec"
+          ? 0
+          : Math.max(
+              0,
+              episode * (1 + bias * 0.18) + (episode > 0 ? n * 0.25 : 0),
+            ),
+      relative_humidity_2m: Math.min(
+        100,
+        Math.max(0, 74 - 9 * cycle + bias * 3 + n * 3),
+      ),
+      pressure_msl: 1015 + 4 * Math.cos(h / 15) + bias + n * 0.5,
+    };
+    return Math.round(values[variable.code] * 10) / 10;
+  };
+  // Observations : horaires jusqu'à l'heure courante, avec un trou et deux points écartés.
+  const observationReason: Observations["raison"] =
+    lieu.code === "quebec"
+      ? "aucune station pour ce lieu"
+      : lieu.code === "sherbrooke"
+        ? "station pas encore en service"
+        : variable.code === "relative_humidity_2m"
+          ? "variable non mesurée par la station"
+          : null;
+  const hasStation = lieu.code !== "quebec";
+  const observationHoles = (h: number) => h >= -14 && h <= -11;
+  const observationFlagged = (h: number) => h === -20 || h === -5;
+  const observations: Observations = {
+    lieu: lieu.code,
+    variable: variable.code,
+    unite: variable.unite,
+    station: hasStation ? `sta-${lieu.code}` : null,
+    mise_en_service: !hasStation
+      ? null
+      : lieu.code === "sherbrooke"
+        ? iso(24 * 8).slice(0, 10)
+        : iso(-24 * 40).slice(0, 10),
+    debut: new Date(now - heures * HOUR).toISOString(),
+    fin: new Date(now).toISOString(),
+    points: observationReason
+      ? []
+      : Array.from({ length: heures }, (_, k) => -(heures - 1 - k))
+          .filter((h) => !observationHoles(h))
+          .map((h) => {
+            const t = iso(h);
+            const n = noise(`${lieu.code}:${variable.code}:${t}:obs`);
+            const v = valueAt(h, t, 0, n);
+            // Un point écarté par le QC est volontairement aberrant.
+            return observationFlagged(h)
+              ? { t, v: Math.round((v + 6) * 10) / 10, valide: false }
+              : { t, v, valide: true };
+          }),
+    raison: observationReason,
+  };
   const data: Endpoints = {
+    observations,
     sante: {
       statut: "ok",
       base: true,
@@ -102,40 +172,9 @@ export function mock<K extends keyof Endpoints>(
           emis_le: iso(0),
           points: Array.from({ length: heures + 1 }, (_, h) => {
             const t = iso(h);
-            // Québec en novembre : UTC−5. La phase reste indépendante du navigateur.
-            const localHour = (new Date(t).getUTCHours() + 19) % 24;
-            const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
             const n = noise(`${lieu.code}:${variable.code}:${t}:${p.id}`);
             const bias = [-0.65, 0.45, 0.85, -0.15][i];
-            const episode =
-              Math.max(0, Math.sin((h - 6) / 3)) * (h > 7 && h < 19 ? 1.8 : 0) +
-              (h > 33 && h < 39 ? 0.7 : 0);
-            const values: Record<string, number> = {
-              temperature_2m:
-                2 +
-                3.3 * cycle +
-                bias +
-                n * 0.8 -
-                (lieu.code === "montreal" ? 0 : 2),
-              wind_speed_10m: Math.max(
-                0,
-                4 + 1.4 * Math.sin(h / 7) + bias * 0.6 + n * 0.8,
-              ),
-              precipitation_1h:
-                lieu.code === "quebec"
-                  ? 0
-                  : Math.max(
-                      0,
-                      episode * (1 + bias * 0.18) +
-                        (episode > 0 ? n * 0.25 : 0),
-                    ),
-              relative_humidity_2m: Math.min(
-                100,
-                Math.max(0, 74 - 9 * cycle + bias * 3 + n * 3),
-              ),
-              pressure_msl: 1015 + 4 * Math.cos(h / 15) + bias + n * 0.5,
-            };
-            return { t, v: Math.round(values[variable.code] * 10) / 10 };
+            return { t, v: valueAt(h, t, bias, n) };
           }),
         })),
     },
