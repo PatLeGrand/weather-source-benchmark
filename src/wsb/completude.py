@@ -12,21 +12,29 @@ Station : on compte la source réellement normalisée (`observations.source_stat
 Fournisseurs : un snapshot HTTP 200 hors quarantaine couvre son créneau de cadence, même si
 plusieurs blobs le composent. Les appels HTTP sont affichés séparément : ce ne sont pas des
 snapshots.
+
+Stockage (#180) : `stocker_jour` copie ces bilans dans `completude_journaliere`, lue par Grafana
+(`grafana.completude`) ; aucune autre formule n'existe. Le job `completude` recalcule chaque
+jour les `JOURS_RECALCULES` dernières journées UTC closes, `wsb completude` une période.
 """
 
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Connection, func, select, text
+from sqlalchemy import Connection, Engine, delete, func, insert, select, text
 
 from wsb.pipeline.observations import echantillons_wu, source_station
-from wsb.schema import raw_payloads
+from wsb.schema import completude_journaliere, raw_payloads
 
 CONSOLE_ATTENDUS = 86400 / 78
 WU_ATTENDUS = 288  # un relevé toutes les 5 min
 # `history/all` peut compléter un jour jusqu'à 7 jours locaux plus tard (`wu_pws`).
 WU_RATTRAPAGE = timedelta(days=8)
+# Le bilan du jour J lit les réponses archivées jusqu'à J + 1 + `WU_RATTRAPAGE` : recalculer
+# J-1 à J-9 chaque jour fige la valeur finale de chaque journée.
+JOURS_RECALCULES = WU_RATTRAPAGE.days + 1
 
 _STATIONS = text("""
     SELECT s.code FROM stations s
@@ -121,3 +129,50 @@ def bilan_journalier(
     for bilan in bilans:
         bilan["pourcentage"] = min(100.0, 100 * float(bilan["recus"]) / float(bilan["attendus"]))
     return bilans
+
+
+def stocker_jour(conn: Connection, jour: date, *, racine: Path | None = None) -> int:
+    """Remplace les bilans stockés de la journée UTC `jour` ; l'appelant committe.
+
+    Idempotent : mêmes archives, mêmes lignes. Une source sortie du référentiel actif disparaît
+    du jour recalculé, comme dans `wsb status`. Renvoie le nombre de lignes écrites.
+    """
+    # Verrou avant le calcul : un rejeu concurrent ne peut pas écraser un bilan plus récent
+    # par un calcul fait sur une archive plus ancienne.
+    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("wsb-completude"))))
+    bilans = bilan_journalier(conn, jour, racine=racine)
+    conn.execute(delete(completude_journaliere).where(completude_journaliere.c.jour == jour))
+    if bilans:
+        conn.execute(
+            insert(completude_journaliere),
+            [
+                {
+                    "jour": jour,
+                    "type": b["type"],
+                    "source": b["source"],
+                    "lieu": b["lieu"],
+                    "recus": int(b["recus"]),
+                    "attendus": float(b["attendus"]),
+                    "pourcentage": b["pourcentage"],
+                }
+                for b in bilans
+            ],
+        )
+    return len(bilans)
+
+
+def jours_recalcules(maintenant: datetime) -> Iterator[date]:
+    """Journées UTC closes recalculées par le job, de J-1 à J-`JOURS_RECALCULES`."""
+    if maintenant.utcoffset() is None:
+        raise ValueError("maintenant doit être horodaté avec fuseau (UTC)")
+    aujourdhui = maintenant.astimezone(UTC).date()
+    return (aujourdhui - timedelta(days=recul) for recul in range(1, JOURS_RECALCULES + 1))
+
+
+def recalculer(engine: Engine, jours: Iterable[date], *, racine: Path | None = None) -> int:
+    """Recalcule et stocke chaque journée, une transaction par jour ; renvoie les lignes."""
+    lignes = 0
+    for jour in jours:
+        with engine.begin() as conn:
+            lignes += stocker_jour(conn, jour, racine=racine)
+    return lignes
