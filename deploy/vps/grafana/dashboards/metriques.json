@@ -257,7 +257,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Tableau descriptif, pas un classement.** Les sources sont listées par ordre alphabétique, sans rang. Chaque score porte sur les paires de sa propre source (pas sur des instants communs) : des IC 95 % qui se chevauchent ne permettent pas de départager deux sources, qui sont alors **ex æquo**. Le classement (différence appariée, Diebold-Mariano) relève de `wsb report`.\n\n**insufficient_data** : effectif ou nombre de blocs sous le minimum du bootstrap ; aucun score n'est affiché. Biais (ME) = prévision − observation. Paires avant la mise en service de la station exclues."
+        "content": "**Tableau descriptif, pas un classement.** Les sources sont listées par ordre alphabétique, sans rang. Chaque score porte sur les paires de sa propre source (pas sur des instants communs) : **ce tableau ne permet jamais de départager deux sources**, que leurs IC 95 % se chevauchent ou non. Seuls la différence appariée sur des instants communs et le test de Diebold-Mariano le permettent : voir `wsb report`.\n\n**insufficient_data** : effectif ou nombre de blocs sous le minimum du bootstrap ; aucun score n'est affiché. Biais (ME) = prévision − observation. Paires avant la mise en service de la station exclues."
       }
     },
     {
