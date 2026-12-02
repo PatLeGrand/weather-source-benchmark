@@ -256,6 +256,7 @@ def test_load_canonical_units() -> None:
         "wind_direction_10m": "deg",
         "wind_gusts_10m": "m/s",
         "precipitation_1h": "mm",
+        "shortwave_radiation": "W/m2",
     }
 
 

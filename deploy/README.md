@@ -32,6 +32,11 @@ jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-dep
 Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
 `sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
 
+Nouvelle variable dans `config/variables.yaml` (ex. `shortwave_radiation`, #171) : lancer
+`wsb seed` juste après le déploiement. Sans cela, `wsb normalize` échoue (explicitement) pour
+ne pas sauter d'heures. Les heures déjà normalisées ne reçoivent la variable que par
+`wsb normalize --replay --since YYYY-MM-DD` (propriétaire).
+
 # Grafana en lecture seule (#159)
 
 Interne : aucune route Caddy, port sur `127.0.0.1:3000`. Prérequis : migration 0012 appliquée.

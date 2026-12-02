@@ -4,7 +4,7 @@
 # et l'appariement (#60) s'y conforment. Toute modification passe par une PR revue.
 #
 # Unités : °C, %, hPa, m/s, degrés, mm (SI ou dérivées admises ; 1 mm = 1 kg/m²).
-# Codes d'unité utilisés : degC degF K percent hPa Pa inHg m/s km/h mph deg mm in
+# Codes d'unité utilisés : degC degF K percent hPa Pa inHg m/s km/h mph deg mm in W/m2
 #
 # Le mapping champ / unité / sémantique par fournisseur est dans config/providers.yaml (#28).
 # Ce fichier garde la définition canonique, les règles station et le vocabulaire de
@@ -198,6 +198,23 @@ variables:
         Au Québec, PRECIP_SOLIDE_POSSIBLE exclura la plupart des heures de novembre à mars :
         la pluie station n'est en pratique comparable qu'à la saison chaude.
 
+  - code: shortwave_radiation
+    nom: Rayonnement solaire global (courtes longueurs d'onde, sur plan horizontal)
+    unite: W/m2
+    aggregation_type: mean
+    fenetre: 10min
+    # Fenêtre 10 min : jamais appariée à une moyenne horaire fournisseur (fenêtres ≠).
+    appariement: fenetre
+    plage_valide: {min: 0, max: 1600}
+    station: {champ: solarRadiation, unite_source: W/m2, regle: moyenne_10min}
+    note: >
+      Sert au QC RADIATION_ERROR de temperature_2m (#171, docs/qc.md), non comparé aux
+      fournisseurs. Plage : constante solaire 1361 W/m², pics d'amplification nuageuse
+      mesurés jusqu'à ~1500 W/m² au sol. Source API PWS : seul `solarRadiationHigh` (max
+      5 min) existe, la valeur est alors une moyenne de maxima, légèrement surestimée par
+      nuages fragmentés. Capteur amateur (souvent une cellule de luminosité convertie) :
+      ordre de grandeur, pas une mesure de pyranomètre.
+
 # Normalisation fournisseur → convention (#57), selon `semantique` :
 #   instant                    → valid_time = heure donnée
 #   somme_heure_precedente     → fenêtre ]t−1h, t] étiquetée t (déjà conforme)
@@ -209,5 +226,5 @@ variables:
 #   inconnue                   → variable NON normalisée (donc non comparée) tant que la
 #                                fiche ne l'a pas tranchée
 
-# Collectées en brut mais hors MVP (non comparées en phase 1) : UV, solarRadiation,
-# pression station (non transmise).
+# Collectées en brut mais hors MVP (non comparées en phase 1) : UV, pression station (non
+# transmise). solarRadiation est normalisé (shortwave_radiation) pour le QC seulement.
