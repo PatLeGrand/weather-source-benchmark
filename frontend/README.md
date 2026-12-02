@@ -33,6 +33,9 @@ bun x npm@10.9.2 --prefix frontend run build
 bun x npm@10.9.2 --prefix frontend run preview
 ```
 
+Le job CI `frontend` (`.github/workflows/ci.yml`) exécute `npm ci`, lint, typecheck et build
+avec Node 22.23.5 épinglé, et échoue sur toute erreur ESLint ou TypeScript.
+
 Le build est généré dans `frontend/dist/`, avec `base: '/'`. Pour un build mock :
 `VITE_MOCK=1 bun x npm@10.9.2 --prefix frontend run build`.
 Le serveur de production doit servir `/api` séparément (le proxy est réservé au dev).
