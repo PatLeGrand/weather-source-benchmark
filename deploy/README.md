@@ -66,6 +66,10 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   « Séries » : observations vs prévisions par source et tranche d'horizon, en UTC ; gris = avant
   mise en service, orange = flag QC de normalisation (pas les `qc_events`). Limites : choisir
   le lieu de la station (non lié), cumuls appariés sur `valid_time` seul.
+  « Métriques » : MAE, RMSE, biais et IC 95 % lus tels quels dans `grafana.metriques`, filtrés
+  par fenêtre (30j, 90j, cumul) et date de fin, strate et horizon. Tableau descriptif, pas un
+  classement : ordre alphabétique, IC qui se chevauchent = ex æquo (classement : `wsb report`) ;
+  `insufficient_data` affiché tel quel avec N. Précipitations absentes (voir `wsb precip`).
 
 # Station via Weather Underground (#151)
 
