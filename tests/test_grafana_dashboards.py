@@ -187,6 +187,18 @@ def test_flags_qc_informatifs_alignes_sur_le_pipeline() -> None:
 # --- « Métriques » (#160) : afficher la vue `grafana.metriques`, sans classer ni calculer. ---
 
 METRIQUES = DOSSIER / "metriques.json"
+SERIES = DOSSIER / "series.json"
+
+
+def test_series_lieu_deduit_de_la_station() -> None:
+    """Le lieu des prévisions est celui de la station choisie (#189), pas un choix libre."""
+    (lieu,) = [v for v in charger(SERIES)["templating"]["list"] if v["name"] == "lieu"]
+    requete = lieu["query"]
+    assert "FROM grafana.observations" in requete
+    # Valeur échappée par Grafana (`:sqlstring`) : jamais interpolée brute.
+    assert re.search(r"WHERE station = \$\{station:sqlstring\}", requete), requete
+
+
 # Colonnes de score de la vue : seules à pouvoir être vides (`insufficient_data`).
 COLONNES_SCORES = tuple(
     f"{m}{suffixe}" for m in IC_METRIQUES for suffixe in ("", "_ci_low", "_ci_high")

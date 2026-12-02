@@ -1,6 +1,7 @@
 """Migrations : conformes au schéma déclaré, et réversibles."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -9,10 +10,12 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import CheckConstraint, Connection, inspect, text
 from sqlalchemy.exc import DBAPIError
+from test_pipeline_metriques import T, _inserer_obs, ids_metriques
 
 from wsb import schema
 
 pytestmark = pytest.mark.db
+__all__ = ["ids_metriques"]  # fixture réutilisée
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
@@ -112,3 +115,33 @@ def test_wsb_lecture_ne_lit_que_le_schema_grafana(conn: Connection) -> None:
         with pytest.raises(DBAPIError, match="permission denied"):
             conn.execute(text(interdit))
         conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+
+
+def test_0015_lieu_de_la_station_dans_grafana_observations(
+    conn: Connection, ids_metriques: dict[str, Any]
+) -> None:
+    cfg = _config(conn)
+    _inserer_obs(conn, ids_metriques, "temperature_2m", T, 10.0)
+    requete = text("SELECT station, lieu FROM grafana.observations")
+    # Lieu = code du lieu de la station (une station porte le code de son lieu, #38).
+    assert conn.execute(requete).all() == [("sta-test", "sta-test")]
+
+    conn.execute(text("CREATE ROLE wsb_test_lieu NOLOGIN IN ROLE wsb_lecture"))
+
+    def lue_par_wsb_lecture(sql: str) -> list[Any]:
+        conn.execute(text("SET LOCAL ROLE wsb_test_lieu"))
+        try:
+            return list(conn.execute(text(sql)).all())
+        finally:
+            conn.execute(text("RESET ROLE"))
+
+    # Vue recréée par le downgrade : lisible par `wsb_lecture`, sans `lieu`.
+    command.downgrade(cfg, "0014")
+    colonnes = {c["name"] for c in inspect(conn).get_columns("observations", "grafana")}
+    assert "lieu" not in colonnes
+    assert lue_par_wsb_lecture("SELECT station FROM grafana.observations") == [("sta-test",)]
+    # Et de nouveau après l'upgrade.
+    command.upgrade(cfg, "head")
+    assert lue_par_wsb_lecture("SELECT station, lieu FROM grafana.observations") == [
+        ("sta-test", "sta-test")
+    ]
