@@ -1,4 +1,4 @@
-import type { Previsions } from "./types";
+import type { Observations, Previsions } from "./types";
 import { hash } from "./mock";
 
 // Couleur stable par source « fournisseur/modèle » ; à défaut, couleur du fournisseur.
@@ -64,6 +64,87 @@ export interface ChartRow {
   values: Record<string, number | null>;
   range: [number, number] | null;
   spread: number | null;
+  /** Observation de la station ; null = trou à afficher, absent = pas d'observation. */
+  observation?: number | null;
+}
+/** Fenêtre passée (heures) demandée pour les observations du graphique. */
+export const OBSERVATION_HOURS = 24;
+const HOUR_MS = 3_600_000;
+export interface ObservationPoint {
+  t: number;
+  observation: number | null;
+}
+/**
+ * Série des observations valides pour la courbe, triée. Aucune interpolation :
+ * quand deux observations valides sont distantes de plus d'une heure, un point
+ * `null` est inséré entre elles pour que la courbe soit interrompue.
+ */
+export function observationSeries(
+  observations: Observations | undefined,
+): ObservationPoint[] {
+  const valid = (observations?.points ?? [])
+    .filter((point) => point.valide && Number.isFinite(point.v))
+    .map((point) => ({ t: Date.parse(point.t), v: point.v }))
+    .filter((point) => Number.isFinite(point.t))
+    .sort((a, b) => a.t - b.t);
+  return valid.flatMap((point, i): ObservationPoint[] => {
+    const previous = valid[i - 1];
+    const gap: ObservationPoint[] =
+      previous && point.t - previous.t > HOUR_MS
+        ? [{ t: previous.t + (point.t - previous.t) / 2, observation: null }]
+        : [];
+    return [...gap, { t: point.t, observation: point.v }];
+  });
+}
+/**
+ * Lignes de prévision + heures observées, triées. Les prévisions ne sont jamais
+ * modifiées : les lignes ajoutées n'ont aucune valeur de prévision et ne servent
+ * qu'à l'axe, au tooltip et au tableau (les séries du graphique portent leurs
+ * propres données).
+ */
+export function withObservations(
+  rows: ChartRow[],
+  series: ObservationPoint[],
+): ChartRow[] {
+  if (!series.length) return rows;
+  const merged = new Map<number, ChartRow>(
+    rows.map((row) => [row.t, { ...row }]),
+  );
+  for (const point of series) {
+    const row = merged.get(point.t) ?? {
+      t: point.t,
+      values: {},
+      range: null,
+      spread: null,
+    };
+    row.observation = point.observation;
+    merged.set(point.t, row);
+  }
+  return [...merged.values()].sort((a, b) => a.t - b.t);
+}
+/** Nombre d'observations écartées (contrôle qualité ou avant la mise en service). */
+export const discardedObservations = (observations?: Observations): number =>
+  observations?.points.filter((point) => !point.valide).length ?? 0;
+/** Explication lisible quand il n'y a pas d'observation exploitable. */
+export function observationsMessage(observations: Observations): string | null {
+  switch (observations.raison) {
+    case null:
+      return null;
+    case "aucune station pour ce lieu":
+      return "Pas d’observations : aucune station n’est associée à ce lieu.";
+    case "variable non mesurée par la station":
+      return "Pas d’observations : cette variable n’est pas mesurée par la station.";
+    case "station pas encore en service":
+      return `Pas encore d’observations : station pas encore en service${
+        observations.mise_en_service
+          ? ` (mise en service prévue le ${observations.mise_en_service})`
+          : ""
+      }.`;
+    case "aucune observation valide sur la période":
+      return "Pas d’observations valides sur les dernières heures : elles ont toutes été écartées par le contrôle qualité ou sont absentes.";
+    default:
+      return `Pas d’observations : ${String(observations.raison)}.`;
+  }
 }
 export function chartRows(previsions: Previsions): ChartRow[] {
   // Un seul point par source et heure ; en cas de plusieurs modèles, l'émission la plus récente gagne.

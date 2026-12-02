@@ -41,6 +41,29 @@ export interface Previsions {
   series: Serie[];
   exclues?: { source: string; raison: string }[];
 }
+export interface PointObservation {
+  t: ISODate;
+  v: number;
+  /** false : écartée par le contrôle qualité ou antérieure à la mise en service. */
+  valide: boolean;
+}
+export type RaisonObservations =
+  | "aucune station pour ce lieu"
+  | "variable non mesurée par la station"
+  | "station pas encore en service"
+  | "aucune observation valide sur la période";
+export interface Observations {
+  lieu: string;
+  variable: string;
+  unite: string;
+  station: string | null;
+  /** Date UTC (AAAA-MM-JJ). */
+  mise_en_service: string | null;
+  debut: ISODate;
+  fin: ISODate;
+  points: PointObservation[];
+  raison: RaisonObservations | null;
+}
 export interface Scores {
   disponible: false;
   raison: string;
@@ -52,5 +75,6 @@ export interface Endpoints {
   lieux: Lieu[];
   variables: Variable[];
   previsions: Previsions;
+  observations: Observations;
   scores: Scores;
 }

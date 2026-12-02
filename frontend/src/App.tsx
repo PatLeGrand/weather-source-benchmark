@@ -14,16 +14,21 @@ import {
 import { api, mockStore } from "./api";
 import {
   chartRows,
+  OBSERVATION_HOURS,
   completeness,
+  discardedObservations,
   isAccumulation,
   local,
   number,
+  observationSeries,
+  observationsMessage,
   relative,
   sourceColor,
   unitLabel,
   utc,
+  withObservations,
 } from "./data";
-import type { ChartRow } from "./data";
+import type { ChartRow, ObservationPoint } from "./data";
 import type { Endpoints, Source, StatutSource } from "./types";
 
 type Theme = "auto" | "light" | "dark";
@@ -192,6 +197,19 @@ function SourceCard({ source, now }: { source: Source; now: number }) {
     </article>
   );
 }
+/** Environ six graduations horaires alignées sur l'heure UTC, sur toute la plage. */
+function timeTicks(rows: ChartRow[]): number[] {
+  if (!rows.length) return [];
+  const hour = 3_600_000;
+  const first = rows[0].t;
+  const last = rows[rows.length - 1].t;
+  const step =
+    [3, 6, 12, 24, 48].find((h) => (last - first) / (h * hour) <= 7) ?? 48;
+  const ticks: number[] = [];
+  const start = Math.ceil(first / (step * hour)) * step * hour;
+  for (let t = start; t <= last; t += step * hour) ticks.push(t);
+  return ticks;
+}
 function TimeTick({
   x,
   y,
@@ -235,6 +253,7 @@ function ForecastChart({
   now,
   heures,
   dispersion = false,
+  series = [],
 }: {
   rows: ChartRow[];
   ids: string[];
@@ -244,7 +263,21 @@ function ForecastChart({
   now: number;
   heures: number;
   dispersion?: boolean;
+  /** Observations valides de la station (avec trous `null`) ; courbe tracée si non vide. */
+  series?: ObservationPoint[];
 }) {
+  const observed = !dispersion && series.length > 0;
+  // Les prévisions et la bande gardent leurs propres lignes (`data`) : seules les
+  // données du graphique (axe, tooltip) incluent les heures observées.
+  const chartRows = observed ? withObservations(rows, series) : rows;
+  // Pluie : pas de données par série. recharts calcule la largeur des barres sur
+  // l'ensemble des abscisses de toutes les séries ; des horodatages en double la
+  // ramènent à 0. Les barres n'ont pas besoin de continuité, et les heures ajoutées
+  // pour les observations précèdent toujours les prévisions.
+  const ownData = observed && !rain;
+  const forecastData = ownData ? rows : undefined;
+  // Graduations datées dès que l'axe dépasse 48 h (observations comprises).
+  const dated = heures + (observed ? OBSERVATION_HOURS : 0) > 48;
   return (
     <div
       className={dispersion ? "chart chart-small" : "chart"}
@@ -252,12 +285,12 @@ function ForecastChart({
       aria-label={
         dispersion
           ? `Écart max–min entre les sources, en ${unit}, sur ${heures} heures`
-          : `Prévisions de ${ids.length} sources sur ${heures} heures, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
+          : `Prévisions de ${ids.length} sources sur ${heures} heures${observed ? `, avec les observations de la station des ${OBSERVATION_HOURS} dernières heures` : ""}, en ${unit}. Valeurs détaillées dans le tableau ci-dessous.`
       }
     >
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart
-          data={rows}
+          data={chartRows}
           margin={{ top: 25, right: 20, bottom: 5, left: 0 }}
           accessibilityLayer
         >
@@ -270,11 +303,14 @@ function ForecastChart({
             type="number"
             dataKey="t"
             domain={["dataMin", "dataMax"]}
+            // Avec des séries à données propres, recharts ne gradue qu'une partie de
+            // l'axe : graduations explicites sur toute la plage.
+            ticks={observed ? timeTicks(chartRows) : undefined}
             scale="time"
-            tick={<TimeTick dated={heures > 48} />}
+            tick={<TimeTick dated={dated} />}
             tickCount={6}
-            tickFormatter={(value: number) => local(value, heures > 48)}
-            height={heures > 48 ? 45 : 30}
+            tickFormatter={(value: number) => local(value, dated)}
+            height={dated ? 45 : 30}
             tickLine={false}
             axisLine={false}
             minTickGap={42}
@@ -289,35 +325,34 @@ function ForecastChart({
           />
           <Tooltip
             cursor={{ stroke: "var(--muted)", strokeDasharray: "3 3" }}
-            content={({ active, payload, label }) =>
-              active && payload?.length ? (
+            content={({ active, payload, label }) => {
+              const entries = (active ? (payload ?? []) : []).filter(
+                (entry) =>
+                  entry.dataKey !== "range" &&
+                  entry.value !== null &&
+                  entry.value !== undefined,
+              );
+              return entries.length ? (
                 <div className="chart-tooltip">
                   <strong title={utc(Number(label))}>
                     {local(Number(label), true)}
                   </strong>
                   <small>{utc(Number(label))}</small>
-                  {payload
-                    .filter(
-                      (entry) =>
-                        entry.dataKey !== "range" &&
-                        entry.value !== null &&
-                        entry.value !== undefined,
-                    )
-                    .map((entry, i) => (
-                      <div key={i}>
-                        <span style={{ color: entry.color }}>●</span>{" "}
-                        {entry.name}{" "}
-                        <b>
-                          {number(Number(entry.value))} {unit}
-                        </b>
-                      </div>
-                    ))}
+                  {entries.map((entry, i) => (
+                    <div key={i}>
+                      <span style={{ color: entry.color }}>●</span> {entry.name}{" "}
+                      <b>
+                        {number(Number(entry.value))} {unit}
+                      </b>
+                    </div>
+                  ))}
                 </div>
-              ) : null
-            }
+              ) : null;
+            }}
           />
           {!dispersion && (
             <Area
+              data={forecastData}
               type="linear"
               dataKey="range"
               name="Étendue min–max"
@@ -347,7 +382,11 @@ function ForecastChart({
               rain ? (
                 <Bar
                   key={id}
-                  dataKey={(row) => (row as ChartRow).values[id] ?? null}
+                  // Bar ignore un `data` propre : il lit les lignes du graphique ; une
+                  // ligne ajoutée pour les observations n'a pas de valeur, donc pas de barre.
+                  dataKey={(row) =>
+                    (row as Partial<ChartRow>).values?.[id] ?? null
+                  }
                   name={names[id] ?? id}
                   fill={sourceColor(id)}
                   maxBarSize={8}
@@ -357,8 +396,12 @@ function ForecastChart({
               ) : (
                 <Line
                   key={id}
+                  data={forecastData}
                   type="linear"
-                  dataKey={(row) => (row as ChartRow).values[id] ?? null}
+                  // recharts évalue aussi ce dataKey sur les données des observations (sans values).
+                  dataKey={(row) =>
+                    (row as Partial<ChartRow>).values?.[id] ?? null
+                  }
                   name={names[id] ?? id}
                   stroke={sourceColor(id)}
                   strokeWidth={2.2}
@@ -369,6 +412,21 @@ function ForecastChart({
                 />
               ),
             )
+          )}
+          {observed && (
+            // Trait plein épais, neutre, avec points : distinct des prévisions.
+            <Line
+              data={ownData ? series : undefined}
+              type="linear"
+              dataKey="observation"
+              name="Observations (station)"
+              stroke="var(--text)"
+              strokeWidth={3}
+              dot={{ r: 3, fill: "var(--text)", stroke: "var(--surface)" }}
+              activeDot={{ r: 5 }}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
           )}
           {!dispersion && (
             <ReferenceLine
@@ -429,6 +487,33 @@ export default function App() {
     () => (forecasts.data ? chartRows(forecasts.data) : []),
     [forecasts.data],
   );
+  // Observations de la station : fenêtre passée fixe, mêmes lieu/variable.
+  const observations = useResource(
+    "observations",
+    new URLSearchParams({
+      lieu: place,
+      variable,
+      heures: String(OBSERVATION_HOURS),
+    }).toString(),
+  );
+  const series = useMemo(
+    () => observationSeries(observations.data),
+    [observations.data],
+  );
+  const hasObservations = series.length > 0;
+  // Tableau : heures prévues + heures observées (hors points de coupure `null`).
+  const tableRows = useMemo(
+    () =>
+      withObservations(
+        rows,
+        series.filter((point) => point.observation !== null),
+      ),
+    [rows, series],
+  );
+  const observationNote = observations.data
+    ? observationsMessage(observations.data)
+    : null;
+  const discarded = discardedObservations(observations.data);
   const ids = [
     ...new Set(forecasts.data?.series.map((serie) => serie.source) ?? []),
   ];
@@ -605,7 +690,11 @@ export default function App() {
           <div className="chart-heading">
             <div>
               <p className="eyebrow">REGARDS CROISÉS</p>
-              <h2 id="forecast-title">Les prochaines {heures} heures</h2>
+              <h2 id="forecast-title">
+                {hasObservations
+                  ? `${OBSERVATION_HOURS} dernières heures et ${heures} prochaines heures`
+                  : `Les prochaines ${heures} heures`}
+              </h2>
               <p className="muted">
                 Des prévisions différentes, une même fenêtre d’observation.
               </p>
@@ -656,18 +745,33 @@ export default function App() {
           {variables.error && (
             <State error={variables.error} retry={variables.retry} />
           )}
-          {forecasts.data && rows.length ? (
+          {/* Conteneur live toujours présent ; le bouton est hors de la région live. */}
+          <p className="excluded-sources" role="status">
+            {observations.error
+              ? `Observations indisponibles : ${observations.error}`
+              : (observationNote ??
+                (discarded > 0
+                  ? `${discarded} observation${discarded > 1 ? "s" : ""} écartée${discarded > 1 ? "s" : ""} (contrôle qualité ou avant mise en service).`
+                  : ""))}
+          </p>
+          {observations.error && (
+            <button className="text-button" onClick={observations.retry}>
+              Réessayer les observations
+            </button>
+          )}
+          {(forecasts.data && rows.length) || hasObservations ? (
             <>
               <div className="chart-unit">
                 {variables.data?.find((v) => v.code === variable)?.nom ??
                   variable}{" "}
                 <span>({unit})</span>
               </div>
-              {flat ? (
+              {flat && (
                 <div className="zero-forecast" role="status">
                   {zeroMessage}
                 </div>
-              ) : (
+              )}
+              {(!flat || hasObservations) && (
                 <ForecastChart
                   rows={rows}
                   ids={ids}
@@ -676,6 +780,7 @@ export default function App() {
                   rain={isAccumulation(variable)}
                   now={now}
                   heures={heures}
+                  series={series}
                 />
               )}
               <div className="chart-footer">
@@ -686,8 +791,14 @@ export default function App() {
                       {names[id] ?? id}
                     </li>
                   ))}
+                  {hasObservations && (
+                    <li>
+                      <span style={{ background: "var(--text)", height: 4 }} />
+                      Observations (station)
+                    </li>
+                  )}
                 </ul>
-                {!flat && (
+                {!flat && rows.length > 0 && (
                   <span className="band-key">
                     <i />
                     Bande min–max entre sources
@@ -714,10 +825,13 @@ export default function App() {
                             {names[id] ?? id}
                           </th>
                         ))}
+                        {hasObservations && (
+                          <th scope="col">Observations (station)</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((row) => (
+                      {tableRows.map((row) => (
                         <tr key={row.t}>
                           <th scope="row">
                             <time
@@ -735,6 +849,13 @@ export default function App() {
                                 : number(row.values[id])}
                             </td>
                           ))}
+                          {hasObservations && (
+                            <td>
+                              {row.observation == null
+                                ? "—"
+                                : number(row.observation)}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -742,7 +863,8 @@ export default function App() {
                 </div>
               </details>
             </>
-          ) : (
+          ) : null}
+          {!(forecasts.data && rows.length) && (
             <State
               error={forecasts.error}
               retry={forecasts.retry}
