@@ -62,6 +62,8 @@ def upgrade() -> None:
         unique=True,
         postgresql_nulls_not_distinct=True,
     )
+    # Le job `completude` (compte `wsb_app`) remplace les lignes d'un jour : DELETE + INSERT.
+    op.execute(f"GRANT SELECT, INSERT, DELETE ON {TABLE} TO wsb_app")
     # Vue possédée par le propriétaire du schéma : lisible par `wsb_lecture` via les
     # privilèges par défaut posés en 0012.
     op.execute(f"CREATE VIEW grafana.completude WITH (security_barrier) AS {VUE_COMPLETUDE}")

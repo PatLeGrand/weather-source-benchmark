@@ -1,0 +1,272 @@
+{
+  "id": null,
+  "uid": "wsb-completude",
+  "title": "Complétude par source",
+  "description": "Complétude journalière de la station et de chaque fournisseur/modèle, lue telle quelle dans la vue grafana.completude (calcul de wsb status, stocké par le job completude). Journées UTC closes seulement. Critère de sortie MVP : 98 %.",
+  "tags": ["wsb"],
+  "timezone": "utc",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "graphTooltip": 0,
+  "links": [],
+  "liveNow": false,
+  "fiscalYearStartMonth": 0,
+  "weekStart": "",
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Complétude sur 7 et 30 jours UTC (seuil 98 %)",
+      "description": "Moyenne des pourcentages journaliers stockés (chaque jour plafonné à 100 %) sur les 7 et 30 dernières journées UTC closes, indépendamment de la période choisie en haut. « Jours » : journées présentes dans la vue ; moins de 7 ou 30 signale une source récente, une station pas encore en service ou un job completude manquant. Rouge sous 98 %.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wsb-postgres"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/%/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 98
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Jours sur 7"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 7
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Jours sur 30"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 30
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wsb-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT c.type AS \"Type\", c.source AS \"Source\", c.lieu AS \"Lieu\", avg(c.pourcentage) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"7 j (%)\", count(*) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"Jours sur 7\", avg(c.pourcentage) AS \"30 j (%)\", count(*) AS \"Jours sur 30\" FROM grafana.completude c WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 30 AND c.jour < (now() AT TIME ZONE 'UTC')::date GROUP BY c.type, c.source, c.lieu ORDER BY c.type DESC, c.source, c.lieu NULLS FIRST",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Complétude journalière par source (UTC, seuil 98 %)",
+      "description": "Pourcentage de chaque journée UTC close, tel que stocké. La journée en cours n'apparaît qu'une fois close et calculée (job completude, 01:10 UTC) ; la station WU peut encore monter pendant 9 jours (rattrapage history/all).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wsb-postgres"
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 98
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "always",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wsb-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT c.debut AS time, c.source || coalesce(' @ ' || c.lieu, '') AS metric, c.pourcentage AS value FROM grafana.completude c WHERE $__timeFilter(c.debut) ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

@@ -71,6 +71,10 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   classement : ordre alphabétique, ne départage jamais deux sources, même à IC disjoints
   (échantillons propres à chaque source ; classement : `wsb report`) ;
   `insufficient_data` affiché tel quel avec N. Précipitations absentes (voir `wsb precip`).
+  « Complétude » (#180) : station et chaque fournisseur/modèle sur 7 et 30 journées UTC closes
+  (moyenne des % journaliers de `wsb status`), rouge sous 98 %. Rempli par le job `completude`
+  (01:10 UTC, J-1 à J-9) ; une fois au déploiement, l'historique :
+  `sudo /opt/wsb/app/deploy/proprietaire.sh wsb completude --since <mise en service>`.
 
 # Station via Weather Underground (#151)
 

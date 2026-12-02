@@ -206,6 +206,7 @@ CLES = ("type", "source", "lieu", "recus", "attendus", "pourcentage")
 
 
 def _vue(conn: Connection, jour: date) -> list[dict[str, Any]]:
+    conn.execute(text("RESET ROLE"))  # `wsb_app` n'a pas accès au schéma `grafana`
     return [
         dict(r)
         for r in conn.execute(
@@ -266,6 +267,8 @@ def test_vue_grafana_egale_bilan_journalier(
         conn, tmp_path, 2, debut + timedelta(days=5), [debut + timedelta(hours=15)], "sta-wu"
     )
 
+    # Écrit avec le compte des jobs (`wsb_app`), comme le job `completude` en production.
+    conn.execute(text("SET LOCAL ROLE wsb_app"))
     # Même ordre que la vue : stations puis fournisseurs, par source et lieu.
     attendus = sorted(
         bilan_journalier(conn, jour, racine=tmp_path),
@@ -288,6 +291,7 @@ def test_vue_grafana_egale_bilan_journalier(
     assert (par_cle[om, "sta-test"]["recus"], par_cle[om, "sta-wu"]["recus"]) == (2, 0)
 
     # Idempotent : un recalcul remplace les lignes du jour sans en ajouter.
+    conn.execute(text("SET LOCAL ROLE wsb_app"))
     assert stocker_jour(conn, jour, racine=tmp_path) == len(attendus)
     assert [{k: v[k] for k in CLES} for v in _vue(conn, jour)] == [
         {k: v[k] for k in CLES} for v in vue
