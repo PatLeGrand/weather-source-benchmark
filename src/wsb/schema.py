@@ -562,6 +562,62 @@ metric_aggregates = Table(
     Index(None, "fenetre", "period_end"),  # dernière fenêtre calculée (Grafana)
 )
 
+# Journal des décisions (#200, architecture §12.4) : quelle source retenir par cellule
+# (variable, tranche d'échéance, fenêtre) sur une période. Contrairement aux autres tables
+# dérivées, ajout seul (trigger `ajout_seul()`, `wsb_app` limité à SELECT et INSERT) : un
+# recalcul ajoute une décision, ne réécrit jamais, pour comparer les décisions passées. La
+# décision courante d'une cellule est la plus récente (`decide_le`, puis `id`).
+# `candidats` : liste JSON d'un objet par source comparée (`wsb.pipeline.selections`).
+# Seules les fenêtres avec IC sont décidables (`jour` n'en a pas).
+FENETRES_DECISION = ("30j", "90j", "cumul")
+STATUTS_SELECTION = ("selected", "tied", "insufficient_data")
+
+selections = Table(
+    "selections",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("lead_bin", Text, nullable=False),
+    Column("fenetre", Text, nullable=False),
+    Column("period_start", DateTime(timezone=True), nullable=False),
+    Column("period_end", DateTime(timezone=True), nullable=False),
+    Column("status", Text, nullable=False),
+    # Source retenue et sa P(meilleur) : présentes si et seulement si `selected`.
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id")),
+    Column("p_meilleur", Double),
+    Column("candidats", JSONB, nullable=False),
+    Column("motif", Text, nullable=False),
+    Column("algorithm_version", Text, nullable=False),
+    Column("decide_le", DateTime(timezone=True), nullable=False),
+    Column("valide_jusqu_au", DateTime(timezone=True), nullable=False),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES_DECISION), name="fenetre"),
+    CheckConstraint(_dans("status", STATUTS_SELECTION), name="status"),
+    CheckConstraint("period_start < period_end", name="period"),
+    # Une décision ne s'appuie que sur des données passées, et expire après avoir été prise.
+    CheckConstraint("decide_le >= period_end AND valide_jusqu_au > decide_le", name="validite"),
+    CheckConstraint(
+        "(status = 'selected') = (provider_model_id IS NOT NULL)"
+        " AND (provider_model_id IS NULL) = (p_meilleur IS NULL)"
+        " AND (p_meilleur IS NULL OR p_meilleur BETWEEN 0 AND 1)",
+        name="retenue",
+    ),
+    # Liste JSON ; la source retenue en fait partie ; un ex æquo départage au moins deux
+    # sources. CASE : PostgreSQL ne garantit pas l'ordre d'évaluation d'un AND.
+    CheckConstraint(
+        "CASE WHEN jsonb_typeof(candidats) <> 'array' THEN false"
+        " WHEN status = 'selected' THEN candidats @> jsonb_build_array("
+        "jsonb_build_object('provider_model_id', provider_model_id))"
+        " WHEN status = 'tied' THEN jsonb_array_length(candidats) >= 2"
+        " ELSE true END",
+        name="candidats",
+    ),
+    CheckConstraint("motif <> ''", name="motif"),
+    CheckConstraint("algorithm_version <> ''", name="algorithm_version"),
+    # Dernière décision par cellule.
+    Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),
+)
+
 # Complétude journalière (#180) : copie de `wsb.completude.bilan_journalier`, seul calcul,
 # écrite par le job `completude` et `wsb completude`. Table dérivée : les lignes d'un jour sont
 # remplacées à chaque recalcul (rattrapage WU `history/all`). `lieu` : NULL pour une station.

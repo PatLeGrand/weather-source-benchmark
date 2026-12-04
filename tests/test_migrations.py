@@ -8,11 +8,14 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import CheckConstraint, Connection, inspect, text
 from sqlalchemy.exc import DBAPIError
 from test_pipeline_metriques import T, _inserer_obs, ids_metriques
 
 from wsb import schema
+from wsb.referentiel import load_referentiel
+from wsb.seed import seed
 
 pytestmark = pytest.mark.db
 __all__ = ["ids_metriques"]  # fixture réutilisée
@@ -145,3 +148,48 @@ def test_0015_lieu_de_la_station_dans_grafana_observations(
     assert lue_par_wsb_lecture("SELECT station, lieu FROM grafana.observations") == [
         ("sta-test", "sta-test")
     ]
+
+
+def test_une_seule_tete_alembic() -> None:
+    # Deux migrations parallèles sur la même révision parente : à renuméroter avant fusion.
+    assert len(ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_heads()) == 1
+
+
+def test_0018_selections_reversible_et_protegee(conn: Connection) -> None:
+    cfg = _config(conn)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0017")
+    assert "selections" not in inspect(conn).get_table_names()
+    command.upgrade(cfg, "head")
+    # Trigger et droits recréés : la table reste en ajout seul après un aller-retour.
+    triggers = conn.execute(
+        text(
+            "SELECT tgname FROM pg_trigger WHERE tgrelid = 'selections'::regclass"
+            " AND NOT tgisinternal"
+        )
+    ).scalars()
+    assert set(triggers) == {"selections_ajout_seul", "selections_sans_truncate"}
+    for droit, attendu in (("INSERT", True), ("UPDATE", False), ("DELETE", False)):
+        assert (
+            conn.execute(
+                text("SELECT has_table_privilege('wsb_app', 'selections', :d)"), {"d": droit}
+            ).scalar()
+            is attendu
+        )
+
+
+def test_downgrade_0018_refuse_si_journal_non_vide(conn: Connection, config_dir: Path) -> None:
+    cfg = _config(conn)
+    command.upgrade(cfg, "head")
+    seed(conn, load_referentiel(config_dir))
+    conn.execute(
+        text(
+            "INSERT INTO selections (variable_id, lead_bin, fenetre, period_start, period_end, "
+            "status, candidats, motif, algorithm_version, decide_le, valide_jusqu_au) "
+            "SELECT id, '0-6', '90j', '2026-09-01Z', '2026-11-30Z', 'insufficient_data', "
+            "'[]', 'moins de 200 paires', 'v', '2026-11-30Z', '2026-12-07Z' "
+            "FROM variables LIMIT 1"
+        )
+    )
+    with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
+        command.downgrade(cfg, "0017")
