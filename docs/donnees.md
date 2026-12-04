@@ -116,3 +116,14 @@ datée (`valid_from`, UTC) quand une valeur change, sans jamais modifier l'ancie
 période qui couvre plusieurs versions, le rapport prend la plus grande ; la première vaut aussi
 pour le passé. Pas de plancher pour la pluie (scores catégoriels).
 
+## Journal des décisions (#200)
+`selections` (migration `0016`, ajout seul) : une décision par cellule (variable, tranche
+d'échéance, fenêtre `30j`/`90j`/`cumul`) et période. `status` : `selected` (source retenue et
+sa P(meilleur)), `tied` (au moins deux sources indiscernables) ou `insufficient_data` ; aucune
+source retenue dans les deux derniers cas. `candidats` (JSON) garde, par source, N, MAE, IC du
+MAE et P(meilleur) ; plus `motif`, `algorithm_version`, `decide_le` et `valide_jusqu_au` (UTC).
+Contrairement aux autres tables dérivées, rien n'est réécrit : un recalcul ajoute une décision,
+la plus récente fait foi, les anciennes restent comparables. Écriture et lecture :
+`wsb.pipeline.selections` (`journaliser`, `dernieres_decisions`). La commande qui calcule les
+décisions viendra avec la règle de sélection (#199).
+
