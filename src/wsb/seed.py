@@ -34,6 +34,9 @@ LOCK_KEY = 38_000_001
 # Colonnes dont la modification est refusée une fois la ligne en base.
 IMMUABLES: dict[str, tuple[str, ...]] = {
     "variables": ("unit", "aggregation_type", "window_minutes", "pairing", "circular"),
+    # Les observations externes sont rattachées à la station par id : changer son identité
+    # réseau les réattribuerait en silence à une autre station.
+    "external_stations": ("network", "network_station_id"),
 }
 
 
@@ -95,6 +98,12 @@ def _sync(
     if a_desactiver:
         conn.execute(update(table).where(table.c.id.in_(a_desactiver)).values(active=False))
     return Bilan(inserees, modifiees, len(a_desactiver)), ids
+
+
+def _altitude(code: str, altitude_m: float | None) -> float:
+    if altitude_m is None:
+        raise SeedError(f"voisine {code} : altitude_m obligatoire")
+    return altitude_m
 
 
 def composer_plancher(capteur: float, representativite: float) -> float:
@@ -234,6 +243,40 @@ def seed(conn: Connection, ref: Referentiel) -> dict[str, Bilan]:
     )
 
     bilans["uncertainty_floors"] = _planchers(conn, ref, sta_ids, var_ids)
+
+    bilans["external_stations"], ext_ids = _sync(
+        conn,
+        schema.external_stations,
+        ["code"],
+        [
+            {
+                "code": v.id,
+                "name": v.nom,
+                "network": v.reseau,
+                "network_station_id": v.identifiant,
+                "lat": v.emplacement.lat,
+                "lon": v.emplacement.lon,
+                # NOT NULL en base : le fichier doit donner l'altitude.
+                "elevation_m": _altitude(v.id, v.emplacement.altitude_m),
+            }
+            for v in ref.voisines
+        ],
+    )
+
+    bilans["station_neighbours"], _ = _sync(
+        conn,
+        schema.station_neighbours,
+        ["station_id", "external_station_id"],
+        [
+            {
+                "station_id": sta_ids[(code,)],
+                "external_station_id": ext_ids[(v.id,)],
+                "distance_km": distance,
+            }
+            for v in ref.voisines
+            for code, distance in v.voisine_de.items()
+        ],
+    )
 
     fournisseurs = ref.registre.fournisseurs
     bilans["providers"], prov_ids = _sync(

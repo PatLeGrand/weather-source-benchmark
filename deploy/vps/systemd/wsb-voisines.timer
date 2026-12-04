@@ -1,0 +1,12 @@
+# Toutes les heures à hh:25 UTC : observations ECCC des stations voisines (#169).
+# Fenêtre glissante de 48 h, recouvrement voulu (délai de publication d'ECCC, environ 8 h).
+[Unit]
+Description=wsb : observations des stations voisines (ECCC)
+
+[Timer]
+OnCalendar=*-*-* *:25:00 UTC
+AccuracySec=1min
+Unit=wsb-job@voisines.service
+
+[Install]
+WantedBy=timers.target

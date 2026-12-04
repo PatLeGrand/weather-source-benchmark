@@ -1,0 +1,36 @@
+# Stations officielles voisines (#169) : contrôle de la dérive du capteur local (#170).
+#
+# Source : ECCC, données climatiques horaires, collection `climate-hourly` de l'API OGC
+# (https://api.weather.gc.ca), Licence du gouvernement ouvert – Canada. Choix et cadence :
+# docs/providers/eccc-climat-horaire.md.
+#
+# Retenues parmi les stations ECCC à données horaires à moins de 60 km de sta-01 et encore
+# actives au 2026-12-04, toutes dans les basses-terres du Saint-Laurent (altitude 20 à 62 m,
+# sta-01 à 26 m). Varennes (37 km) est fermée depuis 2016.
+# Métadonnées : collection `climate-stations` (coordonnées et ELEVATION ECCC).
+# distance_km : orthodromique depuis l'emplacement de la station locale (tests/test_voisines.py
+# la recalcule à 0,5 km près).
+
+version: 1
+
+voisines:
+  - id: eccc-7014160
+    nom: L'Assomption
+    reseau: eccc
+    identifiant: "7014160"        # CLIMATE_IDENTIFIER ; TC WEW, Climate-Auto
+    emplacement: {lat: 45.80944, lon: -73.43472, altitude_m: 21.0}
+    voisine_de: {sta-01: 31.8}
+
+  - id: eccc-7018563
+    nom: Trois-Rivières
+    reseau: eccc
+    identifiant: "7018563"        # TC GRQ, Climate-Auto
+    emplacement: {lat: 46.36667, lon: -72.68333, altitude_m: 62.2}
+    voisine_de: {sta-01: 53.1}
+
+  - id: eccc-7027329
+    nom: Montréal/Saint-Hubert
+    reseau: eccc
+    identifiant: "7027329"        # TC YHU, Aviation-Auto
+    emplacement: {lat: 45.5175, lon: -73.41694, altitude_m: 27.4}
+    voisine_de: {sta-01: 59.0}

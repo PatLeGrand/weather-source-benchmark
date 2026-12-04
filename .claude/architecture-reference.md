@@ -407,7 +407,9 @@ payload brut complet.
 ## 8.3 Données externes utiles
 
 - **Stations officielles voisines** (METAR aéroports, réseau SYNOP, Meteostat/NOAA ISD) :
-  indispensables pour détecter la dérive de *votre* capteur (§9).
+  indispensables pour détecter la dérive de *votre* capteur (§9). Mis en œuvre (#169) :
+  3 stations ECCC (climat horaire OGC, pas METAR), `config/voisines.yaml`, table
+  `observations_external`, job `voisines` ; fiche `docs/providers/eccc-climat-horaire.md`.
 - **Climatologie** (normales 1991–2020) : pour la baseline climatologique.
 - Réanalyse **ERA5** (accessible gratuitement via Open-Meteo Historical) : référence
   indépendante de contrôle.
