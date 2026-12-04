@@ -5,7 +5,8 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
   décalées de la sortie des runs (premier run + délai de publication).
 - `normalisation` (horaire) : normalisation et QC du brut archivé (#59).
 - `quotidien` : appariement (#60), métriques des trois derniers jours UTC (#61), puis
-  fenêtres 30 j, 90 j et cumul stratifiées avec IC (#143).
+  fenêtres 30 j, 90 j et cumul stratifiées avec IC (#143), et P(meilleur) 90 j et cumul
+  (#198).
 - `completude` (quotidien) : bilans de complétude de J-1 à J-9 stockés pour Grafana (#180).
 - `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
@@ -131,7 +132,9 @@ def _normalisation(engine: Engine, _maintenant: datetime) -> str:
 
 def _quotidien(engine: Engine, maintenant: datetime) -> str:
     from wsb.pipeline.appariement import apparier
+    from wsb.pipeline.fiabilite import calculer_fiabilite
     from wsb.pipeline.metriques import FENETRES_GLISSANTES, calculer_et_stocker, calculer_fenetre
+    from wsb.schema import FENETRES_FIABILITE
 
     with engine.begin() as conn:
         p = apparier(conn)
@@ -150,7 +153,17 @@ def _quotidien(engine: Engine, maintenant: datetime) -> str:
     for fenetre in FENETRES_GLISSANTES:
         m = calculer_fenetre(engine.begin, fenetre, fin_veille)
         bilans.append(f"{fenetre} {m.cellules}c +{m.inserees} ~{m.modifiees} -{m.supprimees}")
-    return f"{p.nouvelles} nouvelles paires ; métriques " + ", ".join(bilans)
+    # P(meilleur) des fenêtres 90 j et cumul (#198), sur les mêmes paires et la même fin.
+    fiabilites = []
+    for fenetre in FENETRES_FIABILITE:
+        f = calculer_fiabilite(engine.begin, fenetre, fin_veille)
+        fiabilites.append(f"{fenetre} {f.cellules}c {f.lignes}l -{f.supprimees}")
+    return (
+        f"{p.nouvelles} nouvelles paires ; métriques "
+        + ", ".join(bilans)
+        + " ; P(meilleur) "
+        + ", ".join(fiabilites)
+    )
 
 
 def _completude(engine: Engine, maintenant: datetime) -> str:

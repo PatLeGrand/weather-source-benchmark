@@ -590,7 +590,10 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 - `metric_aggregates` — (zone, variable, provider, model, lead_bin, période, strate) → n, MAE,
   RMSE, ME, MAE_débiaisée, skill_score, IC_bas, IC_haut
 - `categorical_metrics` — idem pour la pluie : seuil, POD, FAR, CSI, ETS, Brier
-- `reliability_scores` — score composite + composantes + N + fenêtre temporelle
+- `reliability_scores` (#198, `0019`) — par (variable, lead_bin, fenêtre `90j`/`cumul`, fin de
+  période, source) : P(meilleur) bootstrap sur l'intersection des `valid_time`, MAE, N, bloc,
+  B, graine, statut (`ok`, `insufficient_data`, `source_unique`). **Aucun score composite ni
+  normalisé** (§12.2) ; pluie exclue (MAE inadapté)
 - `selections` (journal des décisions) — zone, variable, lead_bin, provider retenu, confiance,
   méthode, `algorithm_version`, décidé_le, valide_jusqu'au, motif, alternatives, `status`
 - `provider_incidents` — pannes, changements d'API, dépassements de quota
