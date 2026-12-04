@@ -9,7 +9,7 @@ from wsb.referentiel import load_referentiel
 
 def test_config_reelle() -> None:
     ref = load_referentiel()
-    assert len(ref.variables) == 8
+    assert len(ref.variables) == 9
     fenetres = {v.code: v.fenetre_min for v in ref.variables}
     assert fenetres["wind_speed_10m"] == 10
     assert fenetres["precipitation_1h"] == 60

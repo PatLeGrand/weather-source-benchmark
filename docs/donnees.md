@@ -108,7 +108,7 @@ correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont a
 du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
 
 ## P(meilleur) (#198)
-`reliability_scores` (migration `0016`, dérivée, `p-meilleur-1`) : par variable, tranche
+`reliability_scores` (migration `0019`, dérivée, `p-meilleur-1`) : par variable, tranche
 d'échéance et fenêtre (`90j`, `cumul`, finissant à J-1, calculées par le job quotidien), une
 ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 - Toutes les sources sur les mêmes `(lieu, valid_time)` (intersection) et, à chaque réplicat
@@ -126,4 +126,15 @@ justifications dans `config/planchers.yaml` ; la précision constructeur de la s
 datée (`valid_from`, UTC) quand une valeur change, sans jamais modifier l'ancienne. Sur une
 période qui couvre plusieurs versions, le rapport prend la plus grande ; la première vaut aussi
 pour le passé. Pas de plancher pour la pluie (scores catégoriels).
+
+## Journal des décisions (#200)
+`selections` (migration `0018`, ajout seul) : une décision par cellule (variable, tranche
+d'échéance, fenêtre `30j`/`90j`/`cumul`) et période. `status` : `selected` (source retenue et
+sa P(meilleur)), `tied` (au moins deux sources indiscernables) ou `insufficient_data` ; aucune
+source retenue dans les deux derniers cas. `candidats` (JSON) garde, par source, N, MAE, IC du
+MAE et P(meilleur) ; plus `motif`, `algorithm_version`, `decide_le` et `valide_jusqu_au` (UTC).
+Contrairement aux autres tables dérivées, rien n'est réécrit : un recalcul ajoute une décision,
+la plus récente fait foi, les anciennes restent comparables. Écriture et lecture :
+`wsb.pipeline.selections` (`journaliser`, `dernieres_decisions`). La commande qui calcule les
+décisions viendra avec la règle de sélection (#199).
 

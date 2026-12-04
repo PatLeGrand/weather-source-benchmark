@@ -4,8 +4,8 @@ Recalculable depuis `pairs` : pas de trigger d'ajout seul ; `wsb_app` peut insé
 jour et supprimer (rafraîchissement d'une fenêtre). Aucune colonne de score composite ou
 normalisé (§12.2) : la seule confiance stockée est `p_meilleur`.
 
-Revision ID: 0016
-Revises: 0015
+Revision ID: 0019
+Revises: 0018
 """
 
 from collections.abc import Sequence
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0016"
-down_revision: str | None = "0015"
+revision: str = "0019"
+down_revision: str | None = "0018"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
