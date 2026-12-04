@@ -296,3 +296,83 @@ def test_metriques_insufficient_data_et_effectif_visibles() -> None:
     assert vides, "aucune cellule vide affichée comme insufficient_data"
     for colonne in COLONNES_SCORES:
         assert any(r.search(alias[colonne]) for r in vides), f"{colonne} : vide non signalé"
+
+
+# --- « Complétude » (#180) : la vue `grafana.completude`, seuil MVP de 98 %. ---
+
+COMPLETUDE = DOSSIER / "completude.json"
+SEUIL_MVP = 98
+
+
+def sql_completude(doc: Any, format_: str) -> str:
+    (sql,) = [
+        c["rawSql"]
+        for p in panneaux(doc)
+        for c in p.get("targets", [])
+        if c.get("format") == format_
+    ]
+    return str(sql)
+
+
+def test_completude_lit_la_vue_seule() -> None:
+    for sql in requetes_sql(charger(COMPLETUDE)):
+        sources = RE_SOURCE.findall(RE_NEUTRES.sub(" ", sql))
+        assert {s.lower() for s in sources} == {"grafana.completude"}, sql
+
+
+def test_completude_seuil_98_sur_chaque_panneau() -> None:
+    for panneau in panneaux(charger(COMPLETUDE)):
+        config = panneau["fieldConfig"]
+        blocs = [config["defaults"]] + [
+            {p["id"]: p["value"] for p in o["properties"]} for o in config["overrides"]
+        ]
+        # Seuils des pourcentages ; les colonnes « Jours sur N » ont leur propre seuil (N).
+        seuils = [
+            b["thresholds"]["steps"]
+            for b in blocs
+            if "thresholds" in b and b.get("unit") == "percent"
+        ]
+        assert seuils, f"{panneau['title']} : aucun seuil"
+        for etapes in seuils:
+            assert [e["value"] for e in etapes] == [None, SEUIL_MVP]
+            assert [e["color"] for e in etapes] == ["red", "green"]
+        assert f"{SEUIL_MVP} %" in panneau["title"]
+
+
+def test_completude_ordre_fixe_sans_classement() -> None:
+    sql = sql_completude(charger(COMPLETUDE), "table")
+    ordre = RE_ORDER_BY.search(sql)
+    assert ordre is not None
+    colonnes = set(re.findall(r"\b[a-z_]+\b", ordre.group(1).lower()))
+    assert colonnes <= {"c", "type", "desc", "source", "lieu", "nulls", "first"}, colonnes
+
+
+@pytest.mark.db
+def test_completude_fenetres_7_et_30_jours_utc(conn: Any) -> None:
+    """Exécutée sous `wsb_lecture` : 7 et 30 dernières journées closes, jour courant exclu."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert, text
+
+    from wsb.schema import completude_journaliere
+
+    aujourdhui = datetime.now(UTC).date()
+    conn.execute(text("DELETE FROM completude_journaliere"))  # transaction annulée en fin de test
+    lignes = [
+        {"jour": aujourdhui - timedelta(days=k), "pourcentage": 50.0 if k == 3 else 100.0}
+        for k in range(1, 32)
+    ] + [{"jour": aujourdhui, "pourcentage": 0.0}]
+    conn.execute(
+        insert(completude_journaliere),
+        [
+            {**ligne, "type": "station", "source": "wu-pws/x", "recus": 1, "attendus": 288}
+            for ligne in lignes
+        ],
+    )
+    conn.execute(text("CREATE ROLE wsb_test_completude NOLOGIN IN ROLE wsb_lecture"))
+    conn.execute(text("SET LOCAL ROLE wsb_test_completude"))
+    (ligne,) = conn.execute(text(sql_completude(charger(COMPLETUDE), "table"))).mappings()
+    assert ligne["7 j (%)"] == pytest.approx((6 * 100 + 50) / 7)
+    assert ligne["Jours sur 7"] == 7
+    assert ligne["30 j (%)"] == pytest.approx((29 * 100 + 50) / 30)
+    assert ligne["Jours sur 30"] == 30
