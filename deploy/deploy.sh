@@ -93,6 +93,9 @@ echo "$COMMIT" > /opt/wsb/commit-deploye
 log "migrations (compte propriétaire, URL jamais affichée)"
 WSB_APP="$APP" "$APP/deploy/proprietaire.sh" alembic upgrade head
 
+log "référentiel (idempotent)"
+WSB_APP="$APP" "$APP/deploy/proprietaire.sh" wsb seed
+
 if [ -n "$FRONT_ARCHIVE" ]; then
   log "front statique"
   install -d -m 755 "$FRONT"

@@ -376,3 +376,4 @@ def test_completude_fenetres_7_et_30_jours_utc(conn: Any) -> None:
     assert ligne["Jours sur 7"] == 7
     assert ligne["30 j (%)"] == pytest.approx((29 * 100 + 50) / 30)
     assert ligne["Jours sur 30"] == 30
+    assert ligne["Pire jour sur 30 (%)"] == 50

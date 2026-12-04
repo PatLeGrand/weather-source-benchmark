@@ -270,7 +270,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "wsb-postgres"
       },
-      "description": "Observations de la station et prévisions déterministes (run le plus récent de la tranche d'horizon). L'unité est celle de la colonne unit des vues. Heures en UTC. Points orange : relevés portant un flag QC d'exclusion posé à la normalisation (seul PLUIE_INCOHERENTE est informatif). Les contrôles QC ultérieurs (qc_events) ne sont pas exposés par le schéma grafana : un relevé exclu par eux reste tracé comme valide.",
+      "description": "Observations de la station et prévisions déterministes (run le plus récent de la tranche d'horizon). L'unité est celle de la colonne unit des vues. Heures en UTC. Points orange : relevés portant un flag QC d'exclusion posé à la normalisation (PLUIE_INCOHERENTE et RADIATION_ERROR sont informatifs). Les contrôles QC ultérieurs (qc_events) ne sont pas exposés par le schéma grafana : un relevé exclu par eux reste tracé comme valide.",
       "gridPos": {
         "h": 16,
         "w": 24,
@@ -358,7 +358,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT valid_time AS time, value AS \"station ${station}\" FROM grafana.observations WHERE station = '${station}' AND variable = '${variable}' AND $__timeFilter(valid_time) AND NOT avant_mise_en_service AND qc_flags <@ ARRAY['PLUIE_INCOHERENTE']::text[] ORDER BY 1",
+          "rawSql": "SELECT valid_time AS time, value AS \"station ${station}\" FROM grafana.observations WHERE station = '${station}' AND variable = '${variable}' AND $__timeFilter(valid_time) AND NOT avant_mise_en_service AND qc_flags <@ ARRAY['PLUIE_INCOHERENTE', 'RADIATION_ERROR']::text[] ORDER BY 1",
           "refId": "A"
         },
         {
@@ -369,7 +369,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT valid_time AS time, value AS \"station signalée QC (exclue des scores)\" FROM grafana.observations WHERE station = '${station}' AND variable = '${variable}' AND $__timeFilter(valid_time) AND NOT avant_mise_en_service AND NOT (qc_flags <@ ARRAY['PLUIE_INCOHERENTE']::text[]) ORDER BY 1",
+          "rawSql": "SELECT valid_time AS time, value AS \"station signalée QC (exclue des scores)\" FROM grafana.observations WHERE station = '${station}' AND variable = '${variable}' AND $__timeFilter(valid_time) AND NOT avant_mise_en_service AND NOT (qc_flags <@ ARRAY['PLUIE_INCOHERENTE', 'RADIATION_ERROR']::text[]) ORDER BY 1",
           "refId": "Q"
         },
         {

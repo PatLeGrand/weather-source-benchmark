@@ -24,6 +24,7 @@ from wsb.pipeline.qc import (
     evaluer_radiation,
     evaluer_serie,
     heures_candidates_radiation,
+    observation_valide,
     plages_depuis_config,
     references_temperature,
 )
@@ -247,11 +248,13 @@ def test_rayonnement_nocturne_nul_pas_fige(plages: dict[str, tuple[float, float]
     assert evaluer_serie(nuit, plages=plages) == []
 
 
-def test_flag_exclu_des_scores() -> None:
-    assert "RADIATION_ERROR" in FLAGS_EXCLUS
+def test_flag_informatif_tant_que_la_reference_vient_des_modeles() -> None:
+    assert "RADIATION_ERROR" not in FLAGS_EXCLUS
+    assert observation_valide(("RADIATION_ERROR",))
+    assert not observation_valide(("RADIATION_ERROR", "SAUT"))
 
 
-# --- En base : référence modèles, écriture qc_events, exclusion des paires ---------------
+# --- En base : référence modèles, écriture qc_events, paires conservées ---------------
 
 
 def _ids(conn: Connection, config_dir: Path) -> dict[str, int]:
@@ -345,7 +348,9 @@ def _prevision(
 
 
 @pytest.mark.db
-def test_en_base_flag_ecrit_idempotent_et_paire_exclue(conn: Connection, config_dir: Path) -> None:
+def test_en_base_flag_ecrit_idempotent_et_paire_conservee(
+    conn: Connection, config_dir: Path
+) -> None:
     ids = _ids(conn, config_dir)
     conn.execute(update(s.stations).values(commissioned_on=date(2027, 1, 1)))
     soleil, couvert = MIDI, MIDI + HEURE
@@ -389,7 +394,8 @@ def test_en_base_flag_ecrit_idempotent_et_paire_exclue(conn: Connection, config_
     assert controler(conn).evenements == 0
     assert conn.execute(select(s.observations).order_by(s.observations.c.id)).all() == avant
 
-    # La paire de l'heure flaggée sort des scores, celle de l'heure couverte reste.
+    # Flag informatif : l'heure flaggée reste dans les scores, comme l'heure couverte. L'exclure
+    # avantagerait les sources proches de la médiane des modèles.
     apparier(conn)
     qc_ok = dict(
         conn.execute(
@@ -398,7 +404,7 @@ def test_en_base_flag_ecrit_idempotent_et_paire_exclue(conn: Connection, config_
             )
         ).all()
     )
-    assert qc_ok == {temp[soleil]: False, temp[couvert]: True}
+    assert qc_ok == {temp[soleil]: True, temp[couvert]: True}
 
 
 @pytest.mark.db

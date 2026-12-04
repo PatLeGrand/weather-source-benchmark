@@ -32,7 +32,8 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
 - **`PRECIP_SOLIDE_POSSIBLE`** (exclu, sur `precipitation_1h`) : `temperature_2m ≤ +2 °C` à `H`
   ou `≤ 0 °C` dans `[H − 72 h, H]` (auget non chauffé).
 - **`INCOMPLETE`**, **`COMPTEUR_ANORMAL`**, **`CALME`** (exclus) : posés à la dérivation (#56).
-- **`RADIATION_ERROR`** (exclu, sur `temperature_2m`, #171) : surchauffe de l'abri au soleil.
+- **`RADIATION_ERROR`** (informatif, sur `temperature_2m`, #171) : surchauffe probable de
+  l'abri au soleil ; n'exclut pas des scores.
   L'heure `H` est flaggée si les trois conditions sont réunies (bornes incluses) :
 
   | Condition | Seuil | Pourquoi |
@@ -48,8 +49,8 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
   - un consensus de modèles trop froid par beau temps calme peut produire un faux positif,
     d'où un seuil de biais élevé ; deux sources servant le même modèle (ex. GEM via deux
     fournisseurs) comptent pour deux ;
-  - la référence vient des sources évaluées : retirer ces heures rend la MAE absolue un peu
-    optimiste par temps calme et ensoleillé, sans changer le classement relatif (heures
-    retirées pour toutes les sources) ;
+  - la référence vient des sources évaluées, d'où un flag informatif : retirer ces heures
+    avantagerait les sources proches de la médiane et pourrait inverser le classement. Il ne
+    pourra exclure qu'avec une référence indépendante (stations voisines, #169) ;
   - seules les heures normalisées après le déploiement ont un rayonnement, sauf rejeu.
 - **`PLUIE_INCOHERENTE`** (informatif) : écart entre `rainin` et `P(H)` ; n'exclut pas des scores.

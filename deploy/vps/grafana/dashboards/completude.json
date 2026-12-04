@@ -42,7 +42,7 @@
       "id": 1,
       "type": "table",
       "title": "Complétude sur 7 et 30 jours UTC (seuil 98 %)",
-      "description": "Moyenne des pourcentages journaliers stockés (chaque jour plafonné à 100 %) sur les 7 et 30 dernières journées UTC closes, indépendamment de la période choisie en haut. « Jours » : journées présentes dans la vue ; moins de 7 ou 30 signale une source récente, une station pas encore en service ou un job completude manquant. Rouge sous 98 %.",
+      "description": "Moyenne des pourcentages journaliers stockés (chaque jour plafonné à 100 %) sur les 7 et 30 dernières journées UTC closes, indépendamment de la période choisie en haut. « Jours » : journées présentes dans la vue ; moins de 7 ou 30 signale une source récente, une station pas encore en service ou un job completude manquant. « Pire jour » : plus bas pourcentage journalier ; une moyenne verte peut cacher une mauvaise journée. Rouge sous 98 %.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "wsb-postgres"
@@ -191,7 +191,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT c.type AS \"Type\", c.source AS \"Source\", c.lieu AS \"Lieu\", avg(c.pourcentage) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"7 j (%)\", count(*) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"Jours sur 7\", avg(c.pourcentage) AS \"30 j (%)\", count(*) AS \"Jours sur 30\" FROM grafana.completude c WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 30 AND c.jour < (now() AT TIME ZONE 'UTC')::date GROUP BY c.type, c.source, c.lieu ORDER BY c.type DESC, c.source, c.lieu NULLS FIRST",
+          "rawSql": "SELECT c.type AS \"Type\", c.source AS \"Source\", c.lieu AS \"Lieu\", avg(c.pourcentage) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"7 j (%)\", count(*) FILTER (WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 7) AS \"Jours sur 7\", avg(c.pourcentage) AS \"30 j (%)\", min(c.pourcentage) AS \"Pire jour sur 30 (%)\", count(*) AS \"Jours sur 30\" FROM grafana.completude c WHERE c.jour >= (now() AT TIME ZONE 'UTC')::date - 30 AND c.jour < (now() AT TIME ZONE 'UTC')::date GROUP BY c.type, c.source, c.lieu ORDER BY c.type DESC, c.source, c.lieu NULLS FIRST",
           "refId": "A"
         }
       ]
