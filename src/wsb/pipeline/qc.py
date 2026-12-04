@@ -16,6 +16,7 @@ Contrôles déterministes, sans suppression ni modification de valeur :
   rayonnement `>= SEUIL_RAYONNEMENT_WM2`, vent `<= SEUIL_VENT_MS` et température station
   supérieure d'au moins `SEUIL_BIAIS_CHAUD_C` à une température de référence (médiane des
   modèles, ou des stations voisines quand une source les fournira, voir `SOURCES_REFERENCE`).
+  Informatif : n'exclut pas des scores.
 
 Les tables `observations` et `qc_events` sont en ajout seul (#40). `controler` est idempotent
 par `(station_id, variable_id, observation_id, window_start, window_end, flag,
@@ -45,7 +46,10 @@ FENETRE_GEL = timedelta(hours=72)
 SEUIL_TEMP_PLUIE_C = 2.0
 SEUIL_GEL_C = 0.0
 
-FLAGS_INFORMATIFS: frozenset[str] = frozenset({"PLUIE_INCOHERENTE"})
+# RADIATION_ERROR reste informatif tant que sa référence vient des modèles évalués : exclure
+# les heures où la station s'écarte d'eux avantagerait les sources proches de leur médiane et
+# pourrait inverser le classement (docs/qc.md).
+FLAGS_INFORMATIFS: frozenset[str] = frozenset({"PLUIE_INCOHERENTE", "RADIATION_ERROR"})
 FLAGS_EXCLUS: frozenset[str] = frozenset(
     {
         "HORS_PLAGE",
@@ -56,7 +60,6 @@ FLAGS_EXCLUS: frozenset[str] = frozenset(
         "SAUT",
         "VALEUR_FIGEE",
         "TROU",
-        "RADIATION_ERROR",
     }
 )
 
@@ -402,7 +405,7 @@ def evaluer_radiation(
     """`RADIATION_ERROR` sur `temperature_2m` : soleil fort, vent faible et biais chaud.
 
     Une heure sans référence (pas assez de modèles, pas de voisines) n'est jamais flaggée :
-    faute de preuve, la mesure reste valide. La température n'est jamais modifiée.
+    faute de preuve, rien n'est signalé. La température n'est jamais modifiée.
     """
     evenements: list[EvenementQC] = []
     for t, rayonnement, vent in _conditions_radiation(obs_list, plages):

@@ -13,7 +13,7 @@ ssh -t ubuntu@169.58.142.183 sudo bash /tmp/deploy.sh /tmp/wsb-$c.tar.gz --front
 ```
 
 Le script suspend les timers, attend la fin des jobs, installe le code (`uv sync --locked`),
-applique les migrations, installe les unités systemd, relance l'API, installe Caddy
+applique les migrations et `wsb seed`, installe les unités systemd, relance l'API, installe Caddy
 (`Caddyfile.demo` validé avant installation), puis vérifie API et HTTPS. Les timers ne
 reprennent qu'en cas de réussite ; sinon il affiche la commande pour les relancer.
 `--front` est facultatif ; `--rafraichir` lance une collecte et la normalisation.
@@ -32,9 +32,8 @@ jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-dep
 Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
 `sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
 
-Nouvelle variable dans `config/variables.yaml` (ex. `shortwave_radiation`, #171) : lancer
-`wsb seed` juste après le déploiement. Sans cela, `wsb normalize` échoue (explicitement) pour
-ne pas sauter d'heures. Les heures déjà normalisées ne reçoivent la variable que par
+Nouvelle variable dans `config/variables.yaml` (ex. `shortwave_radiation`, #171) : `deploy.sh`
+l'ajoute en base (`wsb seed`). Les heures déjà normalisées ne la reçoivent que par
 `wsb normalize --replay --since YYYY-MM-DD` (propriétaire).
 
 # Grafana en lecture seule (#159)
@@ -77,8 +76,8 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   (échantillons propres à chaque source ; classement : `wsb report`) ;
   `insufficient_data` affiché tel quel avec N. Précipitations absentes (voir `wsb precip`).
   « Complétude » (#180) : station et chaque fournisseur/modèle sur 7 et 30 journées UTC closes
-  (moyenne des % journaliers de `wsb status`), rouge sous 98 %. Rempli par le job `completude`
-  (01:10 UTC, J-1 à J-9) ; une fois au déploiement, l'historique :
+  (moyenne des % journaliers de `wsb status`) et pire jour sur 30, rouge sous 98 %. Rempli par
+  le job `completude` (01:10 UTC, J-1 à J-9) ; une fois au déploiement, l'historique :
   `sudo /opt/wsb/app/deploy/proprietaire.sh wsb completude --since <mise en service>`.
 
 # Station via Weather Underground (#151)
