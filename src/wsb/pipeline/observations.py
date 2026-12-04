@@ -82,6 +82,9 @@ WU_CHAMPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("winddir", ("winddirAvg",)),
     ("windgustmph", ("imperial", "windgustHigh")),
     ("dailyrainin", ("imperial", "precipTotal")),
+    # `all/1day` ne donne que le maximum 5 min du rayonnement (pas de moyenne) : la moyenne
+    # 10 min station est donc, pour cette source, une moyenne de maxima 5 min (#171).
+    ("solarRadiation", ("solarRadiationHigh",)),
 )
 
 ECART_MAX = timedelta(minutes=15)
@@ -102,6 +105,8 @@ STATION: tuple[tuple[str, str, Callable[[float], float], str], ...] = (
     ("wind_direction_10m", "winddir", float, "moyenne_vectorielle_10min"),
     ("wind_gusts_10m", "windgustmph", mph_to_ms, "max_1h"),
     ("precipitation_1h", "dailyrainin", float, "cumul_journalier_differencie"),
+    # Rayonnement global en W/m² (unité du protocole WU), sert au QC RADIATION_ERROR (#171).
+    ("shortwave_radiation", "solarRadiation", float, "moyenne_10min"),
 )
 
 
@@ -494,6 +499,11 @@ def normaliser_station(
         )
     ).all()
     ids: dict[str, int] = {r.code: r.id for r in var_rows}
+    # Une variable de STATION absente de la table : référentiel non synchronisé. On échoue
+    # avant d'insérer, sinon ses heures seraient sautées et jamais recalculées (incrémental).
+    manquantes = sorted({code for code, *_ in STATION} - ids.keys())
+    if manquantes:
+        raise RuntimeError(f"variables absentes de la table `variables` : {manquantes} (wsb seed)")
     bornes: dict[str, tuple[float, float, bool]] = {
         r.code: (float(r.valid_min), float(r.valid_max), bool(r.circular)) for r in var_rows
     }

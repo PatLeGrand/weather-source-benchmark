@@ -6,8 +6,8 @@ la version d'algorithme. Trigger `ajout_seul()` (créé en 0002) : UPDATE, DELET
 refusés ; `wsb_app` n'a que SELECT et INSERT. Un recalcul ajoute une décision.
 Le downgrade est refusé si le journal contient une décision.
 
-Revision ID: 0016
-Revises: 0015
+Revision ID: 0018
+Revises: 0017
 """
 
 from collections.abc import Sequence
@@ -16,8 +16,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0016"
-down_revision: str | None = "0015"
+revision: str = "0018"
+down_revision: str | None = "0017"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

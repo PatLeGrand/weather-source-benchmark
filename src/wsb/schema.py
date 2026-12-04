@@ -48,6 +48,7 @@ ZONE_TYPES = ("ville", "bassin", "region")
 ABRIS = ("ventile", "non_ventile", "aucun")
 DROITS = ("autorisee", "limitee", "interdite", "non_documente")
 SOURCES_HEURE_RUN = ("reponse", "meta_json", "parametre_requete", "aucune")
+RESEAUX_EXTERNES = ("eccc",)
 
 _SLUG = "[a-z0-9]+([-_][a-z0-9]+)*"
 # Source d'un payload brut : « fournisseur/modèle » ou « station:<id> ».
@@ -305,6 +306,53 @@ observations = Table(
     Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
     Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
     UniqueConstraint("station_id", "variable_id", "valid_time"),
+    Index(None, "valid_time"),
+)
+
+# Stations officielles voisines (#169) : vérité de contrôle pour la dérive du capteur (#170),
+# jamais une source de prévision ni une station du réseau local. Référentiel (seed).
+external_stations = Table(
+    "external_stations",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("network", Text, nullable=False),
+    # Identifiant de la station dans son réseau (ECCC : CLIMATE_IDENTIFIER).
+    Column("network_station_id", Text, nullable=False),
+    Column("lat", Double, nullable=False),
+    Column("lon", Double, nullable=False),
+    Column("elevation_m", Double, nullable=False),
+    _active(),
+    UniqueConstraint("network", "network_station_id"),
+    CheckConstraint(_in("network", RESEAUX_EXTERNES), name="network"),
+    CheckConstraint("lat BETWEEN -90 AND 90", name="lat"),
+    CheckConstraint("lon BETWEEN -180 AND 180", name="lon"),
+)
+
+station_neighbours = Table(
+    "station_neighbours",
+    metadata,
+    _id(),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("external_station_id", SmallInteger, ForeignKey("external_stations.id"), nullable=False),
+    Column("distance_km", Double, nullable=False),  # orthodromique, depuis la config
+    _active(),
+    UniqueConstraint("station_id", "external_station_id"),
+    CheckConstraint("distance_km > 0", name="distance_km"),
+)
+
+# Mêmes champs que `observations`, rattachés à une station externe. Ajout seul (0017).
+observations_external = Table(
+    "observations_external",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("external_station_id", SmallInteger, ForeignKey("external_stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    UniqueConstraint("external_station_id", "variable_id", "valid_time"),
     Index(None, "valid_time"),
 )
 
@@ -568,6 +616,37 @@ selections = Table(
     CheckConstraint("algorithm_version <> ''", name="algorithm_version"),
     # Dernière décision par cellule.
     Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),
+)
+
+# Complétude journalière (#180) : copie de `wsb.completude.bilan_journalier`, seul calcul,
+# écrite par le job `completude` et `wsb completude`. Table dérivée : les lignes d'un jour sont
+# remplacées à chaque recalcul (rattrapage WU `history/all`). `lieu` : NULL pour une station.
+COMPLETUDE_TYPES = ("station", "fournisseur")
+
+completude_journaliere = Table(
+    "completude_journaliere",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("jour", Date, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("lieu", Text),
+    Column("recus", Integer, nullable=False),
+    Column("attendus", Double, nullable=False),
+    Column("pourcentage", Double, nullable=False),
+    Column("calcule_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(_dans("type", COMPLETUDE_TYPES), name="type"),
+    CheckConstraint("(type = 'station') = (lieu IS NULL)", name="lieu"),
+    CheckConstraint("recus >= 0 AND attendus > 0", name="comptes"),
+    CheckConstraint("pourcentage >= 0 AND pourcentage <= 100", name="pourcentage"),
+    Index(
+        "ux_completude_journaliere_jour_source_lieu",
+        "jour",
+        "source",
+        "lieu",
+        unique=True,
+        postgresql_nulls_not_distinct=True,
+    ),
 )
 
 # Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :

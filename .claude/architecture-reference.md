@@ -407,7 +407,9 @@ payload brut complet.
 ## 8.3 Données externes utiles
 
 - **Stations officielles voisines** (METAR aéroports, réseau SYNOP, Meteostat/NOAA ISD) :
-  indispensables pour détecter la dérive de *votre* capteur (§9).
+  indispensables pour détecter la dérive de *votre* capteur (§9). Mis en œuvre (#169) :
+  3 stations ECCC (climat horaire OGC, pas METAR), `config/voisines.yaml`, table
+  `observations_external`, job `voisines` ; fiche `docs/providers/eccc-climat-horaire.md`.
 - **Climatologie** (normales 1991–2020) : pour la baseline climatologique.
 - Réanalyse **ERA5** (accessible gratuitement via Open-Meteo Historical) : référence
   indépendante de contrôle.
@@ -443,7 +445,7 @@ inférieur à ce plancher.** Il affiche « indiscernable ».
 | Précision du capteur | Table `sensors` avec précision constructeur ; propagée dans les IC |
 | Calibration / dérive | Comparaison glissante (30 j) avec 2–3 stations officielles voisines → détection de rupture (CUSUM/changepoint) → alerte `SENSOR_DRIFT` |
 | Emplacement / exposition | Classification OMM stockée ; biais diurne mesuré et documenté ; ne jamais « corriger » silencieusement |
-| Surchauffe par ensoleillement | Détection : biais chaud corrélé au rayonnement et au vent faible → flag `RADIATION_ERROR` sur les heures concernées |
+| Surchauffe par ensoleillement | Détection : biais chaud corrélé au rayonnement et au vent faible → flag `RADIATION_ERROR` sur les heures concernées (#171 : `qc.py`, seuils dans `docs/qc.md`, référence = médiane des modèles en attendant les voisines de #169, donc informatif : n'exclut pas des scores) |
 | Panne capteur | Détection de valeurs figées (ex. humidité constante 6 h), de trous, de valeurs hors plage |
 | Données aberrantes | Contrôles déterministes en escalier (plage → variation → cohérence interne T/Td/HR → cohérence spatiale) — **flag, jamais suppression** |
 | Représentativité | Reconnue explicitement ; comparaisons faites **entre fournisseurs sur la même référence** — le biais de représentativité est en grande partie commun et s'annule dans la comparaison relative |

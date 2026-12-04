@@ -199,6 +199,22 @@ def normalize_observations() -> None:
     )
 
 
+@app.command("normalize-voisines")
+def normalize_voisines() -> None:
+    """Rejoue les payloads ECCC archivés des stations voisines vers `observations_external`."""
+    from wsb.db import create_engine_utc
+    from wsb.voisines import rejouer
+
+    engine = create_engine_utc()
+    try:
+        bilan = rejouer(engine)
+    finally:
+        engine.dispose()
+    typer.echo(f"{bilan.inserees} observations insérées, {bilan.echecs_parse} échecs de parse")
+    if bilan.echecs_parse:
+        raise typer.Exit(1)
+
+
 @app.command()
 def status(
     jour: Annotated[str | None, typer.Option(help="Jour UTC YYYY-MM-DD (défaut : hier).")] = None,
@@ -229,6 +245,43 @@ def status(
             f"dernière réception : {reception} ; "
             f"appels HTTP fournisseur (global) : {b['appels'] if b['appels'] is not None else '—'}"
         )
+
+
+@app.command()
+def completude(
+    since: Annotated[str, typer.Option(help="Premier jour UTC YYYY-MM-DD à recalculer.")],
+    until: Annotated[
+        str | None, typer.Option(help="Dernier jour UTC YYYY-MM-DD inclus (défaut : hier).")
+    ] = None,
+) -> None:
+    """Recalcule et stocke la complétude journalière (Grafana) sur une période UTC close."""
+    from datetime import UTC, date, datetime, timedelta
+
+    from wsb.completude import recalculer
+    from wsb.db import create_engine_utc
+
+    hier = datetime.now(UTC).date() - timedelta(days=1)
+    try:
+        debut = date.fromisoformat(since)
+    except ValueError:
+        raise typer.BadParameter("Jour attendu : YYYY-MM-DD", param_hint="--since") from None
+    try:
+        fin = date.fromisoformat(until) if until else hier
+    except ValueError:
+        raise typer.BadParameter("Jour attendu : YYYY-MM-DD", param_hint="--until") from None
+    if fin > hier:
+        raise typer.BadParameter(
+            f"journée UTC pas encore close (dernier jour possible : {hier})", param_hint="--until"
+        )
+    if debut > fin:
+        raise typer.BadParameter("--since doit précéder --until", param_hint="--since")
+    jours = [debut + timedelta(days=k) for k in range((fin - debut).days + 1)]
+    engine = create_engine_utc()
+    try:
+        lignes = recalculer(engine, jours)
+    finally:
+        engine.dispose()
+    typer.echo(f"{lignes} bilans stockés, {len(jours)} jours du {debut} au {fin} UTC")
 
 
 @app.command("normalize")
@@ -464,7 +517,13 @@ def skill(
 @app.command()
 def job(
     nom: Annotated[
-        str, typer.Argument(help="collecte | normalisation | quotidien | alertes | station-wu")
+        str,
+        typer.Argument(
+            help=(
+                "collecte | normalisation | quotidien | completude | alertes | station-wu"
+                " | voisines"
+            )
+        ),
     ],
 ) -> None:
     """Job planifié (#65), sous verrou, avec statut journalisé dans `job_runs`."""

@@ -62,6 +62,7 @@ MOTIF_MAX = 300
 
 # Archivée dans raw_payloads, mais pas une source de prévision.
 CLIMATOLOGIE = "eccc/normales-1991-2020"
+OBSERVATIONS_VOISINES = "eccc/climat-horaire"  # observations (#169), pas une prévision
 
 
 @dataclass
@@ -243,6 +244,7 @@ def normaliser_previsions(
         requete = requete.where(
             ~raw_payloads.c.source.startswith("station:"),
             raw_payloads.c.source != CLIMATOLOGIE,
+            raw_payloads.c.source != OBSERVATIONS_VOISINES,
         )
     requete = requete.order_by(raw_payloads.c.id)
     if lot is not None:

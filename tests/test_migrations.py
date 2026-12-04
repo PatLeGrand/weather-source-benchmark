@@ -103,7 +103,7 @@ def test_wsb_lecture_ne_lit_que_le_schema_grafana(conn: Connection) -> None:
     # Vue ajoutée après la migration : lisible grâce aux privilèges par défaut.
     conn.execute(text("CREATE VIEW grafana.vue_future AS SELECT 1 AS x"))
     conn.execute(text("SET LOCAL ROLE wsb_test_grafana"))
-    for vue in ("observations", "previsions", "metriques", "vue_future"):
+    for vue in ("observations", "previsions", "metriques", "completude", "vue_future"):
         conn.execute(text(f"SELECT * FROM grafana.{vue} LIMIT 1"))
         for droit in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
             assert not conn.execute(
@@ -155,10 +155,10 @@ def test_une_seule_tete_alembic() -> None:
     assert len(ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_heads()) == 1
 
 
-def test_0016_selections_reversible_et_protegee(conn: Connection) -> None:
+def test_0018_selections_reversible_et_protegee(conn: Connection) -> None:
     cfg = _config(conn)
     command.upgrade(cfg, "head")
-    command.downgrade(cfg, "0015")
+    command.downgrade(cfg, "0017")
     assert "selections" not in inspect(conn).get_table_names()
     command.upgrade(cfg, "head")
     # Trigger et droits recréés : la table reste en ajout seul après un aller-retour.
@@ -178,7 +178,7 @@ def test_0016_selections_reversible_et_protegee(conn: Connection) -> None:
         )
 
 
-def test_downgrade_0016_refuse_si_journal_non_vide(conn: Connection, config_dir: Path) -> None:
+def test_downgrade_0018_refuse_si_journal_non_vide(conn: Connection, config_dir: Path) -> None:
     cfg = _config(conn)
     command.upgrade(cfg, "head")
     seed(conn, load_referentiel(config_dir))
@@ -192,4 +192,4 @@ def test_downgrade_0016_refuse_si_journal_non_vide(conn: Connection, config_dir:
         )
     )
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
-        command.downgrade(cfg, "0015")
+        command.downgrade(cfg, "0017")
