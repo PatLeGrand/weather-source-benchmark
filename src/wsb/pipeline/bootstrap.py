@@ -20,13 +20,16 @@ Méthode (déterministe, sans LLM) :
   simplement pour des données dépendantes (il faudrait un jackknife par blocs).
 - **Différence appariée** entre deux sources : mêmes instants tirés pour A et B, sur
   l'intersection exacte de leurs `valid_time`.
+- **P(meilleur)** (#198) entre plusieurs sources : mêmes instants (intersection de tous les
+  `valid_time`) et mêmes poids pour toutes ; fraction des réplicats où chacune a le plus petit
+  MAE, ex æquo partagés à parts égales.
 - **Données insuffisantes** : moins de `N_MIN` paires, moins de 3 blocs de créneaux observés,
   grille démesurée ou moins de `REPLICATS_MIN` réplicats non vides →
   `insufficient_data`, aucun intervalle n'est produit.
 """
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -49,6 +52,10 @@ Tableau = NDArray[np.float64]
 Erreurs = Sequence[float] | Tableau
 Statut = Literal["ok", "insufficient_data"]
 StatutDifference = Literal["insufficient_data", "tied", "a_meilleur", "b_meilleur"]
+StatutMeilleur = Literal["ok", "insufficient_data", "source_unique"]
+# Écart relatif de MAE en deçà duquel deux sources sont ex æquo sur un réplicat (arrondi des
+# sommes flottantes) ; deux sources aux erreurs identiques ont exactement le même MAE.
+TOLERANCE_EX_AEQUO = 1e-12
 
 
 @dataclass(frozen=True)
@@ -393,4 +400,100 @@ def difference_appariee(
         ic_rmse=_ic(r_rmse_a - r_rmse_b, niveau),
         ic_biais_abs=_ic(np.abs(r_me_a) - np.abs(r_me_b), niveau),
         p_a_meilleur=float(np.mean(r_mae_a[valides] < r_mae_b[valides])),
+    )
+
+
+@dataclass(frozen=True)
+class ProbabilitesMeilleur[K]:
+    """P(meilleur) des sources d'une cellule ; `p` et `replicats_valides` seulement si `ok`.
+
+    `n` et `mae` : paires et MAE de chaque source sur les instants communs (renseignés quel que
+    soit le statut, `mae` absent pour une source sans paire commune).
+    """
+
+    statut: StatutMeilleur
+    n: dict[K, int]
+    n_instants: int
+    bloc: int | None
+    replicats: int
+    graine: int
+    mae: dict[K, float]
+    p: dict[K, float] | None = None
+    replicats_valides: int = 0
+
+
+def probabilites_meilleur[K](
+    series: Mapping[K, tuple[NDArray[np.int64], Erreurs]],
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> ProbabilitesMeilleur[K]:
+    """P(meilleur) : fraction des réplicats où chaque source obtient le plus petit MAE.
+
+    `series` : par source, `valid_time` en microsecondes UTC depuis l'époque et erreurs. Toutes
+    les sources sont restreintes aux mêmes instants (intersection exacte des `valid_time`) et
+    chaque réplicat applique les **mêmes** poids de créneaux à toutes (bootstrap circulaire
+    par blocs, bloc commun : le plus long des Politis-White de toutes les sources). Ex æquo
+    sur un réplicat (MAE égaux à `TOLERANCE_EX_AEQUO` relative près) : le point est partagé à
+    parts égales ; la somme des P(meilleur) d'une cellule vaut donc 1. Les réplicats sans
+    aucune paire (NaN) sont écartés du dénominateur.
+
+    `source_unique` sous deux sources (aucune comparaison) ; `insufficient_data` si une source
+    a moins de `n_min` paires communes ou si le bootstrap n'est pas fiable (voir `intervalles`).
+    """
+    _verifier(replicats, NIVEAU)
+    if not series:
+        raise ValueError("au moins une source est nécessaire")
+    cles = list(series)
+    par_source = [
+        _sommes_par_instant(np.asarray(series[k][0], dtype=np.int64), series[k][1]) for k in cles
+    ]
+    communs = par_source[0][0]
+    for instants, _ in par_source[1:]:
+        communs = np.intersect1d(communs, instants, assume_unique=True)
+    # `communs` est inclus dans les instants triés uniques de chaque source.
+    alignees = [s[np.searchsorted(i, communs)] for i, s in par_source]
+    n = {k: int(a[:, 0].sum()) for k, a in zip(cles, alignees, strict=True)}
+    mae = {
+        k: float(a[:, 2].sum() / a[:, 0].sum())
+        for k, a in zip(cles, alignees, strict=True)
+        if a[:, 0].sum() > 0
+    }
+
+    def sans_p(statut: StatutMeilleur, bloc: int | None = None) -> ProbabilitesMeilleur[K]:
+        return ProbabilitesMeilleur(statut, n, communs.size, bloc, replicats, graine, mae)
+
+    if len(cles) < 2:
+        return sans_p("source_unique")
+    if min(n.values()) < n_min or communs.size < 2:
+        return sans_p("insufficient_data")
+    bloc, grilles = _preparer(communs, alignees, plancher)
+    if grilles is None or bloc is None:
+        return sans_p("insufficient_data", bloc)
+
+    rng = np.random.default_rng(graine)
+    parts = np.zeros(len(cles))
+    valides = 0
+    for w in poids_bootstrap(grilles[0].shape[0], bloc, replicats, rng):
+        # (lot, sources) : MAE de chaque source sous les mêmes poids.
+        maes = np.column_stack([_metriques(w @ g)[1] for g in grilles])
+        maes = maes[np.all(np.isfinite(maes), axis=1)]  # mêmes créneaux, donc mêmes NaN
+        mini = maes.min(axis=1, keepdims=True)
+        gagnants = np.isclose(maes, mini, rtol=TOLERANCE_EX_AEQUO, atol=0.0)
+        parts += (gagnants / gagnants.sum(axis=1, keepdims=True)).sum(axis=0)
+        valides += maes.shape[0]
+    if valides < REPLICATS_MIN:
+        return sans_p("insufficient_data", bloc)
+    return ProbabilitesMeilleur(
+        "ok",
+        n,
+        communs.size,
+        bloc,
+        replicats,
+        graine,
+        mae,
+        p={k: float(v / valides) for k, v in zip(cles, parts, strict=True)},
+        replicats_valides=valides,
     )

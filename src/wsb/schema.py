@@ -571,3 +571,46 @@ alerts = Table(
         "ux_alerts_cle_ouverte", "cle", unique=True, postgresql_where=text("resolved_at IS NULL")
     ),
 )
+
+
+# Probabilité d'être la meilleure source (#198, §12.2) : recalculable depuis `pairs`, versionnée
+# par `algorithm_version`. Une ligne par source d'une cellule `(variable, lead_bin, fenêtre,
+# période)` ; `p_meilleur` = fraction des réplicats bootstrap par blocs où la source a le plus
+# petit MAE sur les instants communs à toutes les sources de la cellule. Aucun score composite
+# ni normalisé : la confiance publiée est cette probabilité, rien d'autre.
+FENETRES_FIABILITE = ("90j", "cumul")
+STATUTS_FIABILITE = ("ok", "insufficient_data", "source_unique")
+
+reliability_scores = Table(
+    "reliability_scores",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("lead_bin", Text, primary_key=True),
+    Column("fenetre", Text, primary_key=True),
+    Column("period_end", DateTime(timezone=True), primary_key=True),
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), primary_key=True),
+    Column("period_start", DateTime(timezone=True), nullable=False),
+    Column("statut", Text, nullable=False),
+    Column("n", Integer, nullable=False),  # paires de la source sur les instants communs
+    Column("n_instants", Integer, nullable=False),  # valid_time communs à toutes les sources
+    Column("mae", Double),  # MAE de la source sur les instants communs ; NULL si n = 0
+    Column("p_meilleur", Double),
+    Column("bloc", Integer),  # longueur de bloc en créneaux de la grille ; NULL si non calculée
+    Column("replicats", Integer, nullable=False),
+    Column("graine", Integer, nullable=False),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES_FIABILITE), name="fenetre"),
+    CheckConstraint(_dans("statut", STATUTS_FIABILITE), name="statut"),
+    CheckConstraint("period_start <= period_end", name="period"),
+    CheckConstraint("n >= 0 AND n_instants >= 0 AND replicats > 0", name="effectifs"),
+    CheckConstraint("(mae IS NULL) = (n = 0) AND (mae IS NULL OR mae >= 0)", name="mae"),
+    # P(meilleur) présente si et seulement si `ok`, dans [0, 1].
+    CheckConstraint(
+        "((statut = 'ok') = (p_meilleur IS NOT NULL))"
+        " AND (p_meilleur IS NULL OR (p_meilleur >= 0 AND p_meilleur <= 1))",
+        name="p_meilleur",
+    ),
+    CheckConstraint("bloc IS NULL OR bloc > 0", name="bloc"),
+    Index(None, "fenetre", "period_end"),
+)

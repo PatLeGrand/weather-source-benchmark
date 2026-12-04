@@ -107,6 +107,17 @@ correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont a
 **Benjamini–Hochberg** sur les paires de chaque tranche. Verdict : un gagnant seulement si l'IC
 du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
 
+## P(meilleur) (#198)
+`reliability_scores` (migration `0016`, dérivée, `p-meilleur-1`) : par variable, tranche
+d'échéance et fenêtre (`90j`, `cumul`, finissant à J-1, calculées par le job quotidien), une
+ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
+- Toutes les sources sur les mêmes `(lieu, valid_time)` (intersection) et, à chaque réplicat
+  du bootstrap par blocs, les mêmes poids. `p_meilleur` = part des réplicats où la source a le
+  plus petit MAE ; ex æquo partagés, somme 1 par cellule.
+- Sous 200 paires communes : `insufficient_data` ; une seule source : `source_unique`.
+- Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
+  probabilité.
+
 ## Plancher d'incertitude (#168)
 `uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,
 `racine(capteur² + représentativité²)` dans l'unité canonique. Valeurs par défaut et
