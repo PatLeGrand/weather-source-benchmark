@@ -94,8 +94,12 @@ Vérifier avec `systemctl list-timers wsb-station-wu.timer` et
 `journalctl -u wsb-job@station-wu -n 20` (journald borné). Pour une lecture manuelle,
 lancer `wsb station-wu` dans l'environnement du service. Arrêter la planification avec
 `systemctl disable --now wsb-station-wu.timer`.
+
 L'alerte de silence WU requiert simultanément l'absence d'un HTTP 200 WU valide depuis
 plus d'une heure et l'absence de réception poussée valide dans les quinze dernières minutes ([#129](https://github.com/PatLeGrand/weather-source-benchmark/issues/129)).
+
+`wsb-voisines.timer` (hh:25 UTC, installé par `deploy.sh`) collecte les observations ECCC des
+stations voisines (API publique, sans clé) : `journalctl -u wsb-job@voisines -n 20`.
 
 `wsb ingestion-server` et `deploy/Caddyfile` (`/ingest/station`) sont conservés pour un
 futur Pi mais non déployés, car `deploy.sh` installe `Caddyfile.demo` sans cette route.

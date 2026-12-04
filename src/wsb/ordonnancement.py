@@ -9,6 +9,7 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
 - `completude` (quotidien) : bilans de complétude de J-1 à J-9 stockés pour Grafana (#180).
 - `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
+- `voisines` (horaire, hh:25) : observations ECCC des stations voisines, fenêtre de 48 h (#169).
 """
 
 from collections.abc import Callable, Iterator
@@ -174,6 +175,24 @@ def _station_wu(engine: Engine, maintenant: datetime) -> str:
     return f"{bilan.appels} appels, {bilan.nouveaux} nouveaux ; HTTP [{statuts}]"
 
 
+def _voisines(engine: Engine, maintenant: datetime) -> str:
+    import httpx
+
+    from wsb.providers.base import FetchError
+    from wsb.voisines import collecter
+
+    with httpx.Client(timeout=30.0) as client:
+        bilan = collecter(engine, client, maintenant)
+    statuts = ", ".join(f"{statut}: {nombre}" for statut, nombre in sorted(bilan.statuts.items()))
+    if not bilan.statuts.get(200):
+        raise FetchError(f"voisines : aucun HTTP 200 ; statuts [{statuts}]")
+    return (
+        f"{bilan.appels} appels, {bilan.nouveaux} nouveaux payloads, {bilan.inserees} lignes ; "
+        f"{bilan.echecs_parse} échecs de parse, {bilan.echecs_reseau} échecs réseau ; "
+        f"HTTP [{statuts}]"
+    )
+
+
 def _alertes(engine: Engine, maintenant: datetime) -> str:
     from wsb.alertes import controler, envoi_discord, temoin_sauvegarde
 
@@ -189,6 +208,7 @@ JOBS: dict[str, Callable[[Engine, datetime], str]] = {
     "completude": _completude,
     "alertes": _alertes,
     "station-wu": _station_wu,
+    "voisines": _voisines,
 }
 
 

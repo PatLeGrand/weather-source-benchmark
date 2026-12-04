@@ -199,6 +199,22 @@ def normalize_observations() -> None:
     )
 
 
+@app.command("normalize-voisines")
+def normalize_voisines() -> None:
+    """Rejoue les payloads ECCC archivés des stations voisines vers `observations_external`."""
+    from wsb.db import create_engine_utc
+    from wsb.voisines import rejouer
+
+    engine = create_engine_utc()
+    try:
+        bilan = rejouer(engine)
+    finally:
+        engine.dispose()
+    typer.echo(f"{bilan.inserees} observations insérées, {bilan.echecs_parse} échecs de parse")
+    if bilan.echecs_parse:
+        raise typer.Exit(1)
+
+
 @app.command()
 def status(
     jour: Annotated[str | None, typer.Option(help="Jour UTC YYYY-MM-DD (défaut : hier).")] = None,
@@ -503,7 +519,10 @@ def job(
     nom: Annotated[
         str,
         typer.Argument(
-            help="collecte | normalisation | quotidien | completude | alertes | station-wu"
+            help=(
+                "collecte | normalisation | quotidien | completude | alertes | station-wu"
+                " | voisines"
+            )
         ),
     ],
 ) -> None:

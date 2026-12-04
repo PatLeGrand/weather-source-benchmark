@@ -12,9 +12,11 @@ dossier est `fsync` ; la ligne est insérée ensuite. L'appelant committe, et n'
 qu'après. Un blob sans ligne (plantage entre les deux) est remplacé au rejeu ; un blob qui
 a sa ligne n'est jamais réécrit.
 
-Trois points d'entrée, chacun avec son contrôle de secrets avant toute écriture, blob compris :
-`archiver_payload` (fournisseurs, `check_archivable` #82) et `archiver_station` (envois de
-la console via l'endpoint #45, masquage de #43), et `archiver_wu_pws` (API PWS).
+Points d'entrée, chacun avec son contrôle avant toute écriture, blob compris :
+`archiver_payload` (fournisseurs, `check_archivable` #82), `archiver_station` (envois de
+la console via l'endpoint #45, masquage de #43), `archiver_wu_pws` (API PWS),
+`archiver_climatologie` (normales ECCC) et `archiver_voisine` (observations horaires ECCC
+des stations voisines #169, API publique sans clé : contrôle de l'hôte et du chemin).
 """
 
 import gzip
@@ -217,6 +219,25 @@ def archiver_wu_pws(
         raise ValueError("source non WU PWS")
     if not secret or contient_secret(secret, "apiKey", entree.url, entree.body):
         raise SecretError("WU PWS : clé absente ou présente dans l'archive, rien n'est écrit")
+    return _archiver(conn, racine or raw_dir(), entree)
+
+
+def archiver_voisine(conn: Connection, entree: Entree, *, racine: Path | None = None) -> bool:
+    """Archive une réponse de l'API ECCC climat horaire (#169) ; True si nouvelle.
+
+    `ValueError` (rien d'écrit) si la source, le schéma, l'hôte ou le chemin de l'URL ne sont
+    pas ceux de la collection `climate-hourly`, ou si l'URL porte un fragment."""
+    from urllib.parse import urlsplit
+
+    url = urlsplit(entree.url)
+    if (
+        entree.source != "eccc/climat-horaire"
+        or url.scheme != "https"
+        or url.netloc != "api.weather.gc.ca"
+        or url.path != "/collections/climate-hourly/items"
+        or url.fragment
+    ):
+        raise ValueError("source de climat horaire ECCC invalide")
     return _archiver(conn, racine or raw_dir(), entree)
 
 

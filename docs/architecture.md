@@ -21,6 +21,9 @@ l’archive, la normalisation, le QC et l’appariement sont présents dans le d
 le déploiement et la sortie MVP ne sont pas attestés par ce document. L’API de lecture
 `/api` sert la démo ; `/api/observations` donne les mesures de la station en UTC, chacune
 marquée valide ou non selon les mêmes règles que l’appariement (QC, mise en service).
+Les observations horaires de trois stations officielles ECCC voisines sont aussi archivées
+(job `voisines`, [fiche](providers/eccc-climat-horaire.md)) pour contrôler la dérive du capteur ;
+ce ne sont pas des sources de prévision.
 
 ## Garanties métier
 Tout est en **UTC**. L’archive brute reste **immuable**, après masquage des secrets
