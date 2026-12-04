@@ -1,0 +1,13 @@
+# Complétude de J-1 à J-9 stockée pour Grafana (#180), chaque jour à 01:10 UTC : la journée
+# UTC de la veille est close et le rattrapage WU de 01:00 est passé. Rattrapé au démarrage.
+[Unit]
+Description=wsb : completude quotidienne
+
+[Timer]
+OnCalendar=*-*-* 01:10:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=wsb-job@completude.service
+
+[Install]
+WantedBy=timers.target

@@ -6,6 +6,7 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
 - `normalisation` (horaire) : normalisation et QC du brut archivé (#59).
 - `quotidien` : appariement (#60), métriques des trois derniers jours UTC (#61), puis
   fenêtres 30 j, 90 j et cumul stratifiées avec IC (#143).
+- `completude` (quotidien) : bilans de complétude de J-1 à J-9 stockés pour Grafana (#180).
 - `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
 - `voisines` (horaire, hh:25) : observations ECCC des stations voisines, fenêtre de 48 h (#169).
@@ -152,6 +153,14 @@ def _quotidien(engine: Engine, maintenant: datetime) -> str:
     return f"{p.nouvelles} nouvelles paires ; métriques " + ", ".join(bilans)
 
 
+def _completude(engine: Engine, maintenant: datetime) -> str:
+    from wsb.completude import jours_recalcules, recalculer
+
+    jours = list(jours_recalcules(maintenant))
+    lignes = recalculer(engine, jours)
+    return f"{lignes} bilans du {jours[-1]} au {jours[0]} UTC"
+
+
 def _station_wu(engine: Engine, maintenant: datetime) -> str:
     import httpx
 
@@ -196,6 +205,7 @@ JOBS: dict[str, Callable[[Engine, datetime], str]] = {
     "collecte": _collecte,
     "normalisation": _normalisation,
     "quotidien": _quotidien,
+    "completude": _completude,
     "alertes": _alertes,
     "station-wu": _station_wu,
     "voisines": _voisines,

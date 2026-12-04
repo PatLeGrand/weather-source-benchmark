@@ -32,6 +32,11 @@ jamais affiché : `sudo cat` sur le VPS). Commit en place : `/opt/wsb/commit-dep
 Commande propriétaire, sans afficher de secret (l'URL ne passe que dans l'environnement) :
 `sudo /opt/wsb/app/deploy/proprietaire.sh wsb seed` ou `… proprietaire.sh alembic upgrade head`.
 
+Nouvelle variable dans `config/variables.yaml` (ex. `shortwave_radiation`, #171) : lancer
+`wsb seed` juste après le déploiement. Sans cela, `wsb normalize` échoue (explicitement) pour
+ne pas sauter d'heures. Les heures déjà normalisées ne reçoivent la variable que par
+`wsb normalize --replay --since YYYY-MM-DD` (propriétaire).
+
 # Grafana en lecture seule (#159)
 
 Interne : aucune route Caddy, port sur `127.0.0.1:3000`. Prérequis : migration 0012 appliquée.
@@ -71,6 +76,10 @@ cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recrea
   classement : ordre alphabétique, ne départage jamais deux sources, même à IC disjoints
   (échantillons propres à chaque source ; classement : `wsb report`) ;
   `insufficient_data` affiché tel quel avec N. Précipitations absentes (voir `wsb precip`).
+  « Complétude » (#180) : station et chaque fournisseur/modèle sur 7 et 30 journées UTC closes
+  (moyenne des % journaliers de `wsb status`), rouge sous 98 %. Rempli par le job `completude`
+  (01:10 UTC, J-1 à J-9) ; une fois au déploiement, l'historique :
+  `sudo /opt/wsb/app/deploy/proprietaire.sh wsb completude --since <mise en service>`.
 
 # Station via Weather Underground (#151)
 

@@ -12,6 +12,10 @@ Contrôles déterministes, sans suppression ni modification de valeur :
   t_suivant - 1h]`).
 - `PRECIP_SOLIDE_POSSIBLE` (`precipitation_1h`) : `temperature_2m <= +2 °C` à `H`, ou
   `<= 0 °C` dans `[H - 72h, H]`.
+- `RADIATION_ERROR` (`temperature_2m`, #171) : surchauffe de l'abri par ensoleillement. À `H`,
+  rayonnement `>= SEUIL_RAYONNEMENT_WM2`, vent `<= SEUIL_VENT_MS` et température station
+  supérieure d'au moins `SEUIL_BIAIS_CHAUD_C` à une température de référence (médiane des
+  modèles, ou des stations voisines quand une source les fournira, voir `SOURCES_REFERENCE`).
 
 Les tables `observations` et `qc_events` sont en ajout seul (#40). `controler` est idempotent
 par `(station_id, variable_id, observation_id, window_start, window_end, flag,
@@ -21,17 +25,19 @@ présent.
 """
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from sqlalchemy import Connection, func, insert, select
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from wsb.referentiel import Plage, load_referentiel
 from wsb.registry import CONFIG_DIR
-from wsb.schema import observations, qc_events, stations, variables
+from wsb.schema import forecast_runs, forecasts, observations, qc_events, stations, variables
 
 ALGORITHME = "qc-1"
 HEURE = timedelta(hours=1)
@@ -50,6 +56,7 @@ FLAGS_EXCLUS: frozenset[str] = frozenset(
         "SAUT",
         "VALEUR_FIGEE",
         "TROU",
+        "RADIATION_ERROR",
     }
 )
 
@@ -63,6 +70,9 @@ SAUT_MAX_1H: Mapping[str, float] = {
     "wind_gusts_10m": 30.0,
     "wind_direction_10m": 180.0,  # jamais atteint par écart circulaire ≤ 180°
     "precipitation_1h": 100.0,
+    # Un nuage fait passer le rayonnement de ~1000 à ~100 W/m² en une minute : pas de saut
+    # physiquement suspect, seuil = plage complète (jamais atteint).
+    "shortwave_radiation": 1600.0,
 }
 
 # (N heures consécutives identiques déclenchant VALEUR_FIGEE, valeur zéro exemptée).
@@ -75,7 +85,25 @@ FIGE_CONFIG: Mapping[str, tuple[int, bool]] = {
     "wind_gusts_10m": (6, True),
     "wind_direction_10m": (6, False),
     "precipitation_1h": (12, True),
+    "shortwave_radiation": (6, True),  # 0 la nuit
 }
+
+# RADIATION_ERROR (#171) : seuils et justification dans docs/qc.md. Bornes incluses (>=, <=).
+# Rayonnement : l'erreur d'un abri à ventilation naturelle croît avec le rayonnement et devient
+# de l'ordre du degré au-delà de ~600 W/m² (soleil franc, mi-journée de mai à août au Québec).
+SEUIL_RAYONNEMENT_WM2 = 600.0
+# Vent (moyenne 10 min station) : sous ~2 m/s la ventilation naturelle ne suffit plus.
+SEUIL_VENT_MS = 2.0
+# Biais chaud vs référence : 3 °C dépasse l'erreur usuelle d'une prévision de T à 2 m (EQM
+# ~1,5-2 °C à courte échéance) et le plancher d'incertitude de T (~1,6 °C, planchers.yaml).
+SEUIL_BIAIS_CHAUD_C = 3.0
+# Référence « modèles » : au moins 2 modèles, chacun par son dernier run récupéré avant H et
+# au plus 48 h avant H (prévision connue à H : le résultat ne dépend pas de l'heure du QC).
+MIN_MODELES = 2
+ANCIENNETE_MAX_RUN = timedelta(hours=48)
+VARIABLE_TEMPERATURE = "temperature_2m"
+VARIABLE_RAYONNEMENT = "shortwave_radiation"
+VARIABLE_VENT = "wind_speed_10m"
 
 
 @dataclass(frozen=True)
@@ -304,6 +332,183 @@ def evaluer_serie(
     return evenements
 
 
+@dataclass(frozen=True)
+class ReferenceTemperature:
+    """Température de référence à `H` (°C) contre laquelle juger le biais chaud de la station."""
+
+    valeur: float
+    source: str  # "modeles" ; "voisines" quand #169 fournira une source
+    n: int  # nombre de modèles (ou de stations) combinés
+
+
+# (connexion, station_id, heures candidates UTC) → référence par heure. Les sources sont
+# essayées dans l'ordre de `SOURCES_REFERENCE` : la première qui couvre une heure l'emporte.
+SourceReference = Callable[
+    [Connection, int, Sequence[datetime]], Mapping[datetime, ReferenceTemperature]
+]
+
+
+def _exploitable(obs: ObservationQC, plage: tuple[float, float]) -> bool:
+    """Valeur utilisable comme indice : aucun flag initial excluant et dans la plage."""
+    return all(f in FLAGS_INFORMATIFS for f in obs.qc_flags) and not hors_plage(
+        obs.value, plage[0], plage[1]
+    )
+
+
+def _conditions_radiation(
+    obs_list: Sequence[ObservationQC],
+    plages: Mapping[str, Plage | tuple[float, float]],
+) -> list[tuple[ObservationQC, float, float]]:
+    """(température, rayonnement, vent) des heures ensoleillées et calmes, dans l'ordre."""
+    if not {VARIABLE_TEMPERATURE, VARIABLE_RAYONNEMENT, VARIABLE_VENT} <= plages.keys():
+        return []
+    bornes = {
+        v: _bornes_plage(plages[v])
+        for v in (VARIABLE_TEMPERATURE, VARIABLE_RAYONNEMENT, VARIABLE_VENT)
+    }
+    par_heure: dict[str, dict[datetime, ObservationQC]] = {
+        VARIABLE_TEMPERATURE: {},
+        VARIABLE_RAYONNEMENT: {},
+        VARIABLE_VENT: {},
+    }
+    for obs in obs_list:
+        if obs.variable in par_heure and _exploitable(obs, bornes[obs.variable]):
+            par_heure[obs.variable][obs.valid_time] = obs
+    retenues = []
+    for h, t in sorted(par_heure[VARIABLE_TEMPERATURE].items()):
+        r = par_heure[VARIABLE_RAYONNEMENT].get(h)
+        v = par_heure[VARIABLE_VENT].get(h)
+        if r is None or v is None:
+            continue
+        if r.value >= SEUIL_RAYONNEMENT_WM2 and v.value <= SEUIL_VENT_MS:
+            retenues.append((t, r.value, v.value))
+    return retenues
+
+
+def heures_candidates_radiation(
+    obs_list: Sequence[ObservationQC],
+    plages: Mapping[str, Plage | tuple[float, float]],
+) -> list[datetime]:
+    """Heures où rayonnement et vent permettent une surchauffe ; seules à chercher en référence."""
+    return [t.valid_time for t, _, _ in _conditions_radiation(obs_list, plages)]
+
+
+def evaluer_radiation(
+    obs_list: Sequence[ObservationQC],
+    *,
+    plages: Mapping[str, Plage | tuple[float, float]],
+    references: Mapping[datetime, ReferenceTemperature],
+) -> list[EvenementQC]:
+    """`RADIATION_ERROR` sur `temperature_2m` : soleil fort, vent faible et biais chaud.
+
+    Une heure sans référence (pas assez de modèles, pas de voisines) n'est jamais flaggée :
+    faute de preuve, la mesure reste valide. La température n'est jamais modifiée.
+    """
+    evenements: list[EvenementQC] = []
+    for t, rayonnement, vent in _conditions_radiation(obs_list, plages):
+        ref = references.get(t.valid_time)
+        if ref is None:
+            continue
+        biais = t.value - ref.valeur
+        if biais < SEUIL_BIAIS_CHAUD_C:
+            continue
+        w_start, w_end = _fenetre_obs(t)
+        evenements.append(
+            EvenementQC(
+                variable=VARIABLE_TEMPERATURE,
+                observation_id=t.id,
+                window_start=w_start,
+                window_end=w_end,
+                flag="RADIATION_ERROR",
+                details={
+                    "temperature_c": t.value,
+                    "reference_c": round(ref.valeur, 4),
+                    "reference_source": ref.source,
+                    "reference_n": ref.n,
+                    "biais_c": round(biais, 4),
+                    "rayonnement_wm2": rayonnement,
+                    "vent_ms": vent,
+                    "seuils": {
+                        "biais_c": SEUIL_BIAIS_CHAUD_C,
+                        "rayonnement_wm2": SEUIL_RAYONNEMENT_WM2,
+                        "vent_ms": SEUIL_VENT_MS,
+                    },
+                },
+            )
+        )
+    return evenements
+
+
+def references_modeles(
+    conn: Connection, station_id: int, heures: Sequence[datetime]
+) -> dict[datetime, ReferenceTemperature]:
+    """Médiane des `temperature_2m` prévues à l'emplacement de la station, par heure.
+
+    Par modèle (`provider_model_id`), on prend le dernier run récupéré (`fetched_at`) avant
+    `H` et au plus `ANCIENNETE_MAX_RUN` avant : une prévision réellement disponible à `H`,
+    donc un résultat qui ne dépend pas du moment où le QC tourne. Moins de `MIN_MODELES`
+    modèles : pas de référence pour l'heure.
+    """
+    if not heures:
+        return {}
+    run_recent = (
+        select(
+            forecasts.c.valid_time,
+            forecast_runs.c.provider_model_id,
+            forecasts.c.value,
+        )
+        .select_from(forecasts)
+        .join(forecast_runs, forecast_runs.c.id == forecasts.c.run_id)
+        .join(stations, stations.c.location_id == forecast_runs.c.location_id)
+        .join(variables, variables.c.id == forecasts.c.variable_id)
+        .where(
+            stations.c.id == station_id,
+            variables.c.code == VARIABLE_TEMPERATURE,
+            forecasts.c.valid_time.in_(list(heures)),
+            forecasts.c.probability.is_(None),
+            forecast_runs.c.fetched_at <= forecasts.c.valid_time,
+            forecast_runs.c.fetched_at >= forecasts.c.valid_time - ANCIENNETE_MAX_RUN,
+        )
+        .ext(distinct_on(forecasts.c.valid_time, forecast_runs.c.provider_model_id))
+        .order_by(
+            forecasts.c.valid_time,
+            forecast_runs.c.provider_model_id,
+            forecast_runs.c.fetched_at.desc(),
+            forecast_runs.c.id.desc(),
+        )
+    )
+    par_heure: dict[datetime, list[float]] = {}
+    for valid_time, _, valeur in conn.execute(run_recent):
+        par_heure.setdefault(valid_time, []).append(float(valeur))
+    return {
+        h: ReferenceTemperature(valeur=median(vals), source="modeles", n=len(vals))
+        for h, vals in par_heure.items()
+        if len(vals) >= MIN_MODELES
+    }
+
+
+# Ordre de préférence des références. Les stations voisines (#169), plus proches du point de
+# mesure que la maille d'un modèle, viendront en tête sans que les modèles soient retirés.
+SOURCES_REFERENCE: tuple[SourceReference, ...] = (references_modeles,)
+
+
+def references_temperature(
+    conn: Connection,
+    station_id: int,
+    heures: Sequence[datetime],
+    sources: Sequence[SourceReference] = SOURCES_REFERENCE,
+) -> dict[datetime, ReferenceTemperature]:
+    """Référence par heure : la première source (dans l'ordre) qui couvre l'heure l'emporte."""
+    refs: dict[datetime, ReferenceTemperature] = {}
+    for source in sources:
+        restantes = [h for h in heures if h not in refs]
+        if not restantes:
+            break
+        for h, ref in source(conn, station_id, restantes).items():
+            refs.setdefault(h, ref)
+    return refs
+
+
 def observation_valide(flags: Sequence[str] | set[str] | frozenset[str]) -> bool:
     """Vrai si aucun flag n'exclut l'observation des scores (seuls les informatifs passent)."""
     return all(f in FLAGS_INFORMATIFS for f in flags)
@@ -381,6 +586,10 @@ def controler_station(conn: Connection, station_id: int, code_station: str) -> i
     ]
 
     evenements = evaluer_serie(serie, plages=plages, circulaires=circulaires)
+    candidates = heures_candidates_radiation(serie, plages)
+    if candidates:
+        references = references_temperature(conn, station_id, candidates)
+        evenements += evaluer_radiation(serie, plages=plages, references=references)
     if not evenements:
         return 0
 

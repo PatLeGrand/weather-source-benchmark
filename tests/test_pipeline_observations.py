@@ -65,6 +65,18 @@ def test_mapping_conforme_a_variables_yaml() -> None:
     assert {code: (champ, regle) for code, champ, _, regle in STATION} == attendu
 
 
+def test_rayonnement_moyenne_10min_en_w_m2() -> None:
+    # Console : solarRadiation déjà en W/m² ; moyenne des échantillons de ]H-10 min, H].
+    echs = [ech(H - 11 * M, 1, solarRadiation=50)] + [
+        ech(H - k * M, 10 + k, solarRadiation=v)
+        for k, v in zip(range(9, -1, -2), (600, 700, 800, 900, 1000), strict=True)
+    ]
+    lignes, _ = deriver(echs, [H], TZ)
+    r = une(lignes, "shortwave_radiation")
+    assert r.value == pytest.approx(800.0)
+    assert (r.window_start, r.window_end, r.qc_flags) == (H - 10 * M, H, ())
+
+
 def test_instantanees_plus_proche_et_egalite_au_plus_ancien() -> None:
     echs = [
         ech(H - 6 * M, 1, tempf=0),
@@ -287,8 +299,10 @@ def test_wu_releve_reel_traduit_vers_les_champs_d_envoi() -> None:
         "windgustmph": "0.0",
         "dailyrainin": "0.0",
         "baromin": "29.89",
+        "solarRadiation": "0.7",  # solarRadiationHigh : seul champ solaire de all/1day
     }
     lignes, _ = deriver([Echantillon(1, t, champs)], [t], TZ, WU_PWS)
+    assert une(lignes, "shortwave_radiation", t).value == pytest.approx(0.7)
     assert une(lignes, "temperature_2m", t).value == pytest.approx(22.1667, abs=1e-4)
     assert une(lignes, "pressure_msl", t).value == pytest.approx(1012.1916, abs=1e-4)  # 29.89 inHg
 

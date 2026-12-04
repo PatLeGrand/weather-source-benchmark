@@ -342,7 +342,7 @@ station_neighbours = Table(
     CheckConstraint("distance_km > 0", name="distance_km"),
 )
 
-# Mêmes champs que `observations`, rattachés à une station externe. Ajout seul (0016).
+# Mêmes champs que `observations`, rattachés à une station externe. Ajout seul (0017).
 observations_external = Table(
     "observations_external",
     metadata,
@@ -560,6 +560,37 @@ metric_aggregates = Table(
     ),
     Index(None, "variable_id", "period_start", "period_end"),
     Index(None, "fenetre", "period_end"),  # dernière fenêtre calculée (Grafana)
+)
+
+# Complétude journalière (#180) : copie de `wsb.completude.bilan_journalier`, seul calcul,
+# écrite par le job `completude` et `wsb completude`. Table dérivée : les lignes d'un jour sont
+# remplacées à chaque recalcul (rattrapage WU `history/all`). `lieu` : NULL pour une station.
+COMPLETUDE_TYPES = ("station", "fournisseur")
+
+completude_journaliere = Table(
+    "completude_journaliere",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("jour", Date, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("lieu", Text),
+    Column("recus", Integer, nullable=False),
+    Column("attendus", Double, nullable=False),
+    Column("pourcentage", Double, nullable=False),
+    Column("calcule_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(_dans("type", COMPLETUDE_TYPES), name="type"),
+    CheckConstraint("(type = 'station') = (lieu IS NULL)", name="lieu"),
+    CheckConstraint("recus >= 0 AND attendus > 0", name="comptes"),
+    CheckConstraint("pourcentage >= 0 AND pourcentage <= 100", name="pourcentage"),
+    Index(
+        "ux_completude_journaliere_jour_source_lieu",
+        "jour",
+        "source",
+        "lieu",
+        unique=True,
+        postgresql_nulls_not_distinct=True,
+    ),
 )
 
 # Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :

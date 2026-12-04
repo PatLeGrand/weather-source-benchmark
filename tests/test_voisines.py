@@ -728,7 +728,7 @@ def test_rejeu_des_previsions_ignore_la_source_voisines(conn: Connection, tmp_pa
 
 
 @pytest.mark.db
-def test_downgrade_0016_refuse_si_observations_externes_non_vides(
+def test_downgrade_0017_refuse_si_observations_externes_non_vides(
     conn: Connection, tmp_path: Path
 ) -> None:
     cfg = Config(str(CONFIG_DIR.parent / "alembic.ini"))
@@ -738,7 +738,7 @@ def test_downgrade_0016_refuse_si_observations_externes_non_vides(
     with httpx.Client(transport=_transport([])) as c:
         collecter(_Moteur(conn), c, MAINTENANT, racine=tmp_path)  # type: ignore[arg-type]
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
-        command.downgrade(cfg, "0015")
+        command.downgrade(cfg, "0016")
 
 
 # --- Job planifié ---------------------------------------------------------------------------
