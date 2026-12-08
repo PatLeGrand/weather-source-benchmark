@@ -454,12 +454,19 @@ def report(
 @app.command()
 def precip(
     since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
+    brier: Annotated[
+        bool,
+        typer.Option(
+            "--brier",
+            help="Brier, IC et fiabilité de la probabilité multi-modèles (à la place des tables).",
+        ),
+    ] = False,
 ) -> None:
     """Tables de contingence et POD/FAR/CSI/ETS des précipitations par seuil."""
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
-    from wsb.pipeline import precipitations, rapport
+    from wsb.pipeline import multimodeles, precipitations, rapport
 
     try:
         duree = rapport.parser_duree(since)
@@ -471,9 +478,17 @@ def precip(
     try:
         with engine.connect() as conn:
             lignes = precipitations.charger_lignes(conn, debut, fin)
+            lignes_modeles = multimodeles.charger_lignes_modeles(conn, debut, fin) if brier else []
     finally:
         engine.dispose()
-    typer.echo(precipitations.formater(precipitations.construire(lignes), debut, fin))
+    if not brier:
+        typer.echo(precipitations.formater(precipitations.construire(lignes), debut, fin))
+        return
+    probas, ensembles = multimodeles.probabilites(lignes_modeles)
+    cellules, exclusions = precipitations.construire_brier(
+        probas, precipitations.sources_presentes(lignes)
+    )
+    typer.echo(multimodeles.formater(cellules, exclusions, ensembles, debut, fin))
 
 
 @app.command()
