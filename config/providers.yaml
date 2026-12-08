@@ -12,6 +12,9 @@
 #   cle                 null = sans clé. Sinon `variable_env` (nom, JAMAIS la valeur) et
 #                       `parametre` (nom du paramètre d'URL qui porte la clé, à masquer : #82).
 #   quota               limites publiées ; absentes = non documentées.
+#   licence             conditions d'utilisation (#215, docs/conditions-fournisseurs.md) :
+#                       stockage, redistribution, usage_commercial ∈ autorisee | limitee |
+#                       interdite | non_documente ; consulte_le = date de lecture (UTC).
 #   source_heure_run    reponse | meta_json | parametre_requete | aucune (→ horodater la collecte nous-mêmes).
 #   modele_sous_jacent  identifiant du modèle numérique, partagé entre fournisseurs qui
 #                       servent le même modèle (non indépendants, architecture §1.2-B) ;
@@ -48,7 +51,11 @@ fournisseurs:
       attribution: Weather data by Open-Meteo.com
       stockage: non_documente
       redistribution: autorisee
-      note: licences amont NOAA et CMC propres, DWD et ECMWF en CC-BY
+      usage_commercial: interdite
+      consulte_le: 2026-12-04
+      note: >
+        API gratuite non commerciale ; données CC BY 4.0. Licences amont NOAA et CMC propres,
+        DWD et ECMWF en CC-BY. Synthèse : docs/conditions-fournisseurs.md
     source_heure_run: parametre_requete
     fiche: docs/providers/open-meteo.md
     parametres: {wind_speed_unit: ms, temperature_unit: celsius, precipitation_unit: mm, timezone: GMT, timeformat: unixtime}
@@ -144,7 +151,12 @@ fournisseurs:
       attribution: Weather data © OpenWeather
       stockage: non_documente
       redistribution: limitee
-      note: share-alike — un jeu dérivé distribué hors de l'organisation reste sous ODbL
+      usage_commercial: autorisee
+      consulte_le: 2026-12-04
+      note: >
+        Share-alike : une base dérivée diffusée hors de l'organisation reste sous ODbL.
+        Attribution ambiguë (guide : ci-dessus ; FAQ : « Weather data provided by OpenWeather »
+        + lien + logo). Synthèse : docs/conditions-fournisseurs.md
     source_heure_run: aucune
     fiche: docs/providers/openweathermap.md
     note: >
@@ -177,13 +189,16 @@ fournisseurs:
     quota: {par_mois: 100000}
     licence:
       nom: CGU WeatherAPI.com
-      url: https://www.weatherapi.com/terms.aspx
+      url: https://www.weatherapi.com/terms
       attribution: WeatherAPI.com
       stockage: limitee
       redistribution: limitee
+      usage_commercial: autorisee
+      consulte_le: 2026-12-08
       note: >
         Cache des prévisions limité à 24 h : l'archive brute contredit les CGU. Gardé pour les
-        tests ; à isoler et à trancher avant toute publication des résultats.
+        tests ; à isoler et à trancher avant toute publication des résultats. Vente interdite,
+        avertissement imposé aux utilisateurs finaux. Synthèse : docs/conditions-fournisseurs.md
     source_heure_run: aucune
     fiche: docs/providers/weatherapi.md
     parametres: {days: 3, aqi: "no", alerts: "no"}
@@ -217,8 +232,11 @@ fournisseurs:
       attribution: "Data Source: Environment and Climate Change Canada"
       stockage: non_documente
       redistribution: autorisee
+      usage_commercial: autorisee
+      consulte_le: 2026-12-08
       note: >
-        Stockage couvert par le droit de copie (déduction). Quota = seuil de la politique
+        Stockage couvert par le droit de copie (déduction) ; archive locale via Datamart, pas
+        GeoMet (politique d'usage). Quota = seuil de la politique
         d'usage au-delà duquel contacter le MSC ; User-Agent explicite obligatoire.
     source_heure_run: reponse
     fiche: docs/providers/environnement-canada.md
