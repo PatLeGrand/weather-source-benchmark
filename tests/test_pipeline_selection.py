@@ -1,5 +1,7 @@
 """Règle de sélection selected / tied / insufficient_data (#199) : cas de référence."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from test_pipeline_bootstrap import ar1, horaires
@@ -111,10 +113,48 @@ def test_entrees_invalides() -> None:
         decider([c("A", 1.0, 0.9, 1.1), c("B", float("nan"), 1.9, 2.1)], {}, plancher=0.1)
 
 
-@pytest.mark.parametrize("verdict", ["insufficient_data", "b_meilleur", "tied"])
-def test_verdict_non_favorable_et_ic_chevauchants(verdict: bs.StatutDifference) -> None:
-    d = decider([c("A", 1.0, 0.7, 1.3), c("B", 1.5, 1.2, 1.8)], {("A", "B"): verdict}, plancher=0.1)
+@pytest.mark.parametrize(
+    ("verdicts", "motif"),
+    [
+        ({("A", "B"): "b_meilleur"}, "différence non significative (DM HAC, BH)"),
+        ({("A", "B"): "tied"}, "différence non significative (DM HAC, BH)"),
+        ({("A", "B"): "insufficient_data"}, "test DM HAC indisponible"),
+        ({("B", "A"): "insufficient_data"}, "test DM HAC indisponible"),
+        ({}, "test DM HAC indisponible"),
+    ],
+)
+def test_verdict_non_favorable_et_ic_chevauchants(
+    verdicts: dict[tuple[str, str], bs.StatutDifference], motif: str
+) -> None:
+    d = decider([c("A", 1.0, 0.7, 1.3), c("B", 1.5, 1.2, 1.8)], verdicts, plancher=0.1)
     assert d.statut == "tied" and d.candidats == ("A", "B")
+    assert f"B : IC chevauchants et {motif}" in d.motif
+
+
+def test_verdict_dm_seul_suffit_dans_le_sens_direct() -> None:
+    # IC chevauchants, clé (A, B) → a_meilleur, écart 0.5 > plancher 0.2.
+    d = decider(
+        [c("A", 1.0, 0.8, 1.3), c("B", 1.5, 1.2, 1.8)], {("A", "B"): "a_meilleur"}, plancher=0.2
+    )
+    assert d.statut == "selected" and d.retenue == "A"
+
+
+def test_plancher_nul() -> None:
+    net = decider([c("A", 1.0, 0.9, 1.1), c("B", 1.5, 1.4, 1.6)], {}, plancher=0.0)
+    assert net.statut == "selected" and net.retenue == "A"
+    # Écart nul : jamais concluant, même avec un plancher nul.
+    egaux = decider(
+        [c("A", 1.0, 0.9, 1.1), c("B", 1.0, 0.9, 1.1)], {("A", "B"): "a_meilleur"}, plancher=0.0
+    )
+    assert egaux.statut == "tied"
+    assert "écart 0 ≤ plancher 0" in egaux.motif
+
+
+def test_n_min_surcharge() -> None:
+    candidats = [c("A", 1.0, 0.9, 1.1, n=50), c("B", 2.0, 1.9, 2.1, n=50)]
+    assert decider(candidats, {}, plancher=0.1, n_min=50).statut == "selected"
+    d = decider(candidats, {}, plancher=0.1, n_min=51)
+    assert d.statut == "insufficient_data" and d.motif == "moins de 51 paires : A, B"
 
 
 def test_mae_egaux_departage_par_nom() -> None:
@@ -130,7 +170,7 @@ def test_tied_partiel_motifs_combines() -> None:
         plancher=0.5,
     )
     assert d.candidats == ("A", "B", "C")
-    assert "B : IC chevauchants et différence non significative (DM HAC, BH) ; écart" in d.motif
+    assert "B : IC chevauchants et test DM HAC indisponible ; écart" in d.motif
     assert "C : écart 0.3 ≤ plancher 0.5" in d.motif
 
 
@@ -151,3 +191,10 @@ def test_bout_en_bout_depuis_rapport() -> None:
     # Même données, plancher plus grand que l'écart (≈ 0,8) : pas de conclusion.
     assert decider(candidats, verdicts, plancher=5.0).statut == "tied"
     assert entrees_tranche(construire_rapport(lignes), inc, "6-24") == ([], {})
+
+    # Cellule d'IC absente pour B : candidat sans IC, donc aucune conclusion.
+    sans_b = replace(inc, cellules={k: v for k, v in inc.cellules.items() if k[0] != "B"})
+    candidats, verdicts = entrees_tranche(construire_rapport(lignes), sans_b, "0-6")
+    assert next(x for x in candidats if x.source == "B").ic_mae is None
+    d = decider(candidats, verdicts, plancher=0.1)
+    assert d.statut == "insufficient_data" and "IC du MAE indisponible : B" in d.motif

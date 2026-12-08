@@ -15,7 +15,8 @@ sources sont comparées sur l'intersection de leurs échantillons ; la source de
 
 Sinon `tied` avec la liste des sources indiscernables du premier (premier compris), ou
 `insufficient_data` s'il manque des paires, un IC ou le plancher. Le motif dit en clair quelle
-condition a manqué, source par source. L'hystérésis (#201) se fait en aval.
+condition a manqué, source par source, et distingue un test DM non significatif d'un test
+indisponible (paire absente ou blocs insuffisants). L'hystérésis (#201) se fait en aval.
 """
 
 import math
@@ -56,11 +57,20 @@ def _nombre(x: float) -> str:
 
 def _verdict_premier(
     verdicts: Mapping[tuple[str, str], bs.StatutDifference], premier: str, autre: str
-) -> bool:
-    """Le verdict DM + IC apparié désigne-t-il le premier, dans un sens ou l'autre de la clé ?"""
+) -> bool | None:
+    """Le verdict DM + IC apparié désigne-t-il le premier, dans un sens ou l'autre de la clé ?
+
+    `None` si le test n'a pas pu être fait (paire absente ou `insufficient_data`).
+    """
     if (premier, autre) in verdicts:
-        return verdicts[(premier, autre)] == "a_meilleur"
-    return verdicts.get((autre, premier)) == "b_meilleur"
+        verdict, favorable = verdicts[(premier, autre)], "a_meilleur"
+    elif (autre, premier) in verdicts:
+        verdict, favorable = verdicts[(autre, premier)], "b_meilleur"
+    else:
+        return None
+    if verdict == "insufficient_data":
+        return None
+    return verdict == favorable
 
 
 def decider(
@@ -104,10 +114,13 @@ def decider(
         assert c.ic_mae is not None
         ecart = c.mae - premier.mae
         separes = premier.ic_mae.haut < c.ic_mae.bas
-        significatif = separes or _verdict_premier(verdicts, premier.source, c.source)
+        test = _verdict_premier(verdicts, premier.source, c.source)
         manques = []
-        if not significatif:
-            manques.append("IC chevauchants et différence non significative (DM HAC, BH)")
+        if not (separes or test):
+            if test is None:
+                manques.append("IC chevauchants et test DM HAC indisponible")
+            else:
+                manques.append("IC chevauchants et différence non significative (DM HAC, BH)")
         if ecart <= plancher:
             manques.append(f"écart {_nombre(ecart)} ≤ plancher {_nombre(plancher)}")
         if manques:
