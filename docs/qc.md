@@ -54,3 +54,26 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
     pourra exclure qu'avec une référence indépendante (stations voisines, #169) ;
   - seules les heures normalisées après le déploiement ont un rayonnement, sauf rejeu.
 - **`PLUIE_INCOHERENTE`** (informatif) : écart entre `rainin` et `P(H)` ; n'exclut pas des scores.
+- **`SENSOR_DRIFT`** (exclu, sur `temperature_2m`, #170) : dérive du capteur face aux stations
+  officielles voisines (#169). Chaque heure, écart station − médiane des voisines (au moins 2,
+  sans flag ECCC) ; écart journalier = moyenne sur le jour UTC (au moins 18 h). Les heures à flag
+  excluant sont écartées ; `RADIATION_ERROR` est gardé, car une dérive chaude le déclenche.
+
+  | Paramètre | Valeur | Pourquoi |
+  |---|---|---|
+  | référence `mu` | médiane des écarts des 30 j précédant l'excursion (≥ 20 j valides, hors dérive) | absorbe le décalage normal du site et sa saison |
+  | bruit `σ` | MAD × 1,4826, au moins 0,1 °C | robuste aux jours atypiques |
+  | allocation `k` | plancher d'incertitude (#168) / 2 ≈ 0,8 °C | un décalage sous la moitié du plancher est indiscernable de l'incertitude acceptée |
+  | seuil `h` | 5 σ, au moins le plancher (2k) | CUSUM classique : fausse alarme très rare, saut de 3 °C détecté en 1 à 2 jours ; un jour isolé ne déclenche ni ne clôt une dérive |
+
+  CUSUM bilatéral : la dérive commence au premier jour de l'excursion qui déclenche l'alarme ;
+  `mu` est alors figé et un second CUSUM détecte le retour. Toutes les mesures de T des jours
+  en dérive sont flaggées. Un jour n'est évalué qu'après la fenêtre de collecte ECCC (48 h), et
+  un retour en cours n'est flaggé que s'il est démenti : un flag posé n'est jamais contredit.
+  Exclu des scores car la référence est indépendante des sources évaluées, à l'inverse de
+  `RADIATION_ERROR`. Alerte Discord à la détection (`docs/alertes.md`). Limites :
+  - une dérive plus lente qu'environ 0,05 °C/jour est absorbée par la référence glissante ;
+  - un changement durable et légitime (capteur remplacé, station déplacée) reste en dérive
+    jusqu'à décision humaine ;
+  - après une dérive, la surveillance reprend une fois 20 jours normaux accumulés ;
+  - sans plancher, ou avec moins de 2 voisines, rien n'est flaggé.
