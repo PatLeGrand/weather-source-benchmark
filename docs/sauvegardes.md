@@ -49,6 +49,12 @@ Ce signal sera repris par les alertes (#67).
   Les erreurs « role already exists » sont attendues. Les observations de la station se rejouent
   depuis le Pi ([vps.md](vps.md)).
 
+- **Test automatique (#213)** : `wsb-restore-test.timer` lance ce test le 1er de chaque mois à
+  05:00 UTC. Il écrit `/var/lib/wsb-backup/last-restore-test` (ligne `RÉSULTAT`) s'il réussit ;
+  sinon alerte Discord. Il échoue si la révision Alembic diffère, si une table manque, ou si une
+  table principale s'écarte de plus de 5 % de la base vivante (`raw_payloads` et `selections`
+  ne doivent jamais avoir plus de lignes que la production).
+
 ## Journal des tests de restauration
 Coller la ligne `RÉSULTAT`. Les écarts de lignes viennent de l'ingestion écrite depuis l'instantané.
 

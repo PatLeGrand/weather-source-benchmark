@@ -1,0 +1,9 @@
+[Unit]
+Description=Test de restauration mensuel wsb, le 1er à 05:00 UTC, après la sauvegarde de 03:00 (#213)
+
+[Timer]
+OnCalendar=*-*-01 05:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
