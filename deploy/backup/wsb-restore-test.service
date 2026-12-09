@@ -1,0 +1,16 @@
+[Unit]
+Description=Test de restauration mensuel des sauvegardes wsb (#213)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsb-restore-test
+# Mode automatique : un échec envoie une alerte Discord (webhook dans jobs.env).
+Environment=WSB_RESTORE_ALERT=1
+EnvironmentFile=/etc/wsb/jobs.env
+# L'archive brute est montée en lecture seule pour ce service.
+ReadOnlyPaths=/srv/wsb/raw
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h
