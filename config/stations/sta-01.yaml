@@ -8,6 +8,8 @@ modele: YT60234     # à confirmer (#23)
 # Position exacte du mât à relever sur place (#23).
 emplacement: {lat: 46.01444, lon: -73.14893, altitude_m: 26.0}
 fuseau_console: America/Toronto
-# mise_en_service : à renseigner quand le capteur est dehors (#23). Absente : aucune paire
-# exploitable, donc aucun score (#158) ; les observations restent archivées.
+# Capteur sorti le 2026-11-25 entre 17:49 et 18:39 UTC (historique WU ISOREL43 : 22 °C et
+# 20 % d'humidité avant, mise à l'équilibre vers 19:15 UTC). La date compte dès 00:00 UTC
+# (appariement.py) : le 26 exclut les relevés pris à l'intérieur le 25.
+mise_en_service: 2026-11-26
 notes_site: "Coordonnées provisoires : bâtiment principal, mât non encore installé."

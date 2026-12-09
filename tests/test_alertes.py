@@ -18,7 +18,7 @@ from wsb.alertes import (
     envoi_discord,
 )
 from wsb.referentiel import load_referentiel
-from wsb.schema import alerts, job_runs, provider_calls, providers, raw_payloads
+from wsb.schema import alerts, job_runs, provider_calls, providers, raw_payloads, stations
 from wsb.seed import seed
 
 MAINTENANT = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
@@ -215,6 +215,16 @@ def test_envoi_en_echec_ne_modifie_pas_l_etat(
     assert conn.execute(select(alerts.c.id)).first() is None
 
 
+def _seed_en_service(conn: Connection) -> None:
+    """Référentiel réel, sta-01 en service avant MAINTENANT quelle que soit sa date réelle."""
+    seed(conn, load_referentiel())
+    conn.execute(
+        update(stations)
+        .where(stations.c.code == "sta-01")
+        .values(commissioned_on=(MAINTENANT - timedelta(days=30)).date())
+    )
+
+
 @pytest.mark.db
 @pytest.mark.parametrize(
     ("minutes", "statut", "quarantaine", "message"),
@@ -234,7 +244,7 @@ def test_station_wu_silence(
     quarantaine: str | None,
     message: str | None,
 ) -> None:
-    seed(conn, load_referentiel())
+    _seed_en_service(conn)
     conn.execute(
         insert(raw_payloads).values(
             sha256=f"{671152:064x}",
@@ -266,7 +276,7 @@ def test_station_wu_silence(
 def test_station_silence_combine_poussee_et_wu(
     conn: Connection, minutes_poussee: int, minutes_wu: int, muette: bool
 ) -> None:
-    seed(conn, load_referentiel())
+    _seed_en_service(conn)
     for identifiant, source, minutes in (
         (671153, "station:sta-01", minutes_poussee),
         (671154, "wu-pws/sta-01", minutes_wu),
