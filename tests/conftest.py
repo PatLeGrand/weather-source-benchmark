@@ -19,6 +19,32 @@ from wsb.ingestion import creer_app
 from wsb.registry import CONFIG_DIR
 
 TOKEN = "jeton-factice-pour-tests"
+# Tables lues par l'appariement et les rapports (#241).
+TABLES_A_ANALYSER = (
+    "stations",
+    "variables",
+    "providers",
+    "provider_models",
+    "forecast_runs",
+    "forecasts",
+    "observations",
+    "qc_events",
+    "pairs",
+)
+
+
+def analyser(conn: Connection) -> None:
+    """Statistiques à jour pour un gros jeu de test non commité (#241).
+
+    Sans elles, le planificateur peut croire les tables vides et choisir des boucles imbriquées
+    sur des milliers de lignes : l'appariement tournait alors plusieurs minutes. ANALYZE voit
+    les lignes de sa propre transaction. `pg_statistic` est annulé avec le test ; `reltuples`
+    et `relpages` de `pg_class` restent (mise à jour non transactionnelle), sans gêne puisque
+    le planificateur se fie aussi à la taille réelle des tables.
+    """
+    conn.execute(text(f"ANALYZE {', '.join(TABLES_A_ANALYSER)}"))
+
+
 # Délai maximal d'une requête ou d'une attente de verrou dans la connexion de test (#241).
 DELAI_REQUETE = "30s"
 HASH = hashlib.sha256(TOKEN.encode()).hexdigest()

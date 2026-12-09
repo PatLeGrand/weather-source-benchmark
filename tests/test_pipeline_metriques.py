@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from alembic import command
 from alembic.config import Config
+from conftest import analyser
 from sqlalchemy import Connection, insert, select, text
 
 from wsb import schema as s
@@ -479,7 +480,9 @@ def jeu_strates(conn: Connection, ids_metriques: dict[str, Any]) -> str:
     _inserer_obs(conn, ids_metriques, "temperature_2m", avant, 10.0)
     run = _inserer_run(conn, ids_metriques, src, avant - 3 * H)
     _inserer_prev(conn, ids_metriques, run, "temperature_2m", avant, 60.0)
+    analyser(conn)  # 480 h non commitées : voir conftest.analyser (#241)
     apparier(conn)
+    analyser(conn)
     return src
 
 
