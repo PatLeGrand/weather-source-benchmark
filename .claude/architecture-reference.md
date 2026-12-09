@@ -207,7 +207,8 @@ Utiliser `((f − o + 180) mod 360) − 180`. Alternative supérieure : erreur v
 composantes (u, v).
 
 **Stratifications systématiques** (un fournisseur n'est pas bon partout ni tout le temps) :
-échéance (0–6 h, 6–24 h, 24–48 h, 48–72 h, 72 h+), heure locale, saison/mois, régime météo
+échéance (0–6 h, 6–24 h, 24–48 h, 48–72 h, 72 h+), heure UTC par tranches de 3 h (l’heure locale
+sauterait d’une heure au changement d’heure), saison/mois, régime météo
 (ciel clair / couvert / précipitant / vent fort), intensité de l'événement.
 
 ## 5.2 Significativité — le point critique

@@ -186,6 +186,31 @@ def test_station_wu_compte_les_releves_5_min(
 
 
 @pytest.mark.db
+def test_station_wu_jour_utc_de_changement_d_heure(
+    conn: Connection, config_dir: Path, tmp_path: Path
+) -> None:
+    """Rattrapage WU par jour local (25 h le 2026-11-01), complétude par jour UTC (#214)."""
+    seed(conn, load_referentiel(config_dir))
+    m = timedelta(minutes=5)
+
+    def releves(debut: datetime, fin: datetime) -> list[datetime]:
+        return [debut + k * m for k in range((fin - debut) // m)]
+
+    veille = releves(datetime(2026, 10, 31, 4, tzinfo=UTC), datetime(2026, 11, 1, 4, tzinfo=UTC))
+    jour = releves(datetime(2026, 11, 1, 4, tzinfo=UTC), datetime(2026, 11, 2, 5, tzinfo=UTC))
+    assert (len(veille), len(jour)) == (288, 300)  # 24 h EDT, puis 25 h
+    recu = datetime(2026, 11, 2, 6, tzinfo=UTC)
+    _payload_wu(conn, tmp_path, 1, recu, veille)
+    _payload_wu(conn, tmp_path, 2, recu + m, jour)
+    station = next(
+        b
+        for b in bilan_journalier(conn, date(2026, 11, 1), racine=tmp_path)
+        if b["type"] == "station"
+    )
+    assert (station["recus"], station["pourcentage"]) == (288, 100)
+
+
+@pytest.mark.db
 def test_station_wu_blob_illisible_ignore(
     conn: Connection, config_dir: Path, tmp_path: Path
 ) -> None:
