@@ -19,6 +19,8 @@ from wsb.ingestion import creer_app
 from wsb.registry import CONFIG_DIR
 
 TOKEN = "jeton-factice-pour-tests"
+# Délai maximal d'une requête ou d'une attente de verrou dans la connexion de test (#241).
+DELAI_REQUETE = "30s"
 HASH = hashlib.sha256(TOKEN.encode()).hexdigest()
 
 ZONES_YAML = """\
@@ -76,6 +78,10 @@ def conn(pg_url: str) -> Iterator[Connection]:
     engine = create_engine_utc(pg_url)
     with engine.connect() as c:
         tx = c.begin()
+        # Une requête ou un verrou bloqué échoue vite et clairement au lieu de figer la CI
+        # jusqu'à son délai global (#241).
+        c.execute(text(f"SET LOCAL statement_timeout = '{DELAI_REQUETE}'"))
+        c.execute(text(f"SET LOCAL lock_timeout = '{DELAI_REQUETE}'"))
         try:
             yield c
         finally:

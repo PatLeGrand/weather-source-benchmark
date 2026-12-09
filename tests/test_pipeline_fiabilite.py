@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, insert, select, text
 
 from wsb import schema as s
 from wsb.pipeline import bootstrap as bs
@@ -286,7 +286,13 @@ def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
                 )
             )
             prev(run(a, vt - 3 * H), "wind_speed_10m", vt, 4.5)
+    # Statistiques à jour avant l'appariement : sans elles, le planificateur peut croire les
+    # tables vides (données non commitées du test) et choisir des boucles imbriquées sur des
+    # milliers de lignes ; la requête tournait alors plusieurs minutes (#241). ANALYZE voit
+    # les lignes de sa propre transaction ; tout est annulé à la fin du test.
+    conn.execute(text("ANALYZE forecast_runs, forecasts, observations, qc_events"))
     apparier(conn)
+    conn.execute(text("ANALYZE pairs"))
     return {"a": a, "b": b, "temperature": var["temperature_2m"], "vent": var["wind_speed_10m"]}
 
 
