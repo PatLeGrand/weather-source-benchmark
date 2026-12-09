@@ -6,6 +6,7 @@ Les noms de champs suivent les clés du YAML (en français).
 """
 
 from collections.abc import Iterator
+from datetime import date
 from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -16,6 +17,7 @@ from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
+    Strict,
     StrictInt,
     StrictStr,
     ValidationError,
@@ -71,6 +73,10 @@ class Licence(_Strict):
     attribution: str
     stockage: Droit
     redistribution: Droit
+    # Conditions d'utilisation : usage commercial et date de consultation (date seule, ni
+    # datetime ni chaîne : PyYAML lit `2026-12-04` en date).
+    usage_commercial: Droit | None = None
+    consulte_le: Annotated[date, Strict()] | None = None
     note: str | None = None
 
 

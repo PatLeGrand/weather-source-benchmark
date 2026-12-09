@@ -156,6 +156,12 @@ export function mock<K extends keyof Endpoints>(
       disponible: false,
       raison: "observations station non disponibles",
       paires: 0,
+      cellules: [],
+    },
+    selections: {
+      disponible: false,
+      raison: "aucune décision journalisée",
+      decisions: [],
     },
     previsions: {
       lieu: lieu.code,

@@ -10,6 +10,7 @@
 | Complétude | < 95 % sur la journée UTC de la veille (`wsb status`), par station et par source/lieu |
 | Job en échec | dernière exécution terminée d'un job en `echec` (`job_runs`) |
 | Quota fournisseur | appels > 80 % du quota déclaré, par heure, jour ou mois UTC (`provider_calls`) |
+| Dérive du capteur | heures `SENSOR_DRIFT` de moins de 7 jours ; une alerte par épisode (`docs/qc.md`) |
 | Sauvegarde absente | témoin `/var/lib/wsb-backup/last-success` absent, illisible ou de plus de 26 h |
 
 Historique : table `alerts` (un épisode par condition, soldé au rétablissement, jamais

@@ -34,6 +34,9 @@ Les incidents ne bloquent pas la collecte (table `provider_incidents`, détail d
 Test sans risque : `sudo wsb-restore-test`. Restauration réelle :
 [sauvegardes.md](sauvegardes.md#restauration) (`deploy/backup/`), puis redéployer.
 
+Alerte « Test de restauration des sauvegardes en échec » : lire
+`journalctl -u wsb-restore-test`, corriger, puis `sudo systemctl start wsb-restore-test`.
+
 ## Rejouer la normalisation
 - Prévisions (idempotent) : `sudo systemctl start wsb-job@normalisation.service`.
 - Observations depuis une date (propriétaire) :

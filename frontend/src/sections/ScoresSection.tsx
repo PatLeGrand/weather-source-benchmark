@@ -21,8 +21,12 @@ export function ScoresSection({ scores }: ScoresSectionProps) {
         {scores.data ? (
           <>
             <p>
-              {scores.data.raison.charAt(0).toUpperCase() +
-                scores.data.raison.slice(1)}
+              {scores.data.disponible
+                ? `${number(scores.data.cellules.length)} cellule${
+                    scores.data.cellules.length === 1 ? "" : "s"
+                  } de scores disponible${scores.data.cellules.length === 1 ? "" : "s"}`
+                : (scores.data.raison ?? "").charAt(0).toUpperCase() +
+                  (scores.data.raison ?? "").slice(1)}
             </p>
             <span className="pairs">
               {number(scores.data.paires)} paire
