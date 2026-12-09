@@ -101,6 +101,13 @@ plus d'une heure et l'absence de réception poussée valide dans les quinze dern
 `wsb-voisines.timer` (hh:25 UTC, installé par `deploy.sh`) collecte les observations ECCC des
 stations voisines (API publique, sans clé) : `journalctl -u wsb-job@voisines -n 20`.
 
+`wsb-selections.timer` (lundi 05:30 UTC, installé par `deploy.sh`) journalise chaque semaine
+les décisions de sélection (`selected` / `tied` / `insufficient_data`) des fenêtres 90 j et
+cumul, sur la P(meilleur) calculée par le job quotidien. Une source retenue ne change qu'après
+deux semaines consécutives (hystérésis) ; tout changement part sur Discord. Lecture :
+`wsb report --variable temperature --since 30d` (bloc « Décisions de sélection » en fin de
+rapport) ou `journalctl -u wsb-job@selections -n 20`.
+
 `wsb ingestion-server` et `deploy/Caddyfile` (`/ingest/station`) sont conservés pour un
 futur Pi mais non déployés, car `deploy.sh` installe `Caddyfile.demo` sans cette route.
 
