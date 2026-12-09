@@ -406,7 +406,7 @@ def report(
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
-    from wsb.pipeline import bootstrap, rapport
+    from wsb.pipeline import bootstrap, rapport, selection_hebdo, selections
 
     if 0 < replicats < bootstrap.REPLICATS_MIN:
         raise typer.BadParameter(
@@ -431,6 +431,10 @@ def report(
             en_base = rapport.plancher_applicable(
                 conn, var_id, {li.location_id for li in lignes}, debut, fin
             )
+            decisions = selections.dernieres_decisions(
+                conn, variable_id=var_id, algorithm_version=selection_hebdo.ALGORITHME
+            )
+            sources = selection_hebdo.journal_noms(conn)
     finally:
         engine.dispose()
     if plancher is not None:
@@ -449,6 +453,9 @@ def report(
             rapport.construire_rapport(lignes), code, debut, fin, incertitude, sans_date
         )
     )
+    # Décisions journalisées par le job hebdomadaire (#202) : fenêtres 90 j et cumul, pas
+    # la fenêtre `--since` du rapport ci-dessus.
+    typer.echo(selection_hebdo.formater_decisions(decisions, code, sources))
 
 
 @app.command()
@@ -521,7 +528,7 @@ def job(
         typer.Argument(
             help=(
                 "collecte | normalisation | quotidien | completude | alertes | station-wu"
-                " | voisines"
+                " | voisines | selections"
             )
         ),
     ],

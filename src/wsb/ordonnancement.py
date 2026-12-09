@@ -11,6 +11,8 @@ Les timers systemd (`deploy/vps/systemd/`) lancent `wsb job <nom>` ; tout est en
 - `station-wu` (toutes les 5 min) : lecture PWS Weather Underground et rattrapage.
 - `alertes` (toutes les 5 min) : conditions de monitoring envoyées sur Discord (#67).
 - `voisines` (horaire, hh:25) : observations ECCC des stations voisines, fenêtre de 48 h (#169).
+- `selections` (hebdomadaire, lundi 05:30) : décisions de sélection 90 j et cumul avec
+  hystérésis, journalisées ; changement de source signalé sur Discord (#202).
 """
 
 from collections.abc import Callable, Iterator
@@ -214,6 +216,20 @@ def _alertes(engine: Engine, maintenant: datetime) -> str:
         return controler(conn, maintenant, envoi, temoin_sauvegarde())
 
 
+def _selections(engine: Engine, maintenant: datetime) -> str:
+    """Décisions de sélection hebdomadaires (#202), sur la P(meilleur) du job quotidien."""
+    from wsb.alertes import envoi_discord
+    from wsb.pipeline.selection_hebdo import executer
+
+    try:
+        envoi = envoi_discord()
+    except RuntimeError:  # webhook absent : les décisions sont journalisées quand même
+        envoi = None
+    _, fin_veille = jour_utc(maintenant, 1)
+    with engine.begin() as conn:
+        return executer(conn, fin_veille, maintenant.astimezone(UTC), envoi)
+
+
 JOBS: dict[str, Callable[[Engine, datetime], str]] = {
     "collecte": _collecte,
     "normalisation": _normalisation,
@@ -222,6 +238,7 @@ JOBS: dict[str, Callable[[Engine, datetime], str]] = {
     "alertes": _alertes,
     "station-wu": _station_wu,
     "voisines": _voisines,
+    "selections": _selections,
 }
 
 

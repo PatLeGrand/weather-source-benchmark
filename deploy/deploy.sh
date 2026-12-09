@@ -18,7 +18,7 @@ APP=/opt/wsb/app
 FRONT=/opt/wsb/front
 JOBS_ENV=/etc/wsb/jobs.env               # compte des jobs et de l'API
 DEMO_PASSWORD=/etc/wsb/demo-password
-TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-completude.timer wsb-alertes.timer wsb-station-wu.timer wsb-voisines.timer)
+TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-completude.timer wsb-alertes.timer wsb-station-wu.timer wsb-voisines.timer wsb-selections.timer)
 
 usage() { sed -n '5p' "$0" | sed 's/^# *//' >&2; exit 2; }
 log() { printf '==> %s\n' "$*"; }
