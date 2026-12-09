@@ -193,3 +193,26 @@ def test_downgrade_0018_refuse_si_journal_non_vide(conn: Connection, config_dir:
     )
     with pytest.raises(DBAPIError, match="downgrade refusé"), conn.begin_nested():
         command.downgrade(cfg, "0017")
+
+
+def test_0021_doublons_existants_conserves(conn: Connection, config_dir: Path) -> None:
+    """Doublons d'avant 0021 : rien n'est supprimé, l'unicité vaut pour les nouvelles lignes."""
+    cfg = _config(conn)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0020")
+    seed(conn, load_referentiel(config_dir))
+    decision = (
+        "INSERT INTO selections (variable_id, lead_bin, fenetre, period_start, period_end, "
+        "status, candidats, motif, algorithm_version, decide_le, valide_jusqu_au) "
+        "SELECT id, '0-6', '90j', '2026-09-01Z', '2026-11-30Z', 'insufficient_data', "
+        "'[]', 'moins de 200 paires', 'v', '2026-11-30Z', '2026-12-07Z' "
+        "FROM variables ORDER BY id LIMIT 1"
+    )
+    conn.execute(text(decision))
+    conn.execute(text(decision))
+    command.upgrade(cfg, "head")
+    assert conn.execute(text("SELECT count(*) FROM selections")).scalar() == 2
+    # Index partiel (id > max) : une nouvelle ligne passe, la suivante identique est refusée.
+    conn.execute(text(decision))
+    with pytest.raises(DBAPIError, match="ux_selections_periode"), conn.begin_nested():
+        conn.execute(text(decision))

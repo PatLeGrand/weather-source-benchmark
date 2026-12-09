@@ -120,11 +120,14 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 
 ## API scores et décisions (#203)
 Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,
-`cumul`), dernière période de `metric_aggregates` (strate `toutes`) et, par source, MAE, RMSE
+`cumul`), dernière période de `metric_aggregates` (strate `toutes`, plus récente fin puis plus
+récent début : deux périodes ne sont jamais mêlées ; une source calculée sur un autre début
+en est absente) et, par source, MAE, RMSE
 et biais avec IC 95 %, N et P(meilleur) (`reliability_scores`). Sans IC : IC `null`, pas de
 P(meilleur), `classee: false`. `GET /api/selections` : dernière décision par cellule, dont
 `insufficient_data`, avec `expiree` si `valide_jusqu_au` est passé. Filtres : `variable`,
-`lead_bin`, `fenetre`. Contrat détaillé : docstring de `src/wsb/api/lecture.py`.
+`lead_bin`, `fenetre` ; `paires` compte les paires de la variable et de la tranche filtrées.
+Contrat détaillé : docstring de `src/wsb/api/lecture.py`.
 
 ## Plancher d'incertitude (#168)
 `uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,
@@ -141,8 +144,13 @@ d'échéance, fenêtre `30j`/`90j`/`cumul`) et période. `status` : `selected` (
 sa P(meilleur)), `tied` (au moins deux sources indiscernables) ou `insufficient_data` ; aucune
 source retenue dans les deux derniers cas. `candidats` (JSON) garde, par source, N, MAE, IC du
 MAE et P(meilleur) ; plus `motif`, `algorithm_version`, `decide_le` et `valide_jusqu_au` (UTC).
-Contrairement aux autres tables dérivées, rien n'est réécrit : un recalcul ajoute une décision,
-la plus récente fait foi, les anciennes restent comparables. Écriture et lecture :
-`wsb.pipeline.selections` (`journaliser`, `dernieres_decisions`). La commande qui calcule les
-décisions viendra avec la règle de sélection (#199).
+Contrairement aux autres tables dérivées, rien n'est réécrit : un recalcul (autre période ou
+autre version de l'algorithme) ajoute une décision,
+la plus récente fait foi, les anciennes restent comparables. Une seule décision par cellule,
+période et version d'algorithme (index unique `ux_selections_periode`, migration `0021`) : un
+job rejoué ne double pas le journal. Écriture et lecture : `wsb.pipeline.selections`
+(`journaliser`, `dernieres_decisions`). Calcul : job `selections` (`wsb.pipeline.selection_hebdo`).
+S'il passe avant le job quotidien, il décide sur la dernière P(meilleur) d'au plus 3 jours et
+signale les fenêtres absentes ; au-delà, il échoue. Une décision précédente expirée n'entre pas
+dans l'hystérésis.
 

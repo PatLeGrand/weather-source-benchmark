@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from wsb import schema as s
 from wsb.pipeline.hysteresis import appliquer, appliquer_et_journaliser
-from wsb.pipeline.selections import Candidat, Decision, dernieres_decisions
+from wsb.pipeline.selections import Candidat, Decision, dernieres_decisions, journaliser
 from wsb.referentiel import load_referentiel
 from wsb.seed import seed
 
@@ -43,7 +43,7 @@ def _brute(semaine: int, statut: str = "selected", retenue: int | None = A, **ch
         motif="règle",
         algorithm_version="selection-1+hysteresis-1",
         decide_le=fin + timedelta(hours=2),
-        valide_jusqu_au=fin + 7 * J,
+        valide_jusqu_au=fin + timedelta(hours=2) + 8 * J,  # comme le job (VALIDITE = 8 j)
     )
     return replace(d, **ch) if ch else d
 
@@ -108,6 +108,19 @@ def test_source_en_place_non_comparable_bascule_immediate() -> None:
     d = appliquer(brute, _brute(1))
     assert (d.provider_model_id, d.challenger_id) == (B, None)
     assert d.motif.startswith("source précédente 1 absente")
+
+
+def test_decision_precedente_expiree_ignoree() -> None:
+    # Semaine 1 : A en place, B challenger. Le job s'arrête 5 semaines (décision expirée au bout
+    # de 7 jours). Semaine 7 : B retenue par la règle → pas une seconde période consécutive,
+    # mais sans source en place valide la décision brute s'applique telle quelle.
+    maintenue = appliquer(_brute(2, retenue=B), _brute(1))
+    assert (maintenue.provider_model_id, maintenue.challenger_id) == (A, B)
+    reprise = appliquer(_brute(7, retenue=C), maintenue)
+    assert (reprise.provider_model_id, reprise.challenger_id) == (C, None)
+    assert reprise.motif.startswith("décision précédente expirée")
+    # Encore valide (semaine suivante) : l'hystérésis s'applique.
+    assert appliquer(_brute(3, retenue=C), maintenue).provider_model_id == A
 
 
 def test_fenetres_independantes() -> None:
@@ -213,3 +226,15 @@ def test_contrainte_challenger(conn: Connection, pm: dict[str, int]) -> None:
             ),
             {"c": pm["b"]},
         )
+
+
+@pytest.mark.db
+def test_une_seule_decision_par_periode(conn: Connection, pm: dict[str, int]) -> None:
+    # Deux exécutions concurrentes du job : la seconde insertion pour la même période échoue.
+    premiere = _en_base(pm, 1, "a")
+    journaliser(conn, premiere)
+    rejeu = replace(premiere, decide_le=premiere.decide_le + timedelta(minutes=1))
+    with pytest.raises(IntegrityError, match="ux_selections_periode"), conn.begin_nested():
+        journaliser(conn, rejeu)
+    # Autre version d'algorithme : historique séparé, insertion acceptée.
+    journaliser(conn, replace(rejeu, algorithm_version="selection-2+hysteresis-1"))

@@ -626,6 +626,16 @@ selections = Table(
     ),
     # Dernière décision par cellule.
     Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),
+    # Une seule décision par période et par algorithme (#236) : un rejeu concurrent échoue.
+    Index(
+        "ux_selections_periode",
+        "variable_id",
+        "lead_bin",
+        "fenetre",
+        "period_end",
+        "algorithm_version",
+        unique=True,
+    ),
 )
 
 # Complétude journalière (#180) : copie de `wsb.completude.bilan_journalier`, seul calcul,

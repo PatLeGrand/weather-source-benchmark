@@ -7,7 +7,9 @@ La règle (#199) décide chaque période sans mémoire. L'hystérésis compare s
 - si la règle retient une autre source (le challenger) alors que la source en place est
   encore comparable dans la cellule, la source en place est maintenue et le challenger noté
   (`challenger_id`) ;
-- la bascule a lieu quand le même challenger est retenu deux périodes consécutives.
+- la bascule a lieu quand le même challenger est retenu deux périodes consécutives ;
+- une décision précédente expirée (`valide_jusqu_au` dépassé) est ignorée : sans décision
+  valide entre les deux, les périodes ne sont pas consécutives.
 
 `tied` et `insufficient_data` passent tels quels : maintenir une source comme `selected` quand
 la règle la dit indiscernable ou les données insuffisantes serait une conclusion de classement
@@ -45,6 +47,10 @@ def appliquer(brute: Decision, precedente: Decision | None) -> Decision:
     # sur une période antérieure (fin strictement plus tôt), pas seulement être plus ancienne.
     if precedente.period_end >= brute.period_end or precedente.decide_le >= brute.decide_le:
         raise ValueError("la décision précédente doit porter sur une période antérieure")
+    # « Consécutives » au sens du calendrier : une décision expirée (job arrêté, panne) ne
+    # maintient plus de source et ne confirme plus de challenger.
+    if precedente.valide_jusqu_au < brute.decide_le:
+        return replace(brute, motif=f"décision précédente expirée, sans hystérésis — {brute.motif}")
 
     en_place = precedente.provider_model_id if precedente.status == "selected" else None
     challenger = brute.provider_model_id if brute.status == "selected" else None

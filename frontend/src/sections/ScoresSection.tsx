@@ -3,7 +3,7 @@ import {
   intervalle,
   leadBinForHorizon,
   number,
-  percent,
+  probabilite,
   unitLabel,
   utc,
 } from "../data";
@@ -27,6 +27,16 @@ const FENETRES: Record<string, string> = {
 };
 const ORDRE_FENETRES = ["90j", "cumul", "30j"];
 
+/** Variables pour lesquelles MAE, RMSE et biais seuls ne suffisent pas à juger une source. */
+const MISES_EN_GARDE: Record<string, string> = {
+  precipitation_1h:
+    "Pluie : MAE et RMSE récompensent une prévision constante de 0 mm, et la pluie est rare. " +
+    "Ces scores ne disent pas si une source annonce bien la pluie (voir le score de Brier).",
+  wind_direction_10m:
+    "Direction du vent : l’écart est mesuré sur le cercle ; le biais indique une rotation " +
+    "moyenne, pas une erreur qui se compense.",
+};
+
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (n: number, mot: string) => `${number(n)} ${mot}${n === 1 ? "" : "s"}`;
 
@@ -47,7 +57,7 @@ function DecisionBlock({
           <p className="decision-title">
             <strong>Source retenue : {name(decision.source)}</strong>
             {decision.p_meilleur !== null && (
-              <> — probabilité d’être la meilleure : {percent(decision.p_meilleur)}</>
+              <> — probabilité d’être la meilleure : {probabilite(decision.p_meilleur)}</>
             )}
           </p>
           {retenu && retenu.mae !== null && (
@@ -72,7 +82,7 @@ function DecisionBlock({
               <li key={candidat.source}>
                 {name(candidat.source)}
                 {candidat.p_meilleur !== null &&
-                  ` — P(meilleur) ${percent(candidat.p_meilleur)}`}
+                  ` — P(meilleur) ${probabilite(candidat.p_meilleur)}`}
               </li>
             ))}
           </ul>
@@ -112,18 +122,28 @@ function ScoresTable({
   decision: Decision | undefined;
 }) {
   const unite = unitLabel(cellule.unite);
-  // Rang seulement si la décision de la même fenêtre est « selected » et toutes les sources classées.
+  const parMae = [...cellule.sources].sort((a, b) => a.mae.valeur - b.mae.valeur);
+  // Rang seulement si la décision de la même fenêtre est « selected », encore valide, que toutes
+  // les sources sont classées et que la source retenue est bien la première par MAE (avec
+  // l'hystérésis, une source maintenue peut ne plus l'être : le rang contredirait la décision).
   const tousClasses =
     decision?.statut === "selected" &&
+    !decision.expiree &&
     cellule.sources.length > 0 &&
-    cellule.sources.every((s) => s.classee);
+    cellule.sources.every((s) => s.classee) &&
+    parMae[0]?.source === decision.source;
   // Tri d'affichage seulement : par MAE si un classement existe, sinon par code (pas de classement).
-  const sources: ScoreSource[] = [...cellule.sources].sort((a, b) =>
-    tousClasses
-      ? a.mae.valeur - b.mae.valeur
-      : a.source.localeCompare(b.source),
-  );
+  const sources: ScoreSource[] = tousClasses
+    ? parMae
+    : [...cellule.sources].sort((a, b) => a.source.localeCompare(b.source));
+  const miseEnGarde = MISES_EN_GARDE[cellule.variable];
   return (
+    <>
+    {miseEnGarde && (
+      <p className="muted" role="note">
+        {miseEnGarde}
+      </p>
+    )}
     <div className="table-scroll scores-table" tabIndex={0} role="region" aria-label={`Tableau des scores, ${titre}`}>
       <table>
         <caption>
@@ -161,7 +181,7 @@ function ScoresTable({
               )}
               <td>
                 {source.classee && source.p_meilleur !== null
-                  ? percent(source.p_meilleur)
+                  ? probabilite(source.p_meilleur)
                   : "—"}
               </td>
               <td>{number(source.n)} paires</td>
@@ -170,6 +190,7 @@ function ScoresTable({
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -217,8 +238,8 @@ export function ScoresSection({
           )}
           {scores.data.disponible && (
             <p className="pairs">
-              {plural(scores.data.paires, "paire")} prévision / observation au
-              total
+              {plural(scores.data.paires, "paire")} prévision / observation pour
+              cette variable et la tranche {leadBin} h
             </p>
           )}
           {selections.error && (
