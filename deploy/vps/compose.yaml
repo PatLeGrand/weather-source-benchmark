@@ -54,7 +54,8 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_DATE_FORMATS_DEFAULT_TIMEZONE: utc
     ports:
-      - "127.0.0.1:3000:3000"
+      # 3001 sur l'hôte : le 3000 est pris par une autre application du VPS (#246).
+      - "127.0.0.1:3001:3000"
     volumes:
       - grafana-data:/var/lib/grafana
       # Secrets : dossier dédié (propriétaire uid 472, 500/400), seul monté dans le conteneur.
