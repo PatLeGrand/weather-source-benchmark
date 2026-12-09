@@ -57,7 +57,11 @@ start=$(date -u +%s)
 
 rst snapshots --compact --host wsb-vps --tag nightly --latest 1
 rst snapshots --json --host wsb-vps --tag nightly "$SNAP" >"$TARGET/instantane.json"
-"$CLI" restauration-instantane "$TARGET/instantane.json" >"$TARGET/instantane-verif.txt" 2>&1 || {
+# Âge vérifié pour `latest` seulement : un instantané choisi à la main peut être ancien.
+age_max=30
+[ "$SNAP" = latest ] || age_max=1000000
+"$CLI" restauration-instantane --age-max-h "$age_max" "$TARGET/instantane.json" \
+  >"$TARGET/instantane-verif.txt" 2>&1 || {
   cat "$TARGET/instantane-verif.txt" >&2
   die "instantané non conforme : $(head -n1 "$TARGET/instantane-verif.txt")"
 }
@@ -125,7 +129,7 @@ if [ "$vivante_ok" -eq 1 ]; then
     --restaurees "$TARGET/lignes-restaurees.txt" --vivantes "$TARGET/lignes-vivantes.txt" \
     --revision-restauree "$(tr -d '[:space:]' <"$TARGET/revision-restauree.txt")" \
     --revision-vivante "$(tr -d '[:space:]' <"$TARGET/revision-vivante.txt")" \
-    "${extra_brut[@]}" \
+    ${extra_brut[@]+"${extra_brut[@]}"} \
     >"$TARGET/verification.txt" 2>&1 || {
     cat "$TARGET/verification.txt" >&2
     die "base restaurée non conforme : $(head -n1 "$TARGET/verification.txt")"
@@ -134,7 +138,7 @@ if [ "$vivante_ok" -eq 1 ]; then
 elif [ "$AUTO" = 1 ]; then
   die "comptage de la base vivante impossible."
 else
-  echo "AVERTISSEMENT : comptage de la base vivante impossible, comparaison non faite." >&2
+  echo "AVERTISSEMENT : comptage de la base vivante impossible : ni lignes ni nombre de fichiers bruts comparés." >&2
 fi
 
 resultat="$(date -u +%Y-%m-%dT%H:%M:%SZ) RÉSULTAT instantané=$SNAP durée=$((($(date -u +%s) - start) / 60))min"
