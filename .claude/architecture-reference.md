@@ -443,7 +443,7 @@ inférieur à ce plancher.** Il affiche « indiscernable ».
 | Risque | Réponse architecturale |
 |---|---|
 | Précision du capteur | Table `sensors` avec précision constructeur ; propagée dans les IC |
-| Calibration / dérive | Comparaison glissante (30 j) avec 2–3 stations officielles voisines → détection de rupture (CUSUM/changepoint) → alerte `SENSOR_DRIFT` |
+| Calibration / dérive | Comparaison glissante (30 j) avec 2–3 stations officielles voisines → détection de rupture (CUSUM/changepoint) → alerte `SENSOR_DRIFT` (#170 : `qc.py`, CUSUM bilatéral, k = plancher / 2, h = max(5σ, plancher), flag excluant, seuils dans `docs/qc.md`) |
 | Emplacement / exposition | Classification OMM stockée ; biais diurne mesuré et documenté ; ne jamais « corriger » silencieusement |
 | Surchauffe par ensoleillement | Détection : biais chaud corrélé au rayonnement et au vent faible → flag `RADIATION_ERROR` sur les heures concernées (#171 : `qc.py`, seuils dans `docs/qc.md`, référence = médiane des modèles en attendant les voisines de #169, donc informatif : n'exclut pas des scores) |
 | Panne capteur | Détection de valeurs figées (ex. humidité constante 6 h), de trous, de valeurs hors plage |
