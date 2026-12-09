@@ -86,6 +86,10 @@ def decider(
     sources = [c.source for c in candidats]
     if len(set(sources)) != len(sources):
         raise ValueError("source en double parmi les candidats")
+    # Les candidats viennent de l'intersection des instants (`entrees_tranche`) : des N
+    # différents trahissent des sources comparées sur des instants différents.
+    if len({c.n for c in candidats}) > 1:
+        raise ValueError("candidats de N différents : comparer sur les mêmes instants")
     for c in candidats:
         bornes = (c.ic_mae.bas, c.ic_mae.haut) if c.ic_mae is not None else ()
         if not all(math.isfinite(x) for x in (c.mae, *bornes)):

@@ -470,6 +470,7 @@ def _agregat(
     ic: bool,
     fenetre: str = "cumul",
     lead_bin: str = "6-24",
+    jours: int = 30,
 ) -> None:
     valeurs: dict[str, Any] = {
         "algorithm_version": ALGORITHME_METRIQUES,
@@ -477,7 +478,7 @@ def _agregat(
         "variable_id": var,
         "lead_bin": lead_bin,
         "fenetre": fenetre,
-        "period_start": fin - timedelta(days=30),
+        "period_start": fin - timedelta(days=jours),
         "period_end": fin,
         "strate_type": "toutes",
         "strate": "toutes",
@@ -534,6 +535,8 @@ def test_scores_valeurs(base: tuple[Engine, TestClient]) -> None:
         _agregat(conn, i["gem_regional"], temp, FIN, mae=2.0, ic=False)
         # Période plus ancienne de la même cellule : ignorée.
         _agregat(conn, i["ecmwf_ifs025"], temp, FIN - timedelta(days=1), mae=9.0, ic=True)
+        # Même fin, début plus ancien (autre période de calcul) : pas mêlé à la cellule.
+        _agregat(conn, i["gfs_global"], temp, FIN, mae=8.0, ic=True, jours=60)
         _agregat(conn, i["ecmwf_ifs025"], temp, FIN, mae=3.0, ic=True, fenetre="30j")
         _fiabilite(conn, i["ecmwf_ifs025"], temp, 0.75, 1.0)
         _fiabilite(conn, i["gfs_global"], temp, 0.25, 1.5)
@@ -649,7 +652,17 @@ def test_selections(base: tuple[Engine, TestClient]) -> None:
         temp, hum = i["temperature_2m"], i["relative_humidity_2m"]
         ecmwf, gfs = i["ecmwf_ifs025"], i["gfs_global"]
         # Ancienne décision de la même cellule : remplacée par la suivante.
-        journaliser(conn, _decision(variable_id=temp, motif="ancienne", decide_le=FIN))
+        # (période précédente : une seule décision par période, index ux_selections_periode).
+        journaliser(
+            conn,
+            _decision(
+                variable_id=temp,
+                motif="ancienne",
+                period_start=FIN - timedelta(days=37),
+                period_end=FIN - timedelta(days=7),
+                decide_le=FIN,
+            ),
+        )
         journaliser(
             conn,
             _decision(

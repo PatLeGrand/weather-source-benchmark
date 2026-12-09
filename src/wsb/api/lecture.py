@@ -211,21 +211,53 @@ def _requete_scores(
 ) -> Select[Any]:
     """Dernière période de chaque cellule (variable, tranche, fenêtre glissante), strate
     `toutes`, une ligne par source ; P(meilleur) jointe si `reliability_scores` a la même
-    période. Lecture seule : rien n'est calculé ici."""
+    période. Lecture seule : rien n'est calculé ici.
+
+    La dernière période est la plus récente fin, puis le plus récent début à cette fin : des
+    lignes de même fin mais de début différent (cumul calculé par source) ne sont pas mêlées.
+    """
     ma, rs = metric_aggregates, reliability_scores
-    derniere = (
+    filtres = [
+        ma.c.algorithm_version == ALGORITHME_METRIQUES,
+        ma.c.strate_type == "toutes",
+        ma.c.fenetre.in_(FENETRES_DECISION),
+    ]
+    if variable_id is not None:
+        filtres.append(ma.c.variable_id == variable_id)
+    if lead_bin is not None:
+        filtres.append(ma.c.lead_bin == lead_bin)
+    if fenetre is not None:
+        filtres.append(ma.c.fenetre == fenetre)
+    fin = (
         select(
             ma.c.variable_id,
             ma.c.lead_bin,
             ma.c.fenetre,
             func.max(ma.c.period_end).label("fin"),
         )
-        .where(
-            ma.c.algorithm_version == ALGORITHME_METRIQUES,
-            ma.c.strate_type == "toutes",
-            ma.c.fenetre.in_(FENETRES_DECISION),
-        )
+        .where(*filtres)
         .group_by(ma.c.variable_id, ma.c.lead_bin, ma.c.fenetre)
+        .subquery()
+    )
+    derniere = (
+        select(
+            ma.c.variable_id,
+            ma.c.lead_bin,
+            ma.c.fenetre,
+            ma.c.period_end.label("fin"),
+            func.max(ma.c.period_start).label("debut"),
+        )
+        .join(
+            fin,
+            and_(
+                ma.c.variable_id == fin.c.variable_id,
+                ma.c.lead_bin == fin.c.lead_bin,
+                ma.c.fenetre == fin.c.fenetre,
+                ma.c.period_end == fin.c.fin,
+            ),
+        )
+        .where(*filtres)
+        .group_by(ma.c.variable_id, ma.c.lead_bin, ma.c.fenetre, ma.c.period_end)
         .subquery()
     )
     requete = (
@@ -259,6 +291,7 @@ def _requete_scores(
                     ma.c.lead_bin == derniere.c.lead_bin,
                     ma.c.fenetre == derniere.c.fenetre,
                     ma.c.period_end == derniere.c.fin,
+                    ma.c.period_start == derniere.c.debut,
                 ),
             )
             .join(variables, variables.c.id == ma.c.variable_id)
@@ -648,13 +681,17 @@ def creer_app(
     ) -> dict[str, Any]:
         variable_id = code_variable(conn, variable)
         # Paires exploitables seulement : QC valide et station en service (#158).
-        n = int(
-            conn.execute(
-                select(func.count())
-                .select_from(pairs)
-                .where(pairs.c.algorithm_version == ALGORITHME, pairs.c.qc_ok.is_(True))
-            ).scalar_one()
+        # Filtrées comme les cellules (variable, tranche) ; la fenêtre ne s'applique pas ici.
+        compte = (
+            select(func.count())
+            .select_from(pairs)
+            .where(pairs.c.algorithm_version == ALGORITHME, pairs.c.qc_ok.is_(True))
         )
+        if variable_id is not None:
+            compte = compte.where(pairs.c.variable_id == variable_id)
+        if lead_bin is not None:
+            compte = compte.where(pairs.c.lead_bin == lead_bin)
+        n = int(conn.execute(compte).scalar_one())
         resultat = conn.execute(_requete_scores(variable_id, lead_bin, fenetre))
         cellules = cellules_scores([dict(r) for r in resultat.mappings()])
         if cellules:

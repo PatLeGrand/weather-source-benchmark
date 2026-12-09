@@ -14,7 +14,9 @@ calculée par le job quotidien (`reliability_scores`, même fin de période) :
 Les changements de source retenue sont signalés sur Discord **avant** l'écriture : si l'envoi
 échoue, rien n'est journalisé et le prochain lancement recommence (un envoi interrompu entre
 deux messages peut donc être répété). Sans webhook configuré, les décisions sont journalisées
-et le bilan le dit. Sans P(meilleur) pour la période (job quotidien en échec), le job échoue.
+et le bilan le dit. Si la P(meilleur) de la veille manque ou est incomplète (une fenêtre
+absente), la dernière période complète d'au plus `RETARD_MAX` est utilisée ; sinon le job
+échoue.
 Le plancher de la station est ajouté à chaque motif. Tout en UTC, aucun LLM.
 """
 
@@ -32,6 +34,7 @@ from wsb.pipeline.selections import Candidat, Decision, derniere_decision, journ
 ALGORITHME = f"{selection.ALGORITHME}+{hysteresis.VERSION}"
 FENETRES = s.FENETRES_FIABILITE  # 90 jours glissants et cumul, journalisés séparément
 VALIDITE = timedelta(days=8)  # une semaine et une marge pour un lancement en retard
+RETARD_MAX = timedelta(days=3)  # âge maximal de la dernière P(meilleur) complète utilisée
 
 Envoi = Callable[[list[str]], None]
 
@@ -57,6 +60,8 @@ class Changement:
 class Bilan:
     decisions: list[Decision]
     changements: list[Changement]
+    fin: datetime | None = None  # période réellement décidée (peut précéder celle demandée)
+    fenetres_manquantes: tuple[str, ...] = ()
 
 
 def _utc(t: datetime) -> datetime:
@@ -91,6 +96,39 @@ def cellules_a_decider(conn: Connection, fin: datetime) -> list[Cellule]:
     return [
         Cellule(v, lb, f, debut, fin, probas) for (v, lb, f), (debut, probas) in groupes.items()
     ]
+
+
+def fin_disponible(conn: Connection, fin: datetime) -> tuple[datetime, list[str]]:
+    """Dernière fin de période `<= fin` (au plus `RETARD_MAX` avant) ayant une P(meilleur).
+
+    Le job hebdomadaire peut passer avant le job quotidien (redémarrage, timers rattrapés) :
+    plutôt qu'échouer et attendre une semaine, il décide sur la dernière période disponible.
+    Renvoie aussi les `FENETRES` absentes de cette période, pour que le bilan les signale au
+    lieu de laisser expirer leurs décisions sans bruit.
+    """
+    r = s.reliability_scores
+    lignes = conn.execute(
+        select(r.c.period_end, r.c.fenetre)
+        .where(
+            r.c.algorithm_version == fiabilite.ALGORITHME,
+            r.c.period_end <= fin,
+            r.c.period_end >= fin - RETARD_MAX,
+            r.c.fenetre.in_(FENETRES),
+        )
+        .distinct()
+    ).all()
+    fenetres: dict[datetime, set[str]] = {}
+    for li in lignes:
+        fenetres.setdefault(_utc(li.period_end), set()).add(li.fenetre)
+    if not fenetres:
+        # Job quotidien en échec : échouer pour que `job_runs` et les alertes le montrent,
+        # plutôt que de laisser expirer les décisions sans bruit.
+        raise RuntimeError(
+            f"aucune P(meilleur) entre {(fin - RETARD_MAX).isoformat()} et {fin.isoformat()} "
+            "(job quotidien en échec ?)"
+        )
+    derniere = max(fenetres)
+    return derniere, [f for f in FENETRES if f not in fenetres[derniere]]
 
 
 def ids_sources(conn: Connection) -> dict[str, int]:
@@ -164,12 +202,7 @@ def decisions_brutes(
     }
     cellules_fin = cellules_a_decider(conn, fin)
     if not cellules_fin:
-        # Job quotidien en échec ou pas encore passé : échouer pour que `job_runs` et les
-        # alertes le montrent, plutôt que de laisser expirer les décisions sans bruit.
-        raise RuntimeError(
-            f"aucune P(meilleur) pour la période finissant le {fin.isoformat()} "
-            "(job quotidien en échec ?)"
-        )
+        raise RuntimeError(f"aucune P(meilleur) pour la période finissant le {fin.isoformat()}")
     par_periode: dict[tuple[int, datetime], list[Cellule]] = {}
     for c in cellules_fin:
         par_periode.setdefault((c.variable_id, c.period_start), []).append(c)
@@ -225,6 +258,7 @@ def calculer(conn: Connection, fin: datetime, maintenant: datetime, **bootstrap:
     semaine ne fait pas avancer l'hystérésis.
     """
     variables, sources = _noms(conn)
+    fin, manquantes = fin_disponible(conn, fin)
     finales, changements = [], []
     for brute in decisions_brutes(conn, fin, maintenant, **bootstrap):
         precedente = derniere_decision(
@@ -242,7 +276,7 @@ def calculer(conn: Connection, fin: datetime, maintenant: datetime, **bootstrap:
                     _retenue(finale, sources),
                 )
             )
-    return Bilan(finales, changements)
+    return Bilan(finales, changements, fin, tuple(manquantes))
 
 
 def executer(
@@ -265,8 +299,13 @@ def executer(
             envoi(lignes)
     for d in bilan.decisions:
         journaliser(conn, d)
+    fin_decidee = bilan.fin or fin
+    if fin_decidee != fin:
+        note += f" ; P(meilleur) du {fin.isoformat()} absente, période du {fin_decidee.isoformat()}"
+    if bilan.fenetres_manquantes:
+        note += f" ; fenêtres sans P(meilleur) : {', '.join(bilan.fenetres_manquantes)}"
     if not bilan.decisions:
-        return f"aucune décision nouvelle pour la période finissant le {fin.isoformat()}"
+        return f"aucune décision nouvelle pour la période finissant le {fin_decidee.isoformat()}"
     statuts = {st: sum(d.status == st for d in bilan.decisions) for st in s.STATUTS_SELECTION}
     return (
         f"{len(bilan.decisions)} décisions ("

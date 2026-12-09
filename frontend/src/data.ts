@@ -47,6 +47,9 @@ export function leadBinForHorizon(heures: number): string {
 }
 /** Probabilité 0–1 de l'API présentée en pourcentage entier. */
 export const percent = (p: number) => `${Math.round(p * 100)} %`;
+/** P(meilleur) : bornée aux extrêmes, le bootstrap n'établit jamais une certitude. */
+export const probabilite = (p: number) =>
+  p > 0.99 ? "> 99 %" : p < 0.01 ? "< 1 %" : percent(p);
 /** « valeur [bas ; haut] unité » ; sans IC, l'absence d'intervalle est dite. */
 export function intervalle(
   metrique: { valeur: number; ic_bas: number | null; ic_haut: number | null },

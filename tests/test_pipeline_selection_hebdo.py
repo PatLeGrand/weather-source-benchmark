@@ -20,7 +20,7 @@ from wsb.pipeline.selection_hebdo import (
     formater_decisions,
     journal_noms,
 )
-from wsb.pipeline.selections import dernieres_decisions
+from wsb.pipeline.selections import Candidat, Decision, dernieres_decisions, journaliser
 
 LUNDI = FIN + timedelta(hours=5, minutes=30)  # lundi 05:30 UTC suivant la fin de période
 SEMAINE = timedelta(days=7)
@@ -137,7 +137,8 @@ def test_job_journalise_les_deux_fenetres(conn: Connection, jeu: dict[str, Any])
 @pytest.mark.db
 def test_plancher_absent_aucune_selection(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
     calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN, replicats=200)
-    executer(conn, FIN, LUNDI, None, replicats=200)
+    bilan = executer(conn, FIN, LUNDI, None, replicats=200)
+    assert bilan.endswith("fenêtres sans P(meilleur) : cumul")  # cumul non calculé : signalé
     decisions = dernieres_decisions(conn)
     assert {d.status for d in decisions} == {"insufficient_data"}
     assert all(d.motif.endswith("plancher station absent") for d in decisions)
@@ -149,6 +150,67 @@ def test_sans_p_meilleur_le_job_echoue(conn: Connection, jeu: dict[str, Any]) ->
     with pytest.raises(RuntimeError, match=r"aucune P\(meilleur\)"):
         executer(conn, FIN, LUNDI, None, replicats=200)
     assert dernieres_decisions(conn) == []
+
+
+@pytest.mark.db
+def test_job_avant_le_quotidien_utilise_la_veille(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
+    """Timers rattrapés au redémarrage : le job hebdo passe avant le quotidien du jour."""
+    _plancher(conn, jeu["temperature"], 0.5)
+    for fenetre in s.FENETRES_FIABILITE:
+        calculer_fiabilite(lambda: nullcontext(conn), fenetre, FIN, replicats=200)
+    bilan = executer(conn, FIN + timedelta(days=1), LUNDI + timedelta(days=1), None, replicats=200)
+    assert f"période du {FIN.isoformat()}" in bilan
+    assert {d.period_end for d in dernieres_decisions(conn)} == {FIN}
+    # Au-delà de RETARD_MAX, la P(meilleur) est trop ancienne : échec visible.
+    with pytest.raises(RuntimeError, match=r"aucune P\(meilleur\)"):
+        executer(conn, FIN + timedelta(days=4), LUNDI + timedelta(days=4), None, replicats=200)
+
+
+@pytest.mark.db
+def test_source_en_place_maintenue_puis_bascule(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
+    """B en place la semaine précédente ; la règle retient A : B maintenue, A challenger, pas
+    d'alerte. La semaine suivante, A encore retenue : bascule et alerte B → A."""
+    _plancher(conn, jeu["temperature"], 0.5)
+    fin0 = FIN - SEMAINE
+    journaliser(
+        conn,
+        Decision(
+            variable_id=jeu["temperature"],
+            lead_bin="0-6",
+            fenetre="90j",
+            period_start=fin0 - timedelta(days=90),
+            period_end=fin0,
+            status="selected",
+            provider_model_id=jeu["b"],
+            p_meilleur=0.6,
+            candidats=(
+                Candidat(jeu["a"], 480, 1.5, 1.4, 1.6, 0.4),
+                Candidat(jeu["b"], 480, 1.0, 0.9, 1.1, 0.6),
+            ),
+            motif="semaine précédente",
+            algorithm_version=ALGORITHME,
+            decide_le=LUNDI - SEMAINE,
+            valide_jusqu_au=LUNDI - SEMAINE + timedelta(days=8),
+        ),
+    )
+    calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN, replicats=200)
+    discord = Discord()
+    executer(conn, FIN, LUNDI, discord, replicats=200)
+    (d,) = dernieres_decisions(
+        conn, variable_id=jeu["temperature"], lead_bin="0-6", fenetre="90j", au=LUNDI
+    )
+    assert (d.provider_model_id, d.challenger_id) == (jeu["b"], jeu["a"])
+    assert d.motif.startswith("hystérésis")
+    assert discord.messages == []  # source retenue inchangée : aucune alerte
+
+    calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN + SEMAINE, replicats=200)
+    executer(conn, FIN + SEMAINE, LUNDI + SEMAINE, discord, replicats=200)
+    (d,) = dernieres_decisions(conn, variable_id=jeu["temperature"], lead_bin="0-6", fenetre="90j")
+    assert (d.provider_model_id, d.challenger_id) == (jeu["a"], None)
+    sources = journal_noms(conn)
+    assert discord.messages == [
+        f"🔁 Sélection temperature_2m 0-6 h (90j) : {sources[jeu['b']]} → {sources[jeu['a']]}"
+    ]
 
 
 def _deux_semaines(conn: Connection, jeu: dict[str, Any], envoi: Any) -> str:  # noqa: F811
@@ -181,7 +243,7 @@ def _nombre_decisions(conn: Connection) -> int:
 def test_changement_de_source_signale(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
     discord = Discord()
     bilan = _deux_semaines(conn, jeu, discord)
-    assert bilan.endswith("1 changements de source")
+    assert "1 changements de source ; fenêtres sans P(meilleur) : cumul" in bilan
     sources = journal_noms(conn)
     assert discord.messages == [
         f"🔁 Sélection temperature_2m 0-6 h (90j) : {sources[jeu['a']]} → tied"
@@ -202,5 +264,5 @@ def test_envoi_en_echec_rien_journalise(conn: Connection, jeu: dict[str, Any]) -
 @pytest.mark.db
 def test_webhook_absent_journalise_quand_meme(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
     bilan = _deux_semaines(conn, jeu, None)
-    assert bilan.endswith("1 changements de source ; alerte non envoyée (webhook absent)")
+    assert "1 changements de source ; alerte non envoyée (webhook absent)" in bilan
     assert _nombre_decisions(conn) == 6

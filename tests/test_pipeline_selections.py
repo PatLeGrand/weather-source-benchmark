@@ -204,7 +204,8 @@ def test_lecture_en_utc_quel_que_soit_le_fuseau(conn: Connection, ids: dict[str,
 @pytest.mark.db
 def test_meme_instant_departage_par_id(conn: Connection, ids: dict[str, int]) -> None:
     journaliser(conn, _en_base(ids))
-    seconde = journaliser(conn, _en_base(ids, motif="recalcul"))
+    # Même période : seule une autre version de l'algorithme peut l'ajouter (ux_selections_periode).
+    seconde = journaliser(conn, _en_base(ids, motif="recalcul", algorithm_version="selection-2"))
     lue = derniere_decision(conn, ids["variable"], "24-48", "90j")
     assert lue is not None and lue.id == seconde
 

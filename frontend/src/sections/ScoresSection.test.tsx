@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { leadBinForHorizon } from "../data";
+import { leadBinForHorizon, probabilite } from "../data";
 import { mock } from "../mock";
 import type { Resource } from "../hooks/useResource";
 import type { Endpoints } from "../types";
@@ -154,6 +154,48 @@ describe("ScoresSection", () => {
     };
     renderSection(scores, expirees);
     expect(screen.getAllByText("expirée").length).toBe(2);
+    // Décision expirée : plus de rang, même si toutes les sources sont classées.
+    expect(screen.queryByRole("columnheader", { name: "Rang" })).not.toBeInTheDocument();
+  });
+
+  it("n'affiche pas de rang quand la source retenue n'est pas la première par MAE", () => {
+    // Hystérésis : RDPS maintenue alors que GEM régional a la plus petite MAE.
+    const [scores, selections] = demo(48);
+    const maintenue = {
+      ...selections,
+      decisions: selections.decisions.map((d) =>
+        d.fenetre === "90j" ? { ...d, source: "environnement-canada/rdps" } : d,
+      ),
+    };
+    renderSection(scores, maintenue);
+    const fenetre = screen.getByRole("region", { name: "90 jours glissants" });
+    expect(within(fenetre).queryByRole("columnheader", { name: "Rang" })).not.toBeInTheDocument();
+    expect(within(fenetre).getByText(/Aucun classement possible/)).toBeInTheDocument();
+  });
+
+  it("borne P(meilleur) aux extrêmes", () => {
+    expect(probabilite(0.996)).toBe("> 99 %");
+    expect(probabilite(1)).toBe("> 99 %");
+    expect(probabilite(0.004)).toBe("< 1 %");
+    expect(probabilite(0.82)).toBe("82 %");
+  });
+
+  it("met en garde sur les scores de la pluie", () => {
+    const [scores, selections] = demo(48);
+    const pluie = {
+      ...scores,
+      cellules: scores.cellules.map((c) => ({ ...c, variable: "precipitation_1h" })),
+    };
+    render(
+      <ScoresSection
+        scores={{ data: pluie, retry } as Resource<"scores">}
+        selections={{ data: selections, retry } as Resource<"selections">}
+        variable="precipitation_1h"
+        heures={48}
+        names={names}
+      />,
+    );
+    expect(screen.getAllByText(/prévision constante de 0 mm/).length).toBeGreaterThan(0);
   });
 
   it("affiche la raison renvoyée par l'API tant que disponible est faux", () => {
