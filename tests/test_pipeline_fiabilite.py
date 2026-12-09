@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from conftest import analyser
 from sqlalchemy import Connection, insert, select
 
 from wsb import schema as s
@@ -286,7 +287,9 @@ def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
                 )
             )
             prev(run(a, vt - 3 * H), "wind_speed_10m", vt, 4.5)
+    analyser(conn)  # sinon l'appariement peut tourner plusieurs minutes (#241)
     apparier(conn)
+    analyser(conn)
     return {"a": a, "b": b, "temperature": var["temperature_2m"], "vent": var["wind_speed_10m"]}
 
 
