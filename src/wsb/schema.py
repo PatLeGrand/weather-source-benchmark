@@ -590,6 +590,8 @@ selections = Table(
     Column("algorithm_version", Text, nullable=False),
     Column("decide_le", DateTime(timezone=True), nullable=False),
     Column("valide_jusqu_au", DateTime(timezone=True), nullable=False),
+    # Hystérésis (#201) : source retenue par la règle sur la période mais pas encore adoptée.
+    Column("challenger_id", SmallInteger, ForeignKey("provider_models.id")),
     CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
     CheckConstraint(_dans("fenetre", FENETRES_DECISION), name="fenetre"),
     CheckConstraint(_dans("status", STATUTS_SELECTION), name="status"),
@@ -614,6 +616,14 @@ selections = Table(
     ),
     CheckConstraint("motif <> ''", name="motif"),
     CheckConstraint("algorithm_version <> ''", name="algorithm_version"),
+    # Hystérésis (#201) : source retenue par la règle mais pas encore adoptée.
+    CheckConstraint(
+        "challenger_id IS NULL OR (status = 'selected'"
+        " AND challenger_id <> provider_model_id"
+        " AND candidats @> jsonb_build_array("
+        "jsonb_build_object('provider_model_id', challenger_id)))",
+        name="challenger",
+    ),
     # Dernière décision par cellule.
     Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),
 )
