@@ -21,7 +21,7 @@ l'événement `cumul >= seuil` (le seuil est celui que la source donne à sa pro
   rare : sans IC (réplicat sans pluie), il est masqué. Sous `bootstrap.N_MIN` paires :
   `insufficient_data`, aucun IC ;
 - **comparaison appariée** de deux sources (`comparer_brier`) : IC du `ΔBS = BS_A - BS_B` et
-  `P(BS_A < BS_B)` sur leurs `valid_time` communs (`bootstrap.difference_brier`). Seule base
+  `P(BS_A < BS_B)` sur les `valid_time` communs au couple (`bootstrap.difference_brier`). Seule base
   d'un classement sur le Brier : des IC par source qui se chevauchent ne concluent rien.
 Une source sans probabilité au seuil d'une cellule est listée dans les exclusions, jamais
 comptée comme une probabilité nulle.
@@ -526,8 +526,11 @@ def comparer_brier(
 ) -> list[ComparaisonBrier]:
     """Comparaisons appariées du Brier, par paire de sources d'une même cellule (#233).
 
-    Mêmes cellules et même intersection des `valid_time` que `construire_brier` ; une paire par
-    couple de sources probabilistes de la cellule. Rien sous deux sources.
+    Mêmes cellules que `construire_brier`, une comparaison par couple de sources probabilistes ;
+    chaque couple est comparé sur **ses** `valid_time` communs (`bootstrap.difference_brier`),
+    pas sur l'intersection de toutes les sources : une source peu présente ne prive pas les
+    autres de leurs instants. Les N d'une comparaison peuvent donc dépasser ceux du tableau des
+    scores. Rien sous deux sources.
     """
     for li in lignes:
         _verifier_probabilite(li.probabilite)
@@ -539,7 +542,7 @@ def comparer_brier(
     comparaisons: list[ComparaisonBrier] = []
     for s, lignes_s in par_seuil.items():
         cellules: dict[tuple[str, str], dict[str, list[LigneProba]]] = {}
-        for li in intersection(lignes_s):
+        for li in lignes_s:
             cellules.setdefault((li.station, li.lead_bin), {}).setdefault(li.source, []).append(li)
         for (sta, lbin), par_source in cellules.items():
             for a, b in itertools.combinations(sorted(par_source), 2):

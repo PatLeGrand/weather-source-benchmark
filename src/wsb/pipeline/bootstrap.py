@@ -435,7 +435,7 @@ class DifferenceBrier:
     graine: int
     d_brier: float | None = None
     ic: Intervalle | None = None
-    p_a_meilleur: float | None = None  # P(BS_A < BS_B) sur les réplicats
+    p_a_meilleur: float | None = None  # P(BS_A < BS_B) sur les réplicats, ex æquo partagés
 
 
 def _sommes_brier(
@@ -477,7 +477,8 @@ def intervalles_brier(
 
     Bloc et poids identiques à `intervalles` sur `e = p - o` (même grille, même graine) ; chaque
     réplicat recalcule sa climatologie `ō (1 - ō)` : le BSS de l'échantillon est rééchantillonné
-    en entier, numérateur et référence ensemble.
+    en entier, numérateur et référence ensemble. Le bloc est choisi sur `e` seul (pas sur `o`),
+    par choix : l'IC du Brier reste celui de `intervalles`, et le BSS en partage les poids.
     """
     _verifier(replicats, niveau)
     instants, sommes_e, sommes_o = _sommes_brier(
@@ -569,6 +570,10 @@ def difference_brier(
     statut: StatutDifference = (
         "tied" if ic.contient(0.0) else "a_meilleur" if d < 0 else "b_meilleur"
     )
+    # Ex æquo sur un réplicat : point partagé à parts égales, comme `probabilites_meilleur`.
+    ra, rb = r_a[valides], r_b[valides]
+    egaux = np.isclose(ra, rb, rtol=TOLERANCE_EX_AEQUO, atol=0.0)
+    p_a = float(np.mean((ra < rb) & ~egaux) + 0.5 * np.mean(egaux))
     return DifferenceBrier(
         statut,
         n_a,
@@ -579,7 +584,7 @@ def difference_brier(
         graine,
         d_brier=d,
         ic=ic,
-        p_a_meilleur=float(np.mean(r_a[valides] < r_b[valides])),
+        p_a_meilleur=p_a,
     )
 
 

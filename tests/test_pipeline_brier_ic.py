@@ -71,6 +71,21 @@ def test_bss_sans_ic_si_un_replicat_n_a_pas_de_pluie() -> None:
     assert ligne.endswith(" n/d")
 
 
+def test_bss_sans_ic_si_un_replicat_n_a_que_de_la_pluie() -> None:
+    # Pluie à toutes les heures sauf une : des réplicats ont ō = 1, BSS non défini.
+    evenements = [i != 100 for i in range(N)]
+    s = pr.scorer(TEMPS, [0.95] * N, evenements)
+    assert s.statut_ic == "ok" and s.bss is not None and s.ic_bss is None
+
+
+def test_bss_sans_ic_si_climatologie_parfaite_ou_trop_peu_de_paires() -> None:
+    toujours = pr.scorer(TEMPS, [0.9] * N, [True] * N)  # ō = 1 : BSS non défini
+    assert toujours.statut_ic == "ok" and toujours.bss is None and toujours.ic_bss is None
+    court = pr.scorer(TEMPS[:10], PROBAS[:10], EVENEMENTS[:10])  # sous N_MIN
+    assert court.statut_ic == "insufficient_data"
+    assert court.bss is not None and court.ic_bss is None and court.ic_brier is None
+
+
 def test_bss_et_son_ic_affiches() -> None:
     s = pr.scorer(TEMPS, PROBAS, EVENEMENTS)
     assert s.bss is not None and s.ic_bss is not None
@@ -100,6 +115,10 @@ def test_difference_sources_identiques_tied() -> None:
     d = bs.difference_brier(TEMPS, PROBAS, EVENEMENTS, TEMPS, PROBAS, EVENEMENTS)
     assert d.statut == "tied" and d.d_brier == 0.0
     assert d.ic is not None and d.ic.contient(0.0)
+    assert d.p_a_meilleur == 0.5  # ex æquo sur chaque réplicat : point partagé
+    parfaite = [float(x) for x in EVENEMENTS]
+    deux_parfaites = bs.difference_brier(TEMPS, parfaite, EVENEMENTS, TEMPS, parfaite, EVENEMENTS)
+    assert deux_parfaites.p_a_meilleur == 0.5
 
 
 def test_difference_reference_independante() -> None:
@@ -161,3 +180,21 @@ def test_comparer_brier_par_paire_de_sources() -> None:
     assert "P(A meilleur) 1.00, a_meilleur" in texte
     texte.encode("cp1252")
     assert "aucune : moins de deux sources" in formater([], [], [], T, T + H)
+
+
+def test_comparer_brier_trois_sources_instants_communs_par_paire() -> None:
+    # C ne couvre que les 96 premières heures : A/B sont comparées sur leurs 480 heures communes,
+    # A/C et B/C sur 96.
+    def lignes(source: str, probas: list[float], n: int = N) -> list[pr.LigneProba]:
+        return [
+            pr.LigneProba("S1", source, "0-6", t, 1.0, p, 2.0 if o else 0.0)
+            for t, p, o in list(zip(TEMPS, probas, EVENEMENTS, strict=True))[:n]
+        ]
+
+    toutes = lignes("c", PROBAS, 96) + lignes("b", [0.5] * N) + lignes("a", PROBAS)
+    k = pr.comparer_brier(toutes)
+    assert [(x.source_a, x.source_b, x.difference.n_instants) for x in k] == [
+        ("a", "b", N),
+        ("a", "c", 96),
+        ("b", "c", 96),
+    ]
