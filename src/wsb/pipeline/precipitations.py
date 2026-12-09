@@ -15,14 +15,19 @@ l'événement `cumul >= seuil` (le seuil est celui que la source donne à sa pro
   l'intersection) ; non défini (`None`) si `ō ∈ {0, 1}` ;
 - **diagramme de fiabilité** : par classe de probabilité, effectif, probabilité moyenne
   annoncée et fréquence observée ;
-- **IC 95 %** du Brier par bootstrap circulaire par blocs (`bootstrap.intervalles`) : le BS
-  est le carré moyen de `e = p - o`, son IC est le carré de l'IC du RMSE de `e`
-  (transformation croissante ; seule l'interpolation entre deux réplicats voisins diffère).
-  Sous `bootstrap.N_MIN` paires : `insufficient_data`, aucun IC.
+- **IC 95 %** du Brier et du BSS par bootstrap circulaire par blocs
+  (`bootstrap.intervalles_brier`, #233) : chaque réplicat recalcule BS et climatologie. Le BSS
+  contre la climatologie de l'échantillon est biaisé à la baisse et instable quand la pluie est
+  rare : sans IC (réplicat sans pluie), il est masqué. Sous `bootstrap.N_MIN` paires :
+  `insufficient_data`, aucun IC ;
+- **comparaison appariée** de deux sources (`comparer_brier`) : IC du `ΔBS = BS_A - BS_B` et
+  `P(BS_A < BS_B)` sur les `valid_time` communs au couple (`bootstrap.difference_brier`). Seule base
+  d'un classement sur le Brier : des IC par source qui se chevauchent ne concluent rien.
 Une source sans probabilité au seuil d'une cellule est listée dans les exclusions, jamais
 comptée comme une probabilité nulle.
 """
 
+import itertools
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -294,9 +299,10 @@ class ClasseFiabilite:
 
 @dataclass(frozen=True)
 class ScoreBrier:
-    """Brier, BSS, IC et fiabilité d'une cellule ; `ic_brier` seulement si `statut_ic = ok`.
+    """Brier, BSS, IC et fiabilité d'une cellule ; IC seulement si `statut_ic = ok`.
 
-    Le BSS n'a pas d'IC : il décrit une source, il ne sert pas à classer les sources.
+    `ic_bss` peut manquer même avec `statut_ic = ok` (réplicat sans pluie) : BSS alors masqué.
+    Ni le Brier ni le BSS d'une cellule ne classent les sources : voir `comparer_brier`.
     """
 
     n: int
@@ -306,6 +312,7 @@ class ScoreBrier:
     bss: float | None  # None si ō vaut 0 ou 1 (référence parfaite)
     statut_ic: bs.Statut
     ic_brier: bs.Intervalle | None
+    ic_bss: bs.Intervalle | None
     bloc: int | None
     replicats: int
     graine: int
@@ -397,9 +404,10 @@ def scorer(
     n = len(probabilites)
     o_barre = sum(evenements) / n
     reference = o_barre * (1.0 - o_barre)
-    ic = bs.intervalles(
+    ic = bs.intervalles_brier(
         valid_times,
-        [p - o for p, o in zip(probabilites, evenements, strict=True)],
+        probabilites,
+        evenements,
         replicats=replicats,
         graine=graine,
         n_min=n_min,
@@ -412,7 +420,8 @@ def scorer(
         brier_climatologie=reference,
         bss=None if reference == 0.0 else 1.0 - score / reference,
         statut_ic=ic.statut,
-        ic_brier=None if ic.rmse is None else bs.Intervalle(ic.rmse.bas**2, ic.rmse.haut**2),
+        ic_brier=ic.brier,
+        ic_bss=None if reference == 0.0 else ic.bss,
         bloc=ic.bloc,
         replicats=ic.replicats,
         graine=ic.graine,
@@ -493,3 +502,65 @@ def construire_brier(
     cellules.sort(key=lambda c: _cle_tri(c.station, c.lead_bin, c.source, c.seuil))
     exclusions.sort(key=lambda e: _cle_tri(e.station, e.lead_bin, e.source, e.seuil))
     return cellules, exclusions
+
+
+@dataclass(frozen=True)
+class ComparaisonBrier:
+    """`BS_A - BS_B` d'une `(station, lead_bin, seuil)`, sources dans l'ordre alphabétique."""
+
+    station: str
+    lead_bin: str
+    seuil: float
+    source_a: str
+    source_b: str
+    difference: bs.DifferenceBrier
+
+
+def comparer_brier(
+    lignes: Sequence[LigneProba],
+    *,
+    replicats: int = bs.REPLICATS,
+    graine: int = bs.GRAINE,
+    n_min: int = bs.N_MIN,
+    plancher: timedelta = bs.PLANCHER_BLOC,
+) -> list[ComparaisonBrier]:
+    """Comparaisons appariées du Brier, par paire de sources d'une même cellule (#233).
+
+    Mêmes cellules que `construire_brier`, une comparaison par couple de sources probabilistes ;
+    chaque couple est comparé sur **ses** `valid_time` communs (`bootstrap.difference_brier`),
+    pas sur l'intersection de toutes les sources : une source peu présente ne prive pas les
+    autres de leurs instants. Les N d'une comparaison peuvent donc dépasser ceux du tableau des
+    scores. Rien sous deux sources.
+    """
+    for li in lignes:
+        _verifier_probabilite(li.probabilite)
+        if not math.isfinite(li.observation):
+            raise ValueError(f"observation non finie : {li.observation}")
+    par_seuil: dict[float, list[LigneProba]] = {}
+    for li in lignes:
+        par_seuil.setdefault(li.seuil, []).append(li)
+    comparaisons: list[ComparaisonBrier] = []
+    for s, lignes_s in par_seuil.items():
+        cellules: dict[tuple[str, str], dict[str, list[LigneProba]]] = {}
+        for li in lignes_s:
+            cellules.setdefault((li.station, li.lead_bin), {}).setdefault(li.source, []).append(li)
+        for (sta, lbin), par_source in cellules.items():
+            for a, b in itertools.combinations(sorted(par_source), 2):
+                la, lb = par_source[a], par_source[b]
+                d = bs.difference_brier(
+                    [li.valid_time for li in la],
+                    [li.probabilite for li in la],
+                    [li.observation >= s for li in la],
+                    [li.valid_time for li in lb],
+                    [li.probabilite for li in lb],
+                    [li.observation >= s for li in lb],
+                    replicats=replicats,
+                    graine=graine,
+                    n_min=n_min,
+                    plancher=plancher,
+                )
+                comparaisons.append(ComparaisonBrier(sta, lbin, s, a, b, d))
+    comparaisons.sort(
+        key=lambda c: (*_cle_tri(c.station, c.lead_bin, c.source_a, c.seuil), c.source_b)
+    )
+    return comparaisons

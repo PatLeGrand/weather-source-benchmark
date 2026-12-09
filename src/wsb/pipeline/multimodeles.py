@@ -166,8 +166,8 @@ def probabilites(
     return sortie, ensembles
 
 
-def _fmt_ic(i: bs.Intervalle) -> str:
-    return f"[{i.bas:.4f}, {i.haut:.4f}]"
+def _fmt_ic(i: bs.Intervalle, decimales: int = 4) -> str:
+    return f"[{i.bas:.{decimales}f}, {i.haut:.{decimales}f}]"
 
 
 def formater(
@@ -176,8 +176,10 @@ def formater(
     ensembles: Sequence[Ensemble],
     debut: datetime,
     fin: datetime,
+    comparaisons: Sequence[pr.ComparaisonBrier] = (),
 ) -> str:
-    """Rapport texte : Brier avec IC, BSS, membres, fiabilité et sources exclues.
+    """Rapport texte : Brier et BSS avec IC, membres, fiabilité, comparaisons appariées et
+    sources exclues.
 
     Caractères cp1252 seulement : la sortie redirigée sous Windows ne doit pas échouer.
     """
@@ -185,8 +187,8 @@ def formater(
     sortie = [
         f"Brier de la pluie — probabilité multi-modèles (part des modèles >= seuil), "
         f"fenêtre {debut:{fmt}} -> {fin:{fmt}} (UTC)",
-        "Source dérivée, un seul système probabiliste : aucun classement. "
-        "BSS sans IC, contre la fréquence observée de l'échantillon.",
+        "Brier et BSS par source : aucun classement (voir les comparaisons appariées). "
+        "BSS contre la fréquence observée de l'échantillon, masqué sans son IC.",
         "",
         "Membres (un modèle numérique = un membre, run le plus récent) :",
     ]
@@ -220,8 +222,10 @@ def formater(
                 f"{c.score.frequence_observee:.3f}",
                 f"{c.score.brier:.4f}",
                 _fmt_ic(c.score.ic_brier) if c.score.ic_brier else "insufficient_data",
-                # Pas de BSS sans IC du Brier : trop instable sous N_MIN heures.
-                "n/d" if c.score.bss is None or c.score.ic_brier is None else f"{c.score.bss:.3f}",
+                # Pas de BSS sans son IC : biaisé et instable quand la pluie est rare (#233).
+                "n/d"
+                if c.score.bss is None or c.score.ic_bss is None
+                else f"{c.score.bss:.3f} {_fmt_ic(c.score.ic_bss, 3)}",
             )
             for c in cellules
         ]
@@ -249,6 +253,22 @@ def formater(
         sortie.append(
             f"IC : bootstrap circulaire par blocs, {bs.REPLICATS} réplicats ; "
             f"insufficient_data sous {bs.N_MIN} heures."
+        )
+
+    sortie += ["", "Comparaisons appariées du Brier (BS A - BS B, négatif : A meilleur) :"]
+    if not comparaisons:
+        sortie.append("  aucune : moins de deux sources probabilistes par cellule")
+    for k in comparaisons:
+        d = k.difference
+        if d.d_brier is None or d.ic is None or d.p_a_meilleur is None:
+            resultat = f"insufficient_data (N {d.n_a} / {d.n_b})"
+        else:
+            resultat = (
+                f"écart {d.d_brier:+.4f} {_fmt_ic(d.ic)}, P(A meilleur) {d.p_a_meilleur:.2f}, "
+                f"{d.statut}"
+            )
+        sortie.append(
+            f"  {k.station} {k.lead_bin} {k.seuil:g} mm : {k.source_a} vs {k.source_b} : {resultat}"
         )
 
     motifs: dict[str, set[str]] = {}
