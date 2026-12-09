@@ -32,6 +32,33 @@ export const isAccumulation = (variable: string) =>
   variable.startsWith("precipitation");
 export const number = (value: number) =>
   new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 1 }).format(value);
+/** Tranches d'horizon de l'API des scores (heures d'échéance). */
+export const LEAD_BINS = ["0-6", "6-24", "24-48", "48-72", "72+"] as const;
+/**
+ * Tranche qui contient l'horizon choisi dans l'appli. Intervalles semi-ouverts comme
+ * côté serveur : [0,6) [6,24) [24,48) [48,72) [72,∞).
+ */
+export function leadBinForHorizon(heures: number): string {
+  if (heures < 6) return LEAD_BINS[0];
+  if (heures < 24) return LEAD_BINS[1];
+  if (heures < 48) return LEAD_BINS[2];
+  if (heures < 72) return LEAD_BINS[3];
+  return LEAD_BINS[4];
+}
+/** Probabilité 0–1 de l'API présentée en pourcentage entier. */
+export const percent = (p: number) => `${Math.round(p * 100)} %`;
+/** « valeur [bas ; haut] unité » ; sans IC, l'absence d'intervalle est dite. */
+export function intervalle(
+  metrique: { valeur: number; ic_bas: number | null; ic_haut: number | null },
+  unite: string,
+): string {
+  const suffixe = unite ? ` ${unite}` : "";
+  const f = (value: number) =>
+    new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 2 }).format(value);
+  return metrique.ic_bas === null || metrique.ic_haut === null
+    ? `${f(metrique.valeur)}${suffixe} (IC non disponible)`
+    : `${f(metrique.valeur)} [${f(metrique.ic_bas)} ; ${f(metrique.ic_haut)}]${suffixe}`;
+}
 export function utc(date: string | number): string {
   return `${new Date(date).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
