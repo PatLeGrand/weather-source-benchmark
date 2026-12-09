@@ -223,9 +223,62 @@ def test_jour_incomplet_aucun_ecart() -> None:
     # Seconde voisine présente 17 h sur 24 : sous MIN_HEURES_JOUR.
     voisines = [{h: 9.0 for h in hs}, {h: 9.0 for h in hs[: MIN_HEURES_JOUR - 1]}]
     assert ecarts_journaliers(station, voisines) == []
-    voisines[1] = {h: 9.0 for h in hs[:MIN_HEURES_JOUR]}
+    # 18 heures réparties sur la journée (une heure sur quatre manque) : jour évalué.
+    voisines[1] = {h: 9.0 for i, h in enumerate(hs) if i % 4 != 3}
     (e,) = ecarts_journaliers(station, voisines)
     assert e.heures == MIN_HEURES_JOUR
+
+
+def test_heures_manquantes_regroupees_aucun_ecart() -> None:
+    # 18 heures mais le dernier quart (18-24 h UTC) vide : biais diurne possible, jour écarté.
+    hs = heures(J0)
+    station = {h: 10.0 for h in hs}
+    voisines = [{h: 9.0 for h in hs}, {h: 9.0 for h in hs[:MIN_HEURES_JOUR]}]
+    assert ecarts_journaliers(station, voisines) == []
+
+
+def test_voisine_absente_ne_fait_pas_sauter_la_reference() -> None:
+    # Décalages de site 10 / 11 / 12 °C ; la station lit 10 °C. Valeurs calculées à la main :
+    # médiane brute = 11 (écart -1) ; sans la voisine à 12 °C, médiane brute = 10,5 (écart -0,5).
+    # Recentrées sur leur décalage habituel (-1, 0, +1), les voisines donnent 11 dans les deux cas.
+    j1, j2 = heures(J0), heures(J0 + JOUR)
+    station = {h: 10.0 for h in j1 + j2}
+    voisines = [
+        {h: 10.0 for h in j1 + j2},
+        {h: 11.0 for h in j1 + j2},
+        {h: 12.0 for h in j1},  # en panne le second jour
+    ]
+    assert [(e.jour, e.ecart) for e in ecarts_journaliers(station, voisines)] == [
+        (J0, -1.0),
+        (J0 + JOUR, -1.0),
+    ]
+
+
+def test_cusum_trajectoire_calculee_a_la_main() -> None:
+    # Référence : 20 jours à 0 → mu = 0, MAD = 0, sigma = sigma_min = 0,1.
+    # Plancher 1,6 → k = 0,8 ; h = max(5 * 0,1, 2k) = 1,6.
+    # Jours 20-24 à 1,5 : S+ = 0,7 ; 1,4 ; 2,1 > 1,6 → alarme au jour 22, rupture au jour 20.
+    # En dérive (mu = 0, sens +1) : R = max(0, R + 0,8 - 1,5) = 0 aux jours 22-24.
+    # Jours 25-27 à 0 : R = 0,8 ; 1,6 (pas > h) ; 2,4 > h → fin = dernier R nul (24) + 1 = 25.
+    valeurs = [0.0] * 20 + [1.5] * 5 + [0.0] * 3
+    ecarts = [EcartJour(J0 + i * JOUR, x, 24) for i, x in enumerate(valeurs)]
+    (p,) = detecter_derive(ecarts, [(datetime(2026, 12, 1, tzinfo=UTC), 1.6)], sigma_min=SIGMA_MIN)
+    assert (p.debut, p.detection, p.fin, p.sens) == (
+        J0 + 20 * JOUR,
+        J0 + 22 * JOUR,
+        J0 + 25 * JOUR,
+        1,
+    )
+    assert (p.reference, p.sigma, p.seuil_h) == (0.0, SIGMA_MIN, 1.6)
+    assert p.ecart_detection == pytest.approx(1.5)
+    # Un jour de moins à 1,5 : S+ plafonne à 1,4 ≤ h, aucune alarme.
+    ecarts_courts = [EcartJour(J0 + i * JOUR, x, 24) for i, x in enumerate([0.0] * 20 + [1.5] * 2)]
+    assert (
+        detecter_derive(
+            ecarts_courts, [(datetime(2026, 12, 1, tzinfo=UTC), 1.6)], sigma_min=SIGMA_MIN
+        )
+        == []
+    )
 
 
 def test_jour_utc_meme_avec_horodatage_local() -> None:

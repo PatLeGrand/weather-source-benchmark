@@ -537,6 +537,7 @@ def references_temperature(
 VARIABLES_DERIVE: Mapping[str, float] = {"temperature_2m": 0.1}
 MIN_VOISINES = 2  # voisines valides à H pour une médiane (2 → moyenne, 3 → médiane robuste)
 MIN_HEURES_JOUR = 18  # heures appariées pour un écart journalier (75 % de la journée UTC)
+MIN_HEURES_QUART = 3  # heures appariées requises dans chaque quart de 6 h du jour UTC
 JOURS_REFERENCE = 30  # fenêtre glissante de la référence, en jours calendaires UTC
 MIN_JOURS_REFERENCE = 20  # écarts journaliers valides requis dans cette fenêtre
 H_CUSUM = 5.0  # seuil d'alarme, en écarts-types robustes du bruit journalier
@@ -572,6 +573,46 @@ class PeriodeDerive:
     ecart_detection: float  # écart moyen à la référence, de `debut` à `detection`
 
 
+def recentrer_voisines(
+    voisines_obs: Sequence[Mapping[datetime, float]],
+) -> list[dict[datetime, float]]:
+    """Retire à chaque voisine son décalage habituel par rapport aux autres voisines.
+
+    Décalage de la voisine i = médiane sur j (j = i compris, écart nul) de `D_ij`, l'écart
+    médian `v_i(H) - v_j(H)` sur leurs heures communes. Les écarts par paire ne dépendent pas
+    des autres voisines présentes à chaque heure. Une fois recentrées, toutes les voisines
+    donnent la même référence à une heure normale : la médiane ne saute plus quand l'une
+    d'elles manque (panne, valeur flaggée), alors que les décalages de site diffèrent souvent
+    de plusieurs dixièmes de degré. Le calcul n'utilise jamais la station contrôlée : sa propre
+    dérive ne contamine pas la référence.
+    """
+    decalages = []
+    for vi in voisines_obs:
+        paires = [0.0]
+        for vj in voisines_obs:
+            if vj is vi:
+                continue
+            communes = [vi[h] - vj[h] for h in vi if h in vj]
+            if communes:
+                paires.append(median(communes))
+        decalages.append(median(paires))
+    return [{h: x - d for h, x in v.items()} for v, d in zip(voisines_obs, decalages, strict=True)]
+
+
+def _jour_couvert(heures_du_jour: Sequence[datetime], min_heures: int) -> bool:
+    """Assez d'heures, réparties sur la journée : au moins `MIN_HEURES_QUART` par quart de 6 h.
+
+    Sans ce contrôle, 18 heures dont les 6 manquantes sont toutes nocturnes feraient entrer le
+    biais diurne station - voisines (exposition, abri) dans l'écart du jour.
+    """
+    if len(heures_du_jour) < min_heures:
+        return False
+    quarts = [0, 0, 0, 0]
+    for h in heures_du_jour:
+        quarts[h.astimezone(UTC).hour // 6] += 1
+    return min(quarts) >= MIN_HEURES_QUART
+
+
 def ecarts_journaliers(
     station: Mapping[datetime, float],
     voisines_obs: Sequence[Mapping[datetime, float]],
@@ -581,17 +622,21 @@ def ecarts_journaliers(
 ) -> list[EcartJour]:
     """Écarts journaliers sur les heures où la station et assez de voisines ont une valeur.
 
-    Les heures sans assez de voisines sont ignorées ; un jour sous `min_heures` n'a pas
-    d'écart (aucune interpolation). Jours UTC.
+    Les voisines sont d'abord recentrées (`recentrer_voisines`). Les heures sans assez de
+    voisines sont ignorées ; un jour sous `min_heures`, ou dont un quart de 6 h a moins de
+    `MIN_HEURES_QUART` heures, n'a pas d'écart (aucune interpolation). Jours UTC.
     """
-    par_jour: dict[date, list[float]] = {}
+    recentrees = recentrer_voisines(voisines_obs)
+    par_jour: dict[date, list[tuple[datetime, float]]] = {}
     for h, valeur in station.items():
-        refs = [v[h] for v in voisines_obs if h in v]
+        refs = [v[h] for v in recentrees if h in v]
         if len(refs) < min_voisines:
             continue
-        par_jour.setdefault(h.astimezone(UTC).date(), []).append(valeur - median(refs))
+        par_jour.setdefault(h.astimezone(UTC).date(), []).append((h, valeur - median(refs)))
     return [
-        EcartJour(j, fmean(e), len(e)) for j, e in sorted(par_jour.items()) if len(e) >= min_heures
+        EcartJour(j, fmean(x for _, x in e), len(e))
+        for j, e in sorted(par_jour.items())
+        if _jour_couvert([h for h, _ in e], min_heures)
     ]
 
 

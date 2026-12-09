@@ -55,8 +55,11 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
   - seules les heures normalisées après le déploiement ont un rayonnement, sauf rejeu.
 - **`PLUIE_INCOHERENTE`** (informatif) : écart entre `rainin` et `P(H)` ; n'exclut pas des scores.
 - **`SENSOR_DRIFT`** (exclu, sur `temperature_2m`, #170) : dérive du capteur face aux stations
-  officielles voisines (#169). Chaque heure, écart station − médiane des voisines (au moins 2,
-  sans flag ECCC) ; écart journalier = moyenne sur le jour UTC (au moins 18 h). Les heures à flag
+  officielles voisines (#169). Chaque voisine est d'abord recentrée sur son décalage habituel
+  (médiane de ses écarts par paire avec les autres voisines) : la référence ne saute pas quand
+  une voisine manque. Chaque heure, écart station − médiane des voisines recentrées (au moins 2,
+  sans flag ECCC) ; écart journalier = moyenne sur le jour UTC (au moins 18 h, dont 3 par quart
+  de 6 h, pour que le biais diurne n'entre pas dans l'écart). Les heures à flag
   excluant sont écartées ; `RADIATION_ERROR` est gardé, car une dérive chaude le déclenche.
 
   | Paramètre | Valeur | Pourquoi |
@@ -74,6 +77,7 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
   `RADIATION_ERROR`. Alerte Discord à la détection (`docs/alertes.md`). Limites :
   - une dérive plus lente qu'environ 0,05 °C/jour est absorbée par la référence glissante ;
   - un changement durable et légitime (capteur remplacé, station déplacée) reste en dérive
-    jusqu'à décision humaine ;
+    jusqu'à décision humaine (#237) ;
+  - les décalages des voisines sont recalculés sur tout leur historique à chaque passage ;
   - après une dérive, la surveillance reprend une fois 20 jours normaux accumulés ;
   - sans plancher, ou avec moins de 2 voisines, rien n'est flaggé.
