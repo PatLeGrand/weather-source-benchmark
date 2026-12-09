@@ -112,6 +112,38 @@ def test_brier_multimodeles_reference() -> None:
     assert exclusions == [pr.Exclusion("S1", "om/gfs", "0-6", None, pr.MOTIF_SANS_PROBABILITE)]
 
 
+def test_modele_peu_present_n_ecarte_pas_les_autres_heures() -> None:
+    # Dix heures avec GFS, ICON, RDPS ; un quatrième modèle seulement aux deux dernières
+    # (couverture 2/10 < 50 %) : il n'est pas membre, les dix heures sont gardées avec m = 3.
+    ecmwf = "ecmwf-ifs"
+    lignes = [
+        _l(src, mod, i, 2, 1.0, 1.0)
+        for i in range(10)
+        for src, mod in (("om/gfs", GFS), ("om/icon", ICON), ("geomet/rdps", RDPS))
+    ] + [_l("om/ecmwf", ecmwf, i, 2, 0.0, 1.0) for i in (8, 9)]
+    sortie, (ens,) = probabilites(lignes, seuils=[1.0])
+    assert (ens.modeles, ens.heures_retenues, ens.heures_ecartees) == (
+        tuple(sorted((GFS, ICON, RDPS))),
+        10,
+        0,
+    )
+    assert ens.couverture_insuffisante == (ecmwf,)
+    assert {li.probabilite for li in sortie} == {1.0}  # 3 membres sur 3, le 4e ne vote pas
+    texte = formater([], [], [ens], T, T + 9 * H)
+    assert f"non membres (couverture < 50%) : {ecmwf}" in texte
+
+
+def test_bss_masque_sans_ic_du_brier() -> None:
+    # Brier en insufficient_data (N = 2) : le BSS (7/9 = 0,778) n'est pas affiché.
+    sortie, ensembles = probabilites(LIGNES)
+    cellules, _ = pr.construire_brier(sortie, set())
+    (cellule,) = [c for c in cellules if c.seuil == 1.0]
+    assert cellule.score.bss == pytest.approx(7 / 9)  # calculé, mais pas affiché
+    texte = formater(cellules, [], ensembles, T - 24 * H, T)
+    (ligne,) = [li for li in texte.splitlines() if li.startswith("S1") and " 1  " in li]
+    assert ligne.split()[-2:] == ["insufficient_data", "n/d"]
+
+
 def test_entrees_invalides() -> None:
     with pytest.raises(ValueError, match="fuseau"):
         probabilites([replace(LIGNES[0], issued_at=datetime(2026, 11, 1))])  # noqa: DTZ001

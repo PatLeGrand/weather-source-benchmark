@@ -29,6 +29,7 @@ from wsb.pipeline.qc import (
     evaluer_derive,
     flags_observation,
     observation_valide,
+    recentrer_voisines,
     valeurs_derive,
 )
 from wsb.referentiel import load_referentiel
@@ -223,9 +224,74 @@ def test_jour_incomplet_aucun_ecart() -> None:
     # Seconde voisine présente 17 h sur 24 : sous MIN_HEURES_JOUR.
     voisines = [{h: 9.0 for h in hs}, {h: 9.0 for h in hs[: MIN_HEURES_JOUR - 1]}]
     assert ecarts_journaliers(station, voisines) == []
-    voisines[1] = {h: 9.0 for h in hs[:MIN_HEURES_JOUR]}
+    # 18 heures réparties sur la journée (une heure sur quatre manque) : jour évalué.
+    voisines[1] = {h: 9.0 for i, h in enumerate(hs) if i % 4 != 3}
     (e,) = ecarts_journaliers(station, voisines)
     assert e.heures == MIN_HEURES_JOUR
+
+
+def test_heures_manquantes_regroupees_aucun_ecart() -> None:
+    # 18 heures mais le dernier quart (18-24 h UTC) vide : biais diurne possible, jour écarté.
+    hs = heures(J0)
+    station = {h: 10.0 for h in hs}
+    voisines = [{h: 9.0 for h in hs}, {h: 9.0 for h in hs[:MIN_HEURES_JOUR]}]
+    assert ecarts_journaliers(station, voisines) == []
+
+
+def test_voisine_absente_ne_fait_pas_sauter_la_reference() -> None:
+    # Décalages de site 10 / 11 / 12 °C ; la station lit 10 °C. Valeurs calculées à la main :
+    # médiane brute = 11 (écart -1) ; sans la voisine à 12 °C, médiane brute = 10,5 (écart -0,5).
+    # Recentrées sur leur décalage habituel (-1, 0, +1), les voisines donnent 11 dans les deux cas.
+    # Sept jours avec les trois voisines (168 h communes par paire), le huitième sans la 3e.
+    avant = [h for i in range(7) for h in heures(J0 + i * JOUR)]
+    apres = heures(J0 + 7 * JOUR)
+    station = {h: 10.0 for h in avant + apres}
+    voisines = [
+        {h: 10.0 for h in avant + apres},
+        {h: 11.0 for h in avant + apres},
+        {h: 12.0 for h in avant},  # en panne le huitième jour
+    ]
+    ecarts = {e.jour: e.ecart for e in ecarts_journaliers(station, voisines)}
+    assert ecarts[J0] == -1.0
+    assert ecarts[J0 + 7 * JOUR] == -1.0  # sans recentrage : -0,5
+
+
+def test_recentrer_voisines_cas_limites() -> None:
+    hs = [h for i in range(7) for h in heures(J0 + i * JOUR)]
+    # Deux voisines (10 et 12 °C) : décalages -1 et +1, toutes deux ramenées à 11.
+    a, b = recentrer_voisines([{h: 10.0 for h in hs}, {h: 12.0 for h in hs}])
+    assert set(a.values()) == set(b.values()) == {11.0}
+    # Moins d'une semaine en commun : paire ignorée, aucune voisine n'est recentrée.
+    a, b = recentrer_voisines([{h: 10.0 for h in hs[:100]}, {h: 12.0 for h in hs[:100]}])
+    assert (set(a.values()), set(b.values())) == ({10.0}, {12.0})
+    assert recentrer_voisines([]) == []
+
+
+def test_cusum_trajectoire_calculee_a_la_main() -> None:
+    # Référence : 20 jours à 0 → mu = 0, MAD = 0, sigma = sigma_min = 0,1.
+    # Plancher 1,6 → k = 0,8 ; h = max(5 * 0,1, 2k) = 1,6.
+    # Jours 20-24 à 1,5 : S+ = 0,7 ; 1,4 ; 2,1 > 1,6 → alarme au jour 22, rupture au jour 20.
+    # En dérive (mu = 0, sens +1) : R = max(0, R + 0,8 - 1,5) = 0 aux jours 22-24.
+    # Jours 25-27 à 0 : R = 0,8 ; 1,6 (pas > h) ; 2,4 > h → fin = dernier R nul (24) + 1 = 25.
+    valeurs = [0.0] * 20 + [1.5] * 5 + [0.0] * 3
+    ecarts = [EcartJour(J0 + i * JOUR, x, 24) for i, x in enumerate(valeurs)]
+    (p,) = detecter_derive(ecarts, [(datetime(2026, 12, 1, tzinfo=UTC), 1.6)], sigma_min=SIGMA_MIN)
+    assert (p.debut, p.detection, p.fin, p.sens) == (
+        J0 + 20 * JOUR,
+        J0 + 22 * JOUR,
+        J0 + 25 * JOUR,
+        1,
+    )
+    assert (p.reference, p.sigma, p.seuil_h) == (0.0, SIGMA_MIN, 1.6)
+    assert p.ecart_detection == pytest.approx(1.5)
+    # Un jour de moins à 1,5 : S+ plafonne à 1,4 ≤ h, aucune alarme.
+    ecarts_courts = [EcartJour(J0 + i * JOUR, x, 24) for i, x in enumerate([0.0] * 20 + [1.5] * 2)]
+    assert (
+        detecter_derive(
+            ecarts_courts, [(datetime(2026, 12, 1, tzinfo=UTC), 1.6)], sigma_min=SIGMA_MIN
+        )
+        == []
+    )
 
 
 def test_jour_utc_meme_avec_horodatage_local() -> None:

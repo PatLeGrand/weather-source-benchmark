@@ -9,9 +9,15 @@ modèles déterministes déjà appariés, pour appliquer le Brier et le diagramm
 - par `(station, lead_bin, valid_time)` et par modèle, le **run le plus récent**, toutes
   sources de ce modèle confondues (à `issued_at` égal : la source de plus petit code) ;
 - `p = part des modèles dont le cumul prévu >= seuil` (seuil inclusif, comme #125) ;
-- seulement les heures où **tous** les modèles de la `(station, lead_bin)` sont présents :
+- un modèle n'est membre que s'il couvre au moins `COUVERTURE_MIN` des heures de la
+  `(station, lead_bin)` : un modèle ajouté en fin de fenêtre n'écarte pas les autres heures ;
+- seulement les heures où **tous** les membres de la `(station, lead_bin)` sont présents :
   même système de prévision à chaque heure ; les heures écartées sont comptées ;
-- sous `MODELES_MIN` modèles, aucune probabilité : la `(station, lead_bin)` est signalée.
+- sous `MODELES_MIN` membres, aucune probabilité : la `(station, lead_bin)` est signalée.
+
+Limite : un modèle à pas de 3 h (GEM global, ECMWF, GFS au-delà de 120 h) a son cumul réparti
+uniformément sur chaque heure à l'appariement. Il vote donc moins souvent « pluie » aux petits
+seuils horaires qu'un modèle à pas de 1 h : `p` est biaisée vers le bas pour ces seuils.
 
 C'est une source dérivée par nous, pas une probabilité de fournisseur : `p` va par paliers
 de `1 / m`. Un seul système probabiliste : aucun classement. Calcul déterministe, sans LLM,
@@ -31,6 +37,7 @@ from wsb.schema import LEAD_BINS, forecast_runs, models, provider_models
 
 SOURCE = "multi-modeles"
 MODELES_MIN = 3
+COUVERTURE_MIN = 0.5  # part des heures de la (station, lead_bin) qu'un membre doit couvrir
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,7 @@ class Ensemble:
     modeles: tuple[str, ...]
     heures_retenues: int
     heures_ecartees: int
+    couverture_insuffisante: tuple[str, ...] = ()  # modèles sous COUVERTURE_MIN, non membres
 
     @property
     def retenu(self) -> bool:
@@ -107,18 +115,30 @@ def probabilites(
         ):
             derniers[cle] = li
 
-    modeles: dict[tuple[str, str], set[str]] = {}
+    presence: dict[tuple[str, str], dict[str, int]] = {}
     heures: dict[tuple[str, str, datetime], list[LigneModele]] = {}
     for (sta, lbin, t, mod), li in derniers.items():
-        modeles.setdefault((sta, lbin), set()).add(mod)
+        compte = presence.setdefault((sta, lbin), {})
+        compte[mod] = compte.get(mod, 0) + 1
         heures.setdefault((sta, lbin, t), []).append(li)
+
+    # Membre = modèle présent sur au moins COUVERTURE_MIN des heures de la (station, lead_bin) :
+    # un modèle ajouté en fin de fenêtre, ou souvent absent, n'écarte pas les autres heures.
+    total: dict[tuple[str, str], int] = {}
+    for sta, lbin, _ in heures:
+        total[(sta, lbin)] = total.get((sta, lbin), 0) + 1
+    modeles: dict[tuple[str, str], set[str]] = {
+        g: {mod for mod, n in compte.items() if n >= COUVERTURE_MIN * total[g]}
+        for g, compte in presence.items()
+    }
 
     sortie: list[pr.LigneProba] = []
     retenues: dict[tuple[str, str], int] = {}
     ecartees: dict[tuple[str, str], int] = {}
-    for (sta, lbin, t), membres in sorted(heures.items()):
+    for (sta, lbin, t), presents in sorted(heures.items()):
         groupe = (sta, lbin)
         m = len(modeles[groupe])
+        membres = [li for li in presents if li.modele in modeles[groupe]]
         if m < MODELES_MIN or len(membres) < m:
             ecartees[groupe] = ecartees.get(groupe, 0) + 1
             continue
@@ -139,6 +159,7 @@ def probabilites(
             tuple(sorted(modeles[(sta, lbin)])),
             retenues.get((sta, lbin), 0),
             ecartees.get((sta, lbin), 0),
+            tuple(sorted(set(presence[(sta, lbin)]) - modeles[(sta, lbin)])),
         )
         for sta, lbin in sorted(modeles, key=lambda k: (k[0], rang.get(k[1], len(rang)), k[1]))
     ]
@@ -173,10 +194,16 @@ def formater(
         sortie.append("  aucune source à modèle identifié et run connu sur la période")
     for e in ensembles:
         etat = "" if e.retenu else f"  — non retenu (moins de {MODELES_MIN} modèles)"
+        partiels = (
+            f" ; non membres (couverture < {COUVERTURE_MIN:.0%}) : "
+            f"{', '.join(e.couverture_insuffisante)}"
+            if e.couverture_insuffisante
+            else ""
+        )
         sortie.append(
             f"  {e.station} {e.lead_bin} : {len(e.modeles)} modèles ({', '.join(e.modeles)}), "
             f"{e.heures_retenues} h retenues, {e.heures_ecartees} h écartées "
-            f"(modèle manquant){etat}"
+            f"(modèle manquant){partiels}{etat}"
         )
 
     sortie.append("")
@@ -193,7 +220,8 @@ def formater(
                 f"{c.score.frequence_observee:.3f}",
                 f"{c.score.brier:.4f}",
                 _fmt_ic(c.score.ic_brier) if c.score.ic_brier else "insufficient_data",
-                "n/d" if c.score.bss is None else f"{c.score.bss:.3f}",
+                # Pas de BSS sans IC du Brier : trop instable sous N_MIN heures.
+                "n/d" if c.score.bss is None or c.score.ic_brier is None else f"{c.score.bss:.3f}",
             )
             for c in cellules
         ]
