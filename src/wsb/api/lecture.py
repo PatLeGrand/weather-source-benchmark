@@ -304,6 +304,7 @@ def _requete_scores(
                     rs.c.variable_id == ma.c.variable_id,
                     rs.c.lead_bin == ma.c.lead_bin,
                     rs.c.fenetre == ma.c.fenetre,
+                    rs.c.period_start == ma.c.period_start,
                     rs.c.period_end == ma.c.period_end,
                     rs.c.provider_model_id == ma.c.provider_model_id,
                 ),

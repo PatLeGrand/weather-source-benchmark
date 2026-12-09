@@ -121,7 +121,8 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 ## API scores et décisions (#203)
 Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,
 `cumul`), dernière période de `metric_aggregates` (strate `toutes`, plus récente fin puis plus
-récent début : deux périodes ne sont jamais mêlées) et, par source, MAE, RMSE
+récent début : deux périodes ne sont jamais mêlées ; une source calculée sur un autre début
+en est absente) et, par source, MAE, RMSE
 et biais avec IC 95 %, N et P(meilleur) (`reliability_scores`). Sans IC : IC `null`, pas de
 P(meilleur), `classee: false`. `GET /api/selections` : dernière décision par cellule, dont
 `insufficient_data`, avec `expiree` si `valide_jusqu_au` est passé. Filtres : `variable`,

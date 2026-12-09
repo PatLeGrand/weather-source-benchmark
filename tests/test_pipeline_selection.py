@@ -89,10 +89,10 @@ def test_n_insuffisant() -> None:
     assert d.motif == "moins de 200 paires : A, B"
 
 
-def test_n_differents_refuses() -> None:
-    # Construits à la main hors de `entrees_tranche` : comparés sur des instants différents.
-    with pytest.raises(ValueError, match="N différents"):
-        decider([c("A", 1.0, 0.9, 1.1, n=500), c("B", 2.0, 1.9, 2.1, n=300)], {}, plancher=0.1)
+def test_n_differents_acceptes() -> None:
+    # Mêmes instants, nombre de runs différent par source : N diffère légitimement.
+    d = decider([c("A", 1.0, 0.9, 1.1, n=500), c("B", 2.0, 1.9, 2.1, n=250)], {}, plancher=0.1)
+    assert d.statut == "selected" and d.retenue == "A"
 
 
 def test_n_exactement_200_suffit() -> None:
