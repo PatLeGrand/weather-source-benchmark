@@ -17,7 +17,7 @@ clair. Tous les instants sont en UTC.
 """
 
 import math
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast, get_args
 
@@ -89,6 +89,9 @@ class Decision:
     algorithm_version: str
     decide_le: datetime
     valide_jusqu_au: datetime
+    # Hystérésis (#201) : source retenue par la règle sur la période, la source précédente
+    # étant maintenue. Mot-clé seul, pour rester après les champs des sous-classes.
+    challenger_id: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.lead_bin not in s.LEAD_BINS:
@@ -113,6 +116,7 @@ class Decision:
         if len(set(sources)) != len(sources):
             raise ValueError("source en double parmi les candidats")
         self._verifier_statut()
+        self._verifier_challenger()
 
     def _verifier_statut(self) -> None:
         if (self.status == "selected") != (self.provider_model_id is not None):
@@ -134,6 +138,16 @@ class Decision:
             raise ValueError("la source retenue doit figurer parmi les candidats")
         if retenu.p_meilleur != self.p_meilleur:
             raise ValueError("P(meilleur) différente de celle du candidat retenu")
+
+    def _verifier_challenger(self) -> None:
+        if self.challenger_id is None:
+            return
+        if self.status != "selected":
+            raise ValueError("challenger seulement sur une source retenue (selected)")
+        if self.challenger_id == self.provider_model_id:
+            raise ValueError("le challenger doit différer de la source retenue")
+        if all(c.provider_model_id != self.challenger_id for c in self.candidats):
+            raise ValueError("le challenger doit figurer parmi les candidats")
 
 
 @dataclass(frozen=True)
