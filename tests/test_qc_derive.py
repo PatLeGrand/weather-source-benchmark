@@ -29,6 +29,7 @@ from wsb.pipeline.qc import (
     evaluer_derive,
     flags_observation,
     observation_valide,
+    recentrer_voisines,
     valeurs_derive,
 )
 from wsb.referentiel import load_referentiel
@@ -241,17 +242,29 @@ def test_voisine_absente_ne_fait_pas_sauter_la_reference() -> None:
     # Décalages de site 10 / 11 / 12 °C ; la station lit 10 °C. Valeurs calculées à la main :
     # médiane brute = 11 (écart -1) ; sans la voisine à 12 °C, médiane brute = 10,5 (écart -0,5).
     # Recentrées sur leur décalage habituel (-1, 0, +1), les voisines donnent 11 dans les deux cas.
-    j1, j2 = heures(J0), heures(J0 + JOUR)
-    station = {h: 10.0 for h in j1 + j2}
+    # Sept jours avec les trois voisines (168 h communes par paire), le huitième sans la 3e.
+    avant = [h for i in range(7) for h in heures(J0 + i * JOUR)]
+    apres = heures(J0 + 7 * JOUR)
+    station = {h: 10.0 for h in avant + apres}
     voisines = [
-        {h: 10.0 for h in j1 + j2},
-        {h: 11.0 for h in j1 + j2},
-        {h: 12.0 for h in j1},  # en panne le second jour
+        {h: 10.0 for h in avant + apres},
+        {h: 11.0 for h in avant + apres},
+        {h: 12.0 for h in avant},  # en panne le huitième jour
     ]
-    assert [(e.jour, e.ecart) for e in ecarts_journaliers(station, voisines)] == [
-        (J0, -1.0),
-        (J0 + JOUR, -1.0),
-    ]
+    ecarts = {e.jour: e.ecart for e in ecarts_journaliers(station, voisines)}
+    assert ecarts[J0] == -1.0
+    assert ecarts[J0 + 7 * JOUR] == -1.0  # sans recentrage : -0,5
+
+
+def test_recentrer_voisines_cas_limites() -> None:
+    hs = [h for i in range(7) for h in heures(J0 + i * JOUR)]
+    # Deux voisines (10 et 12 °C) : décalages -1 et +1, toutes deux ramenées à 11.
+    a, b = recentrer_voisines([{h: 10.0 for h in hs}, {h: 12.0 for h in hs}])
+    assert set(a.values()) == set(b.values()) == {11.0}
+    # Moins d'une semaine en commun : paire ignorée, aucune voisine n'est recentrée.
+    a, b = recentrer_voisines([{h: 10.0 for h in hs[:100]}, {h: 12.0 for h in hs[:100]}])
+    assert (set(a.values()), set(b.values())) == ({10.0}, {12.0})
+    assert recentrer_voisines([]) == []
 
 
 def test_cusum_trajectoire_calculee_a_la_main() -> None:

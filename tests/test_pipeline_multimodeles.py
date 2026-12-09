@@ -137,9 +137,11 @@ def test_bss_masque_sans_ic_du_brier() -> None:
     # Brier en insufficient_data (N = 2) : le BSS (7/9 = 0,778) n'est pas affiché.
     sortie, ensembles = probabilites(LIGNES)
     cellules, _ = pr.construire_brier(sortie, set())
+    (cellule,) = [c for c in cellules if c.seuil == 1.0]
+    assert cellule.score.bss == pytest.approx(7 / 9)  # calculé, mais pas affiché
     texte = formater(cellules, [], ensembles, T - 24 * H, T)
-    assert "0.778" not in texte
-    assert "n/d" in texte
+    (ligne,) = [li for li in texte.splitlines() if li.startswith("S1") and " 1  " in li]
+    assert ligne.split()[-2:] == ["insufficient_data", "n/d"]
 
 
 def test_entrees_invalides() -> None:

@@ -538,6 +538,10 @@ VARIABLES_DERIVE: Mapping[str, float] = {"temperature_2m": 0.1}
 MIN_VOISINES = 2  # voisines valides à H pour une médiane (2 → moyenne, 3 → médiane robuste)
 MIN_HEURES_JOUR = 18  # heures appariées pour un écart journalier (75 % de la journée UTC)
 MIN_HEURES_QUART = 3  # heures appariées requises dans chaque quart de 6 h du jour UTC
+MIN_HEURES_COMMUNES = 168  # heures communes (une semaine) pour estimer l'écart d'une paire
+# Trace la méthode dans les détails du flag : les SENSOR_DRIFT posés avant le recentrage des
+# voisines (#235) portent « cusum-voisines » et restent distinguables (journal en ajout seul).
+METHODE_DERIVE = "cusum-voisines-recentrees"
 JOURS_REFERENCE = 30  # fenêtre glissante de la référence, en jours calendaires UTC
 MIN_JOURS_REFERENCE = 20  # écarts journaliers valides requis dans cette fenêtre
 H_CUSUM = 5.0  # seuil d'alarme, en écarts-types robustes du bruit journalier
@@ -575,6 +579,8 @@ class PeriodeDerive:
 
 def recentrer_voisines(
     voisines_obs: Sequence[Mapping[datetime, float]],
+    *,
+    min_heures_communes: int = MIN_HEURES_COMMUNES,
 ) -> list[dict[datetime, float]]:
     """Retire à chaque voisine son décalage habituel par rapport aux autres voisines.
 
@@ -584,7 +590,9 @@ def recentrer_voisines(
     donnent la même référence à une heure normale : la médiane ne saute plus quand l'une
     d'elles manque (panne, valeur flaggée), alors que les décalages de site diffèrent souvent
     de plusieurs dixièmes de degré. Le calcul n'utilise jamais la station contrôlée : sa propre
-    dérive ne contamine pas la référence.
+    dérive ne contamine pas la référence. Une paire de moins de `min_heures_communes` heures
+    communes est ignorée ; une voisine sans aucune paire garde un décalage nul. Recalculé sur
+    tout l'historique à chaque passage : les écarts passés peuvent légèrement bouger.
     """
     decalages = []
     for vi in voisines_obs:
@@ -593,7 +601,7 @@ def recentrer_voisines(
             if vj is vi:
                 continue
             communes = [vi[h] - vj[h] for h in vi if h in vj]
-            if communes:
+            if len(communes) >= min_heures_communes:
                 paires.append(median(communes))
         decalages.append(median(paires))
     return [{h: x - d for h, x in v.items()} for v, d in zip(voisines_obs, decalages, strict=True)]
@@ -773,7 +781,7 @@ def evaluer_derive(
                     window_end=w_end,
                     flag="SENSOR_DRIFT",
                     details={
-                        "methode": "cusum-voisines",
+                        "methode": METHODE_DERIVE,
                         "debut_derive": p.debut.isoformat(),
                         "detection": p.detection.isoformat(),
                         "sens": p.sens,
