@@ -118,6 +118,14 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 - Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
   probabilité.
 
+## API scores et décisions (#203)
+Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,
+`cumul`), dernière période de `metric_aggregates` (strate `toutes`) et, par source, MAE, RMSE
+et biais avec IC 95 %, N et P(meilleur) (`reliability_scores`). Sans IC : IC `null`, pas de
+P(meilleur), `classee: false`. `GET /api/selections` : dernière décision par cellule, dont
+`insufficient_data`, avec `expiree` si `valide_jusqu_au` est passé. Filtres : `variable`,
+`lead_bin`, `fenetre`. Contrat détaillé : docstring de `src/wsb/api/lecture.py`.
+
 ## Plancher d'incertitude (#168)
 `uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,
 `racine(capteur² + représentativité²)` dans l'unité canonique. Valeurs par défaut et
