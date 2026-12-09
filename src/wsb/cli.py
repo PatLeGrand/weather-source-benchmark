@@ -602,3 +602,45 @@ def station_wu(
         f"{bilan.appels} appels, {bilan.nouveaux} nouveaux payloads ; "
         + ", ".join(f"HTTP {statut}: {n}" for statut, n in sorted(bilan.statuts.items()))
     )
+
+
+@app.command("restauration-verifier")
+def restauration_verifier(
+    restaurees: Annotated[Path, typer.Option(help="Comptes `schema.table N` restaurés.")],
+    vivantes: Annotated[Path, typer.Option(help="Comptes `schema.table N` de la base vivante.")],
+    revision_restauree: Annotated[str, typer.Option(help="Révision Alembic restaurée.")],
+    revision_vivante: Annotated[str, typer.Option(help="Révision Alembic vivante.")],
+    tolerance: Annotated[float, typer.Option(min=0.0, help="Écart relatif toléré.")] = 0.05,
+) -> None:
+    """Compare la base restaurée à la base vivante (#213) ; sortie 1 s'il y a un écart."""
+    from wsb.restauration import lire_comptes, verifier
+
+    try:
+        ecarts = verifier(
+            lire_comptes(restaurees.read_text(encoding="utf-8")),
+            lire_comptes(vivantes.read_text(encoding="utf-8")),
+            revision_restauree,
+            revision_vivante,
+            tolerance,
+        )
+    except (OSError, ValueError) as erreur:
+        typer.echo(f"lecture impossible : {erreur}", err=True)
+        raise typer.Exit(1) from None
+    if ecarts:
+        for ecart in ecarts:
+            typer.echo(f"ECART {ecart}", err=True)
+        raise typer.Exit(1)
+    typer.echo("OK base restaurée conforme à la base vivante")
+
+
+@app.command("restauration-alerte")
+def restauration_alerte(motif: Annotated[str, typer.Argument(help="Motif de l'échec.")]) -> None:
+    """Alerte Discord d'un test de restauration en échec (#213), sans afficher le webhook."""
+    from wsb.alertes import envoi_discord
+
+    try:
+        envoi_discord()([f"Test de restauration des sauvegardes en échec : {motif}"])
+    except RuntimeError as erreur:
+        typer.echo(f"alerte non envoyée : {erreur}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo("alerte envoyée")
