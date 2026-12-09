@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import Connection, insert, select, text, update
 
 from wsb.completude import bilan_journalier
+from wsb.pipeline import qc
 from wsb.providers.base import make_client
 from wsb.schema import alerts
 
@@ -24,6 +25,9 @@ QUOTA_MAX = 0.8
 # Même seuil que `deploy/backup/check-backup.sh` (#66).
 SAUVEGARDE_MAX = timedelta(hours=26)
 DISCORD_MAX = 2000
+# SENSOR_DRIFT (#170) : une dérive est « en cours » tant que des heures flaggées datent de moins
+# de 7 jours ; le QC n'évalue un jour qu'après la consolidation des voisines (~3 jours).
+DERIVE_RECENTE = timedelta(days=7)
 
 Envoi = Callable[[list[str]], None]
 
@@ -114,6 +118,36 @@ def _quotas(conn: Connection, maintenant: datetime) -> dict[str, str]:
     return alertes
 
 
+def _derives(conn: Connection, maintenant: datetime) -> dict[str, str]:
+    """Une alerte par épisode de dérive (station, variable, début) ayant des heures récentes."""
+    lignes = conn.execute(
+        text("""
+            SELECT s.code AS station, v.code AS variable, v.unit AS unite,
+                   e.details->>'debut_derive' AS debut,
+                   (array_agg((e.details->>'ecart_detection')::float8 ORDER BY e.id))[1] AS ecart
+            FROM qc_events e
+            JOIN stations s ON s.id = e.station_id
+            JOIN variables v ON v.id = e.variable_id
+            WHERE e.flag = 'SENSOR_DRIFT' AND e.algorithm_version = :version
+              AND e.window_end <= :maintenant
+            GROUP BY s.code, v.code, v.unit, e.details->>'debut_derive'
+            HAVING max(e.window_end) >= :depuis
+        """),
+        {
+            "version": qc.ALGORITHME,
+            "maintenant": maintenant,
+            "depuis": maintenant - DERIVE_RECENTE,
+        },
+    )
+    return {
+        f"derive:{station}:{variable}:{debut}": (
+            f"Dérive du capteur {station} ({variable}) depuis le {debut} UTC : "
+            f"écart {ecart:+.1f} {unite} avec les stations voisines, heures exclues des scores"
+        )
+        for station, variable, unite, debut, ecart in lignes
+    }
+
+
 def _sauvegarde(temoin: Path, maintenant: datetime) -> dict[str, str]:
     try:
         texte = temoin.read_text().strip()
@@ -142,6 +176,7 @@ def conditions(conn: Connection, maintenant: datetime, temoin: Path) -> dict[str
         | _completude(conn, maintenant)
         | _jobs_en_echec(conn)
         | _quotas(conn, maintenant)
+        | _derives(conn, maintenant)
         | _sauvegarde(temoin, maintenant)
     )
 
