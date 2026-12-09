@@ -1,6 +1,7 @@
 """Tests du registre des fournisseurs (config/providers.yaml), sans base de données."""
 
 import copy
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +91,67 @@ def reel() -> Registre:
 def test_registre_minimal_valide() -> None:
     reg = Registre.model_validate(registre_minimal()).check_variables(UNITES)
     assert [s.id for s in reg.sources()] == ["fourn/mod"]
+
+
+def _licence(d: dict[str, Any]) -> dict[str, Any]:
+    lic: dict[str, Any] = _fourn(d)["licence"]
+    return lic
+
+
+def test_licence_conditions_utilisation_acceptees() -> None:
+    d = registre_minimal()
+    _licence(d).update(usage_commercial="interdite", consulte_le=date(2026, 12, 4))
+    licence = Registre.model_validate(d).fournisseurs["fourn"].licence
+    assert licence.usage_commercial == "interdite"
+    assert licence.consulte_le == date(2026, 12, 4)
+
+
+def test_licence_conditions_utilisation_optionnelles() -> None:
+    licence = Registre.model_validate(registre_minimal()).fournisseurs["fourn"].licence
+    assert licence.usage_commercial is None
+    assert licence.consulte_le is None
+
+
+def test_licence_usage_commercial_hors_vocabulaire_refuse() -> None:
+    d = registre_minimal()
+    _licence(d)["usage_commercial"] = "peut-etre"
+    with pytest.raises(ValidationError):
+        Registre.model_validate(d)
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [
+        datetime(2026, 12, 4, 10, 30, tzinfo=UTC),
+        datetime(2026, 12, 4, 0, 0, tzinfo=UTC),  # minuit pile : reste un datetime
+        "2026-12-04",
+        "pas une date",
+    ],
+)
+def test_licence_consulte_le_exige_une_date(valeur: Any) -> None:
+    d = registre_minimal()
+    _licence(d)["consulte_le"] = valeur
+    with pytest.raises(ValidationError):
+        Registre.model_validate(d)
+
+
+def test_registre_reel_conditions_utilisation_renseignees(reel: Registre) -> None:
+    incomplets = [
+        nom
+        for nom, f in reel.fournisseurs.items()
+        if f.licence.usage_commercial is None or f.licence.consulte_le is None
+    ]
+    assert incomplets == []
+
+
+def test_registre_reel_consulte_le_pas_dans_le_futur(reel: Registre) -> None:
+    aujourdhui_utc = datetime.now(UTC).date()
+    futurs = [
+        (nom, f.licence.consulte_le)
+        for nom, f in reel.fournisseurs.items()
+        if f.licence.consulte_le is not None and f.licence.consulte_le > aujourdhui_utc
+    ]
+    assert futurs == []
 
 
 # --- Fichier réel ---
@@ -256,6 +318,7 @@ def test_load_canonical_units() -> None:
         "wind_direction_10m": "deg",
         "wind_gusts_10m": "m/s",
         "precipitation_1h": "mm",
+        "shortwave_radiation": "W/m2",
     }
 
 

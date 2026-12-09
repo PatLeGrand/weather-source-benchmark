@@ -12,6 +12,15 @@ Contrôles déterministes, sans suppression ni modification de valeur :
   t_suivant - 1h]`).
 - `PRECIP_SOLIDE_POSSIBLE` (`precipitation_1h`) : `temperature_2m <= +2 °C` à `H`, ou
   `<= 0 °C` dans `[H - 72h, H]`.
+- `RADIATION_ERROR` (`temperature_2m`, #171) : surchauffe de l'abri par ensoleillement. À `H`,
+  rayonnement `>= SEUIL_RAYONNEMENT_WM2`, vent `<= SEUIL_VENT_MS` et température station
+  supérieure d'au moins `SEUIL_BIAIS_CHAUD_C` à une température de référence (médiane des
+  modèles, ou des stations voisines quand une source les fournira, voir `SOURCES_REFERENCE`).
+  Informatif : n'exclut pas des scores.
+- `SENSOR_DRIFT` (`temperature_2m`, #170) : dérive du capteur face aux stations officielles
+  voisines (#169). Écart journalier station - médiane des voisines, CUSUM bilatéral contre une
+  référence glissante de 30 jours, allocation = moitié du plancher d'incertitude (#168).
+  Exclut des scores : la référence est indépendante des sources évaluées (docs/qc.md).
 
 Les tables `observations` et `qc_events` sont en ajout seul (#40). `controler` est idempotent
 par `(station_id, variable_id, observation_id, window_start, window_end, flag,
@@ -21,17 +30,30 @@ présent.
 """
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from statistics import fmean, median
 from typing import Any
 
 from sqlalchemy import Connection, func, insert, select
+from sqlalchemy.dialects.postgresql import distinct_on
 
+from wsb import voisines
 from wsb.referentiel import Plage, load_referentiel
 from wsb.registry import CONFIG_DIR
-from wsb.schema import observations, qc_events, stations, variables
+from wsb.schema import (
+    forecast_runs,
+    forecasts,
+    observations,
+    observations_external,
+    qc_events,
+    station_neighbours,
+    stations,
+    uncertainty_floors,
+    variables,
+)
 
 ALGORITHME = "qc-1"
 HEURE = timedelta(hours=1)
@@ -39,7 +61,10 @@ FENETRE_GEL = timedelta(hours=72)
 SEUIL_TEMP_PLUIE_C = 2.0
 SEUIL_GEL_C = 0.0
 
-FLAGS_INFORMATIFS: frozenset[str] = frozenset({"PLUIE_INCOHERENTE"})
+# RADIATION_ERROR reste informatif tant que sa référence vient des modèles évalués : exclure
+# les heures où la station s'écarte d'eux avantagerait les sources proches de leur médiane et
+# pourrait inverser le classement (docs/qc.md).
+FLAGS_INFORMATIFS: frozenset[str] = frozenset({"PLUIE_INCOHERENTE", "RADIATION_ERROR"})
 FLAGS_EXCLUS: frozenset[str] = frozenset(
     {
         "HORS_PLAGE",
@@ -50,6 +75,9 @@ FLAGS_EXCLUS: frozenset[str] = frozenset(
         "SAUT",
         "VALEUR_FIGEE",
         "TROU",
+        # Référence = stations officielles voisines, indépendante des sources évaluées : la
+        # retirer ne favorise aucune source, contrairement à RADIATION_ERROR (docs/qc.md).
+        "SENSOR_DRIFT",
     }
 )
 
@@ -63,6 +91,9 @@ SAUT_MAX_1H: Mapping[str, float] = {
     "wind_gusts_10m": 30.0,
     "wind_direction_10m": 180.0,  # jamais atteint par écart circulaire ≤ 180°
     "precipitation_1h": 100.0,
+    # Un nuage fait passer le rayonnement de ~1000 à ~100 W/m² en une minute : pas de saut
+    # physiquement suspect, seuil = plage complète (jamais atteint).
+    "shortwave_radiation": 1600.0,
 }
 
 # (N heures consécutives identiques déclenchant VALEUR_FIGEE, valeur zéro exemptée).
@@ -75,7 +106,25 @@ FIGE_CONFIG: Mapping[str, tuple[int, bool]] = {
     "wind_gusts_10m": (6, True),
     "wind_direction_10m": (6, False),
     "precipitation_1h": (12, True),
+    "shortwave_radiation": (6, True),  # 0 la nuit
 }
+
+# RADIATION_ERROR (#171) : seuils et justification dans docs/qc.md. Bornes incluses (>=, <=).
+# Rayonnement : l'erreur d'un abri à ventilation naturelle croît avec le rayonnement et devient
+# de l'ordre du degré au-delà de ~600 W/m² (soleil franc, mi-journée de mai à août au Québec).
+SEUIL_RAYONNEMENT_WM2 = 600.0
+# Vent (moyenne 10 min station) : sous ~2 m/s la ventilation naturelle ne suffit plus.
+SEUIL_VENT_MS = 2.0
+# Biais chaud vs référence : 3 °C dépasse l'erreur usuelle d'une prévision de T à 2 m (EQM
+# ~1,5-2 °C à courte échéance) et le plancher d'incertitude de T (~1,6 °C, planchers.yaml).
+SEUIL_BIAIS_CHAUD_C = 3.0
+# Référence « modèles » : au moins 2 modèles, chacun par son dernier run récupéré avant H et
+# au plus 48 h avant H (prévision connue à H : le résultat ne dépend pas de l'heure du QC).
+MIN_MODELES = 2
+ANCIENNETE_MAX_RUN = timedelta(hours=48)
+VARIABLE_TEMPERATURE = "temperature_2m"
+VARIABLE_RAYONNEMENT = "shortwave_radiation"
+VARIABLE_VENT = "wind_speed_10m"
 
 
 @dataclass(frozen=True)
@@ -304,6 +353,539 @@ def evaluer_serie(
     return evenements
 
 
+@dataclass(frozen=True)
+class ReferenceTemperature:
+    """Température de référence à `H` (°C) contre laquelle juger le biais chaud de la station."""
+
+    valeur: float
+    source: str  # "modeles" ; "voisines" quand #169 fournira une source
+    n: int  # nombre de modèles (ou de stations) combinés
+
+
+# (connexion, station_id, heures candidates UTC) → référence par heure. Les sources sont
+# essayées dans l'ordre de `SOURCES_REFERENCE` : la première qui couvre une heure l'emporte.
+SourceReference = Callable[
+    [Connection, int, Sequence[datetime]], Mapping[datetime, ReferenceTemperature]
+]
+
+
+def _exploitable(obs: ObservationQC, plage: tuple[float, float]) -> bool:
+    """Valeur utilisable comme indice : aucun flag initial excluant et dans la plage."""
+    return all(f in FLAGS_INFORMATIFS for f in obs.qc_flags) and not hors_plage(
+        obs.value, plage[0], plage[1]
+    )
+
+
+def _conditions_radiation(
+    obs_list: Sequence[ObservationQC],
+    plages: Mapping[str, Plage | tuple[float, float]],
+) -> list[tuple[ObservationQC, float, float]]:
+    """(température, rayonnement, vent) des heures ensoleillées et calmes, dans l'ordre."""
+    if not {VARIABLE_TEMPERATURE, VARIABLE_RAYONNEMENT, VARIABLE_VENT} <= plages.keys():
+        return []
+    bornes = {
+        v: _bornes_plage(plages[v])
+        for v in (VARIABLE_TEMPERATURE, VARIABLE_RAYONNEMENT, VARIABLE_VENT)
+    }
+    par_heure: dict[str, dict[datetime, ObservationQC]] = {
+        VARIABLE_TEMPERATURE: {},
+        VARIABLE_RAYONNEMENT: {},
+        VARIABLE_VENT: {},
+    }
+    for obs in obs_list:
+        if obs.variable in par_heure and _exploitable(obs, bornes[obs.variable]):
+            par_heure[obs.variable][obs.valid_time] = obs
+    retenues = []
+    for h, t in sorted(par_heure[VARIABLE_TEMPERATURE].items()):
+        r = par_heure[VARIABLE_RAYONNEMENT].get(h)
+        v = par_heure[VARIABLE_VENT].get(h)
+        if r is None or v is None:
+            continue
+        if r.value >= SEUIL_RAYONNEMENT_WM2 and v.value <= SEUIL_VENT_MS:
+            retenues.append((t, r.value, v.value))
+    return retenues
+
+
+def heures_candidates_radiation(
+    obs_list: Sequence[ObservationQC],
+    plages: Mapping[str, Plage | tuple[float, float]],
+) -> list[datetime]:
+    """Heures où rayonnement et vent permettent une surchauffe ; seules à chercher en référence."""
+    return [t.valid_time for t, _, _ in _conditions_radiation(obs_list, plages)]
+
+
+def evaluer_radiation(
+    obs_list: Sequence[ObservationQC],
+    *,
+    plages: Mapping[str, Plage | tuple[float, float]],
+    references: Mapping[datetime, ReferenceTemperature],
+) -> list[EvenementQC]:
+    """`RADIATION_ERROR` sur `temperature_2m` : soleil fort, vent faible et biais chaud.
+
+    Une heure sans référence (pas assez de modèles, pas de voisines) n'est jamais flaggée :
+    faute de preuve, rien n'est signalé. La température n'est jamais modifiée.
+    """
+    evenements: list[EvenementQC] = []
+    for t, rayonnement, vent in _conditions_radiation(obs_list, plages):
+        ref = references.get(t.valid_time)
+        if ref is None:
+            continue
+        biais = t.value - ref.valeur
+        if biais < SEUIL_BIAIS_CHAUD_C:
+            continue
+        w_start, w_end = _fenetre_obs(t)
+        evenements.append(
+            EvenementQC(
+                variable=VARIABLE_TEMPERATURE,
+                observation_id=t.id,
+                window_start=w_start,
+                window_end=w_end,
+                flag="RADIATION_ERROR",
+                details={
+                    "temperature_c": t.value,
+                    "reference_c": round(ref.valeur, 4),
+                    "reference_source": ref.source,
+                    "reference_n": ref.n,
+                    "biais_c": round(biais, 4),
+                    "rayonnement_wm2": rayonnement,
+                    "vent_ms": vent,
+                    "seuils": {
+                        "biais_c": SEUIL_BIAIS_CHAUD_C,
+                        "rayonnement_wm2": SEUIL_RAYONNEMENT_WM2,
+                        "vent_ms": SEUIL_VENT_MS,
+                    },
+                },
+            )
+        )
+    return evenements
+
+
+def references_modeles(
+    conn: Connection, station_id: int, heures: Sequence[datetime]
+) -> dict[datetime, ReferenceTemperature]:
+    """Médiane des `temperature_2m` prévues à l'emplacement de la station, par heure.
+
+    Par modèle (`provider_model_id`), on prend le dernier run récupéré (`fetched_at`) avant
+    `H` et au plus `ANCIENNETE_MAX_RUN` avant : une prévision réellement disponible à `H`,
+    donc un résultat qui ne dépend pas du moment où le QC tourne. Moins de `MIN_MODELES`
+    modèles : pas de référence pour l'heure.
+    """
+    if not heures:
+        return {}
+    run_recent = (
+        select(
+            forecasts.c.valid_time,
+            forecast_runs.c.provider_model_id,
+            forecasts.c.value,
+        )
+        .select_from(forecasts)
+        .join(forecast_runs, forecast_runs.c.id == forecasts.c.run_id)
+        .join(stations, stations.c.location_id == forecast_runs.c.location_id)
+        .join(variables, variables.c.id == forecasts.c.variable_id)
+        .where(
+            stations.c.id == station_id,
+            variables.c.code == VARIABLE_TEMPERATURE,
+            forecasts.c.valid_time.in_(list(heures)),
+            forecasts.c.probability.is_(None),
+            forecast_runs.c.fetched_at <= forecasts.c.valid_time,
+            forecast_runs.c.fetched_at >= forecasts.c.valid_time - ANCIENNETE_MAX_RUN,
+        )
+        .ext(distinct_on(forecasts.c.valid_time, forecast_runs.c.provider_model_id))
+        .order_by(
+            forecasts.c.valid_time,
+            forecast_runs.c.provider_model_id,
+            forecast_runs.c.fetched_at.desc(),
+            forecast_runs.c.id.desc(),
+        )
+    )
+    par_heure: dict[datetime, list[float]] = {}
+    for valid_time, _, valeur in conn.execute(run_recent):
+        par_heure.setdefault(valid_time, []).append(float(valeur))
+    return {
+        h: ReferenceTemperature(valeur=median(vals), source="modeles", n=len(vals))
+        for h, vals in par_heure.items()
+        if len(vals) >= MIN_MODELES
+    }
+
+
+# Ordre de préférence des références. Les stations voisines (#169), plus proches du point de
+# mesure que la maille d'un modèle, viendront en tête sans que les modèles soient retirés.
+SOURCES_REFERENCE: tuple[SourceReference, ...] = (references_modeles,)
+
+
+def references_temperature(
+    conn: Connection,
+    station_id: int,
+    heures: Sequence[datetime],
+    sources: Sequence[SourceReference] = SOURCES_REFERENCE,
+) -> dict[datetime, ReferenceTemperature]:
+    """Référence par heure : la première source (dans l'ordre) qui couvre l'heure l'emporte."""
+    refs: dict[datetime, ReferenceTemperature] = {}
+    for source in sources:
+        restantes = [h for h in heures if h not in refs]
+        if not restantes:
+            break
+        for h, ref in source(conn, station_id, restantes).items():
+            refs.setdefault(h, ref)
+    return refs
+
+
+# --- SENSOR_DRIFT (#170) : dérive du capteur face aux stations voisines ---------------------
+# Seuils et justification dans docs/qc.md. Variable surveillée → écart-type minimal du bruit
+# journalier (unité de la variable), pour qu'une référence trop régulière (série synthétique,
+# voisines quasi identiques) ne ramène pas le seuil d'alarme à zéro.
+VARIABLES_DERIVE: Mapping[str, float] = {"temperature_2m": 0.1}
+MIN_VOISINES = 2  # voisines valides à H pour une médiane (2 → moyenne, 3 → médiane robuste)
+MIN_HEURES_JOUR = 18  # heures appariées pour un écart journalier (75 % de la journée UTC)
+MIN_HEURES_QUART = 3  # heures appariées requises dans chaque quart de 6 h du jour UTC
+MIN_HEURES_COMMUNES = 168  # heures communes (une semaine) pour estimer l'écart d'une paire
+# Trace la méthode dans les détails du flag : les SENSOR_DRIFT posés avant le recentrage des
+# voisines (#235) portent « cusum-voisines » et restent distinguables (journal en ajout seul).
+METHODE_DERIVE = "cusum-voisines-recentrees"
+JOURS_REFERENCE = 30  # fenêtre glissante de la référence, en jours calendaires UTC
+MIN_JOURS_REFERENCE = 20  # écarts journaliers valides requis dans cette fenêtre
+H_CUSUM = 5.0  # seuil d'alarme, en écarts-types robustes du bruit journalier
+MAD_NORMALE = 1.4826  # MAD → écart-type pour un bruit gaussien
+JOUR = timedelta(days=1)
+# Une heure d'une voisine n'est plus recherchée au-delà de la fenêtre de collecte ECCC : un
+# jour n'est évalué qu'une fois ses données définitives, pour qu'un flag posé (ajout seul) ne
+# dépende pas de l'heure à laquelle le QC a tourné.
+DELAI_CONSOLIDATION = voisines.FENETRE
+
+
+@dataclass(frozen=True)
+class EcartJour:
+    """Moyenne sur un jour UTC de `station(H) - médiane des voisines(H)`."""
+
+    jour: date
+    ecart: float
+    heures: int
+
+
+@dataclass(frozen=True)
+class PeriodeDerive:
+    """Jours UTC `[debut, fin[` en dérive ; `detection` = jour de l'alarme CUSUM."""
+
+    debut: date
+    fin: date
+    detection: date
+    sens: int  # +1 : station trop haute ; -1 : trop basse
+    reference: float  # écart normal station - voisines (médiane des 30 j avant la dérive)
+    sigma: float
+    seuil_h: float
+    plancher: float
+    ecart_detection: float  # écart moyen à la référence, de `debut` à `detection`
+
+
+def recentrer_voisines(
+    voisines_obs: Sequence[Mapping[datetime, float]],
+    *,
+    min_heures_communes: int = MIN_HEURES_COMMUNES,
+) -> list[dict[datetime, float]]:
+    """Retire à chaque voisine son décalage habituel par rapport aux autres voisines.
+
+    Décalage de la voisine i = médiane sur j (j = i compris, écart nul) de `D_ij`, l'écart
+    médian `v_i(H) - v_j(H)` sur leurs heures communes. Les écarts par paire ne dépendent pas
+    des autres voisines présentes à chaque heure. Une fois recentrées, toutes les voisines
+    donnent la même référence à une heure normale : la médiane ne saute plus quand l'une
+    d'elles manque (panne, valeur flaggée), alors que les décalages de site diffèrent souvent
+    de plusieurs dixièmes de degré. Le calcul n'utilise jamais la station contrôlée : sa propre
+    dérive ne contamine pas la référence. Une paire de moins de `min_heures_communes` heures
+    communes est ignorée ; une voisine sans aucune paire garde un décalage nul. Recalculé sur
+    tout l'historique à chaque passage : les écarts passés peuvent légèrement bouger.
+    """
+    decalages = []
+    for vi in voisines_obs:
+        paires = [0.0]
+        for vj in voisines_obs:
+            if vj is vi:
+                continue
+            communes = [vi[h] - vj[h] for h in vi if h in vj]
+            if len(communes) >= min_heures_communes:
+                paires.append(median(communes))
+        decalages.append(median(paires))
+    return [{h: x - d for h, x in v.items()} for v, d in zip(voisines_obs, decalages, strict=True)]
+
+
+def _jour_couvert(heures_du_jour: Sequence[datetime], min_heures: int) -> bool:
+    """Assez d'heures, réparties sur la journée : au moins `MIN_HEURES_QUART` par quart de 6 h.
+
+    Sans ce contrôle, 18 heures dont les 6 manquantes sont toutes nocturnes feraient entrer le
+    biais diurne station - voisines (exposition, abri) dans l'écart du jour.
+    """
+    if len(heures_du_jour) < min_heures:
+        return False
+    quarts = [0, 0, 0, 0]
+    for h in heures_du_jour:
+        quarts[h.astimezone(UTC).hour // 6] += 1
+    return min(quarts) >= MIN_HEURES_QUART
+
+
+def ecarts_journaliers(
+    station: Mapping[datetime, float],
+    voisines_obs: Sequence[Mapping[datetime, float]],
+    *,
+    min_voisines: int = MIN_VOISINES,
+    min_heures: int = MIN_HEURES_JOUR,
+) -> list[EcartJour]:
+    """Écarts journaliers sur les heures où la station et assez de voisines ont une valeur.
+
+    Les voisines sont d'abord recentrées (`recentrer_voisines`). Les heures sans assez de
+    voisines sont ignorées ; un jour sous `min_heures`, ou dont un quart de 6 h a moins de
+    `MIN_HEURES_QUART` heures, n'a pas d'écart (aucune interpolation). Jours UTC.
+    """
+    recentrees = recentrer_voisines(voisines_obs)
+    par_jour: dict[date, list[tuple[datetime, float]]] = {}
+    for h, valeur in station.items():
+        refs = [v[h] for v in recentrees if h in v]
+        if len(refs) < min_voisines:
+            continue
+        par_jour.setdefault(h.astimezone(UTC).date(), []).append((h, valeur - median(refs)))
+    return [
+        EcartJour(j, fmean(x for _, x in e), len(e))
+        for j, e in sorted(par_jour.items())
+        if _jour_couvert([h for h, _ in e], min_heures)
+    ]
+
+
+def _plancher_du_jour(planchers: Sequence[tuple[datetime, float]], jour: date) -> float | None:
+    """Version en vigueur au début du jour ; la première vaut aussi pour le passé (#168)."""
+    if not planchers:
+        return None
+    debut = datetime.combine(jour, time(), UTC)
+    valeur = planchers[0][1]
+    for valid_from, floor in planchers:
+        if valid_from <= debut:
+            valeur = floor
+    return valeur
+
+
+def detecter_derive(
+    ecarts: Sequence[EcartJour],
+    planchers: Sequence[tuple[datetime, float]],
+    *,
+    sigma_min: float,
+) -> list[PeriodeDerive]:
+    """Périodes de dérive par CUSUM bilatéral (Page) sur les écarts journaliers.
+
+    Surveillance : référence `mu` = médiane des écarts des `JOURS_REFERENCE` jours précédant
+    l'excursion en cours (hors jours déjà en dérive), au moins `MIN_JOURS_REFERENCE` ;
+    `sigma` = MAD * 1,4826 (au moins `sigma_min`). `S+ = max(0, S+ + (x - mu) - k)`,
+    symétrique pour `S-`, avec `k` = plancher / 2 : un décalage inférieur à la moitié du
+    plancher ne s'accumule pas. Alarme si `S > h = max(H_CUSUM * sigma, 2k)` ; la dérive commence au
+    premier jour de l'excursion (estimation CUSUM du point de rupture).
+
+    En dérive : `mu` et `h` sont figés ; un second CUSUM `R = max(0, R + k - sens(x - mu))`
+    détecte le retour. La période finit après le dernier jour où `R = 0`. Encore ouverte en
+    fin de série, elle s'arrête au dernier jour où `R = 0` : les jours d'un retour en cours
+    ne sont flaggés que si le retour est démenti, et un flag posé n'est jamais contredit.
+    """
+    tries = sorted(ecarts, key=lambda e: e.jour)
+    jours = [e.jour for e in tries]
+    en_derive: set[date] = set()
+    periodes: list[PeriodeDerive] = []
+
+    s_plus = s_moins = 0.0
+    debut_plus: date | None = None
+    debut_moins: date | None = None
+    courante: PeriodeDerive | None = None
+    r = 0.0
+    dernier_zero = date.min
+
+    for e in tries:
+        plancher = _plancher_du_jour(planchers, e.jour)
+        if plancher is None:
+            continue
+        k = plancher / 2
+
+        if courante is not None:
+            r = max(0.0, r + k - courante.sens * (e.ecart - courante.reference))
+            if r == 0.0:
+                dernier_zero = e.jour
+            elif r > courante.seuil_h:
+                fin = dernier_zero + JOUR
+                periodes.append(replace(courante, fin=fin))
+                en_derive.update(_jours(courante.debut, fin))
+                courante, r = None, 0.0
+            continue
+
+        debuts = [d for d in (debut_plus, debut_moins) if d is not None]
+        ancre = (min(debuts) if debuts else e.jour) - JOUR
+        lo = bisect_left(jours, ancre - (JOURS_REFERENCE - 1) * JOUR)
+        hi = bisect_right(jours, ancre)
+        ref = [x.ecart for x in tries[lo:hi] if x.jour not in en_derive]
+        if len(ref) < MIN_JOURS_REFERENCE:
+            continue
+        mu = median(ref)
+        sigma = max(sigma_min, MAD_NORMALE * median(abs(x - mu) for x in ref))
+        # Au moins 2k (= le plancher) : un seul jour atypique ne déclenche ni ne clôt une dérive.
+        h = max(H_CUSUM * sigma, 2 * k)
+
+        d = e.ecart - mu
+        s_plus = max(0.0, s_plus + d - k)
+        s_moins = max(0.0, s_moins - d - k)
+        debut_plus = None if s_plus == 0.0 else (debut_plus or e.jour)
+        debut_moins = None if s_moins == 0.0 else (debut_moins or e.jour)
+        if s_plus <= h and s_moins <= h:
+            continue
+
+        sens = 1 if s_plus >= s_moins else -1
+        debut = (debut_plus if sens > 0 else debut_moins) or e.jour
+        excursion = [x.ecart - mu for x in tries if debut <= x.jour <= e.jour]
+        courante = PeriodeDerive(
+            debut=debut,
+            fin=e.jour + JOUR,
+            detection=e.jour,
+            sens=sens,
+            reference=mu,
+            sigma=sigma,
+            seuil_h=h,
+            plancher=plancher,
+            ecart_detection=fmean(excursion),
+        )
+        r, dernier_zero = 0.0, e.jour
+        s_plus = s_moins = 0.0
+        debut_plus = debut_moins = None
+
+    if courante is not None:
+        periodes.append(replace(courante, fin=dernier_zero + JOUR))
+    return periodes
+
+
+def _jours(debut: date, fin: date) -> list[date]:
+    return [debut + i * JOUR for i in range((fin - debut).days)]
+
+
+def evaluer_derive(
+    obs_list: Sequence[ObservationQC], variable: str, periodes: Sequence[PeriodeDerive]
+) -> list[EvenementQC]:
+    """Un `SENSOR_DRIFT` par observation de `variable` dont le jour UTC tombe dans une période.
+
+    Toutes les observations du jour sont flaggées, même celles qui n'ont pas servi au calcul
+    (heure sans voisines) : c'est le capteur qui dérive. Aucune valeur n'est modifiée.
+    """
+    evenements: list[EvenementQC] = []
+    for obs in obs_list:
+        if obs.variable != variable:
+            continue
+        jour = obs.valid_time.astimezone(UTC).date()
+        for p in periodes:
+            if not p.debut <= jour < p.fin:
+                continue
+            w_start, w_end = _fenetre_obs(obs)
+            evenements.append(
+                EvenementQC(
+                    variable=variable,
+                    observation_id=obs.id,
+                    window_start=w_start,
+                    window_end=w_end,
+                    flag="SENSOR_DRIFT",
+                    details={
+                        "methode": METHODE_DERIVE,
+                        "debut_derive": p.debut.isoformat(),
+                        "detection": p.detection.isoformat(),
+                        "sens": p.sens,
+                        "ecart_detection": round(p.ecart_detection, 4),
+                        "reference": round(p.reference, 4),
+                        "sigma": round(p.sigma, 4),
+                        "seuil_h": round(p.seuil_h, 4),
+                        "plancher": p.plancher,
+                        "k": p.plancher / 2,
+                    },
+                )
+            )
+            break
+    return evenements
+
+
+def dernier_jour_consolide(derniere_observation: datetime) -> date:
+    """Dernier jour UTC dont toutes les heures des voisines ont pu être collectées."""
+    return (derniere_observation - DELAI_CONSOLIDATION).astimezone(UTC).date() - JOUR
+
+
+def observations_voisines(
+    conn: Connection, station_id: int, variable_id: int
+) -> list[dict[datetime, float]]:
+    """Séries des voisines actives de la station ; une valeur portant un flag est écartée."""
+    oe = observations_external
+    sn = station_neighbours
+    lignes = conn.execute(
+        select(oe.c.external_station_id, oe.c.valid_time, oe.c.value)
+        .join(sn, sn.c.external_station_id == oe.c.external_station_id)
+        .where(
+            sn.c.station_id == station_id,
+            sn.c.active,
+            oe.c.variable_id == variable_id,
+            func.cardinality(oe.c.qc_flags) == 0,
+        )
+    ).all()
+    series: dict[int, dict[datetime, float]] = {}
+    for ext_id, valid_time, valeur in lignes:
+        series.setdefault(ext_id, {})[valid_time] = float(valeur)
+    return [series[k] for k in sorted(series)]
+
+
+def planchers_station(
+    conn: Connection, station_id: int, variable_id: int
+) -> list[tuple[datetime, float]]:
+    """Versions `(valid_from, floor)` du plancher d'incertitude (#168), dans l'ordre."""
+    t = uncertainty_floors
+    return [
+        (r.valid_from, float(r.floor))
+        for r in conn.execute(
+            select(t.c.valid_from, t.c.floor)
+            .where(t.c.station_id == station_id, t.c.variable_id == variable_id)
+            .order_by(t.c.valid_from, t.c.id)
+        )
+    ]
+
+
+def valeurs_derive(
+    obs_var: Sequence[ObservationQC], deja: Sequence[EvenementQC]
+) -> dict[datetime, float]:
+    """Heures d'une variable utilisables pour la dérive, jusqu'au dernier jour consolidé.
+
+    Seuls les flags excluants (initiaux ou événements de ce passage) écartent une heure. Les
+    informatifs restent : `RADIATION_ERROR` est déclenché par un biais chaud, celui-là même
+    qu'une dérive produit, et l'écarter masquerait la dérive par beau temps.
+    """
+    if not obs_var:
+        return {}
+    exclues = {e.observation_id for e in deja if e.flag not in FLAGS_INFORMATIFS}
+    borne = dernier_jour_consolide(max(o.valid_time for o in obs_var))
+    return {
+        o.valid_time: o.value
+        for o in obs_var
+        if observation_valide(o.qc_flags)
+        and (o.id is None or o.id not in exclues)
+        and o.valid_time.astimezone(UTC).date() <= borne
+    }
+
+
+def _evenements_derive(
+    conn: Connection,
+    station_id: int,
+    serie: Sequence[ObservationQC],
+    deja: Sequence[EvenementQC],
+    id_par_code: Mapping[str, int],
+) -> list[EvenementQC]:
+    """`SENSOR_DRIFT` d'une station, sur les heures retenues par `valeurs_derive`."""
+    evenements: list[EvenementQC] = []
+    for variable, sigma_min in VARIABLES_DERIVE.items():
+        vid = id_par_code.get(variable)
+        obs_var = [o for o in serie if o.variable == variable]
+        if vid is None or not obs_var:
+            continue
+        planchers = planchers_station(conn, station_id, vid)
+        voisines_obs = observations_voisines(conn, station_id, vid)
+        if not planchers or len(voisines_obs) < MIN_VOISINES:
+            continue
+        ecarts = ecarts_journaliers(valeurs_derive(obs_var, deja), voisines_obs)
+        periodes = detecter_derive(ecarts, planchers, sigma_min=sigma_min)
+        evenements += evaluer_derive(obs_var, variable, periodes)
+    return evenements
+
+
 def observation_valide(flags: Sequence[str] | set[str] | frozenset[str]) -> bool:
     """Vrai si aucun flag n'exclut l'observation des scores (seuls les informatifs passent)."""
     return all(f in FLAGS_INFORMATIFS for f in flags)
@@ -381,6 +963,11 @@ def controler_station(conn: Connection, station_id: int, code_station: str) -> i
     ]
 
     evenements = evaluer_serie(serie, plages=plages, circulaires=circulaires)
+    candidates = heures_candidates_radiation(serie, plages)
+    if candidates:
+        references = references_temperature(conn, station_id, candidates)
+        evenements += evaluer_radiation(serie, plages=plages, references=references)
+    evenements += _evenements_derive(conn, station_id, serie, evenements, id_par_code)
     if not evenements:
         return 0
 

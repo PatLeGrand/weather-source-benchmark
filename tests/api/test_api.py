@@ -1,7 +1,7 @@
 """API de lecture (#18) : contrat JSON, UTC et valeurs de référence sur une base jetable."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -10,11 +10,25 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, insert, select, text
+from sqlalchemy import Connection, Engine, insert, select, text, update
 from sqlalchemy.engine import make_url
 
-from wsb.api.lecture import creer_app, iso_utc, sources_exclues, statut_source
+from wsb.api.lecture import (
+    NON_MESUREE,
+    PAS_EN_SERVICE,
+    SANS_OBSERVATION,
+    SANS_STATION,
+    cellules_scores,
+    creer_app,
+    iso_utc,
+    raison_observations,
+    sources_exclues,
+    statut_source,
+)
 from wsb.db import create_engine_utc
+from wsb.pipeline.fiabilite import ALGORITHME as ALGORITHME_FIABILITE
+from wsb.pipeline.metriques import ALGORITHME as ALGORITHME_METRIQUES
+from wsb.pipeline.selections import Candidat, Decision, journaliser
 from wsb.referentiel import load_referentiel
 from wsb.registry import load_registry
 from wsb.schema import (
@@ -22,11 +36,17 @@ from wsb.schema import (
     forecasts,
     job_runs,
     locations,
+    metric_aggregates,
+    observations,
     provider_calls,
     provider_incidents,
     provider_models,
     providers,
+    qc_events,
     raw_payloads,
+    reliability_scores,
+    sensors,
+    stations,
     variables,
 )
 from wsb.seed import seed
@@ -270,7 +290,7 @@ def _remplir(conn: Connection) -> None:
 
 
 @pytest.fixture
-def client(pg_url: str, config_dir: Path) -> Iterator[TestClient]:
+def base(pg_url: str, config_dir: Path) -> Iterator[tuple[Engine, TestClient]]:
     nom = f"wsb_api_{uuid4().hex}"
     admin = create_engine_utc(pg_url, isolation_level="AUTOCOMMIT")
     with admin.connect() as c:
@@ -287,12 +307,18 @@ def client(pg_url: str, config_dir: Path) -> Iterator[TestClient]:
             seed(c, load_referentiel(config_dir))
             _remplir(c)
         registre = load_registry(config_dir / "providers.yaml", config_dir / "variables.yaml")
-        yield TestClient(creer_app(engine=engine, horloge=lambda: MAINTENANT, registre=registre))
+        app = creer_app(engine=engine, horloge=lambda: MAINTENANT, registre=registre)
+        yield engine, TestClient(app)
     finally:
         engine.dispose()
         with admin.connect() as c:
             c.execute(text(f'DROP DATABASE "{nom}"'))
         admin.dispose()
+
+
+@pytest.fixture
+def client(base: tuple[Engine, TestClient]) -> TestClient:
+    return base[1]
 
 
 @pytest.mark.db
@@ -411,4 +437,530 @@ def test_scores_indisponibles(client: TestClient) -> None:
         "disponible": False,
         "raison": "observations station non disponibles",
         "paires": 0,
+        "cellules": [],
     }
+
+
+# --- Scores et sélections (#203) -------------------------------------------------------
+
+FIN = datetime(2026, 11, 17, tzinfo=UTC)
+
+
+def _ids(conn: Connection) -> dict[str, int]:
+    ids = {
+        c: int(
+            conn.execute(
+                select(provider_models.c.id).where(provider_models.c.code == c)
+            ).scalar_one()
+        )
+        for c in ("ecmwf_ifs025", "gfs_global", "gem_regional")
+    }
+    for v in ("temperature_2m", "relative_humidity_2m"):
+        ids[v] = int(conn.execute(select(variables.c.id).where(variables.c.code == v)).scalar_one())
+    return ids
+
+
+def _agregat(
+    conn: Connection,
+    pm: int,
+    var: int,
+    fin: datetime,
+    *,
+    mae: float,
+    ic: bool,
+    fenetre: str = "cumul",
+    lead_bin: str = "6-24",
+    jours: int = 30,
+) -> None:
+    valeurs: dict[str, Any] = {
+        "algorithm_version": ALGORITHME_METRIQUES,
+        "provider_model_id": pm,
+        "variable_id": var,
+        "lead_bin": lead_bin,
+        "fenetre": fenetre,
+        "period_start": fin - timedelta(days=jours),
+        "period_end": fin,
+        "strate_type": "toutes",
+        "strate": "toutes",
+        "n": 250 if ic else 12,
+        "me": 0.25,
+        "mae": mae,
+        "rmse": mae * 1.5,
+        "sigma": 1.0,
+        "mae_debiaisee": mae,
+        "statut": "ok" if ic else "insufficient_data",
+    }
+    if ic:
+        valeurs |= {
+            "me_ci_low": 0.0,
+            "me_ci_high": 0.5,
+            "mae_ci_low": mae - 0.1,
+            "mae_ci_high": mae + 0.1,
+            "rmse_ci_low": mae * 1.5 - 0.1,
+            "rmse_ci_high": mae * 1.5 + 0.1,
+        }
+    conn.execute(insert(metric_aggregates).values(valeurs))
+
+
+def _fiabilite(conn: Connection, pm: int, var: int, p: float, mae: float) -> None:
+    conn.execute(
+        insert(reliability_scores).values(
+            algorithm_version=ALGORITHME_FIABILITE,
+            variable_id=var,
+            lead_bin="6-24",
+            fenetre="cumul",
+            period_end=FIN,
+            provider_model_id=pm,
+            period_start=FIN - timedelta(days=30),
+            statut="ok",
+            n=240,
+            n_instants=240,
+            mae=mae,
+            p_meilleur=p,
+            bloc=24,
+            replicats=1000,
+            graine=1,
+        )
+    )
+
+
+@pytest.mark.db
+def test_scores_valeurs(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    with engine.begin() as conn:
+        i = _ids(conn)
+        temp = i["temperature_2m"]
+        _agregat(conn, i["ecmwf_ifs025"], temp, FIN, mae=1.0, ic=True)
+        _agregat(conn, i["gfs_global"], temp, FIN, mae=1.5, ic=True)
+        _agregat(conn, i["gem_regional"], temp, FIN, mae=2.0, ic=False)
+        # Période plus ancienne de la même cellule : ignorée.
+        _agregat(conn, i["ecmwf_ifs025"], temp, FIN - timedelta(days=1), mae=9.0, ic=True)
+        # Même fin, début plus ancien (autre période de calcul) : pas mêlé à la cellule.
+        _agregat(conn, i["gfs_global"], temp, FIN, mae=8.0, ic=True, jours=60)
+        _agregat(conn, i["ecmwf_ifs025"], temp, FIN, mae=3.0, ic=True, fenetre="30j")
+        _fiabilite(conn, i["ecmwf_ifs025"], temp, 0.75, 1.0)
+        _fiabilite(conn, i["gfs_global"], temp, 0.25, 1.5)
+    r = client.get("/api/scores", params={"variable": "temperature_2m", "fenetre": "cumul"})
+    assert r.status_code == 200
+    corps = r.json()
+    assert (corps["disponible"], corps["raison"], corps["paires"]) == (True, None, 0)
+    (cellule,) = corps["cellules"]
+    assert {k: v for k, v in cellule.items() if k != "sources"} == {
+        "variable": "temperature_2m",
+        "unite": "degC",
+        "lead_bin": "6-24",
+        "fenetre": "cumul",
+        "periode_debut": "2026-10-18T00:00:00Z",
+        "periode_fin": "2026-11-17T00:00:00Z",
+        "n_instants": 240,
+    }
+    ecmwf, gem, gfs = cellule["sources"]
+    assert ecmwf == {
+        "source": "open-meteo/ecmwf_ifs025",
+        "n": 250,
+        "statut": "ok",
+        "classee": True,
+        "mae": {"valeur": 1.0, "ic_bas": 0.9, "ic_haut": 1.1},
+        "rmse": {"valeur": 1.5, "ic_bas": 1.4, "ic_haut": 1.6},
+        "biais": {"valeur": 0.25, "ic_bas": 0.0, "ic_haut": 0.5},
+        "p_meilleur": 0.75,
+    }
+    assert (gfs["source"], gfs["p_meilleur"], gfs["classee"]) == (
+        "open-meteo/gfs_global",
+        0.25,
+        True,
+    )
+    # Sans IC : valeurs brutes, IC null, ni P(meilleur) ni classement.
+    assert gem["source"] == "open-meteo/gem_regional"
+    assert (gem["statut"], gem["n"], gem["classee"], gem["p_meilleur"]) == (
+        "insufficient_data",
+        12,
+        False,
+        None,
+    )
+    assert gem["mae"] == {"valeur": 2.0, "ic_bas": None, "ic_haut": None}
+    # Sans filtre de fenêtre : la cellule 30j apparaît aussi, sans P(meilleur).
+    tout = client.get("/api/scores").json()["cellules"]
+    assert [c["fenetre"] for c in tout] == ["30j", "cumul"]
+    assert tout[0]["sources"][0]["p_meilleur"] is None
+    assert tout[0]["n_instants"] is None
+    # Filtre sans résultat : la raison le dit.
+    vide = client.get("/api/scores", params={"lead_bin": "0-6"}).json()
+    assert (vide["disponible"], vide["raison"], vide["cellules"]) == (
+        False,
+        "aucun score pour ces filtres",
+        [],
+    )
+    assert client.get("/api/scores", params={"variable": "inconnue"}).status_code == 404
+    assert client.get("/api/scores", params={"lead_bin": "x"}).status_code == 422
+    assert client.get("/api/scores", params={"fenetre": "jour"}).status_code == 422
+
+
+def test_cellules_scores_masque_p_meilleur_sans_ic() -> None:
+    ligne: dict[str, Any] = {
+        "variable": "temperature_2m",
+        "unite": "degC",
+        "lead_bin": "6-24",
+        "fenetre": "cumul",
+        "period_start": FIN - timedelta(days=30),
+        "period_end": FIN,
+        "source": "a/b",
+        "n": 10,
+        "statut": "insufficient_data",
+        "me": 0.1,
+        "me_ci_low": None,
+        "me_ci_high": None,
+        "mae": 1.0,
+        "mae_ci_low": None,
+        "mae_ci_high": None,
+        "rmse": 1.2,
+        "rmse_ci_low": None,
+        "rmse_ci_high": None,
+        "p_meilleur": 0.9,
+        "n_instants": 10,
+    }
+    (cellule,) = cellules_scores([ligne])
+    source = cellule["sources"][0]
+    assert (source["p_meilleur"], source["classee"]) == (None, False)
+
+
+def _decision(**kw: Any) -> Decision:
+    base: dict[str, Any] = {
+        "lead_bin": "6-24",
+        "fenetre": "cumul",
+        "period_start": FIN - timedelta(days=30),
+        "period_end": FIN,
+        "status": "insufficient_data",
+        "provider_model_id": None,
+        "p_meilleur": None,
+        "candidats": (),
+        "motif": "motif",
+        "algorithm_version": "selection-test",
+        "decide_le": FIN + H,
+        "valide_jusqu_au": MAINTENANT + 7 * 24 * H,
+    }
+    return Decision(**(base | kw))
+
+
+@pytest.mark.db
+def test_selections(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    vide = client.get("/api/selections").json()
+    assert vide == {"disponible": False, "raison": "aucune décision journalisée", "decisions": []}
+    with engine.begin() as conn:
+        i = _ids(conn)
+        temp, hum = i["temperature_2m"], i["relative_humidity_2m"]
+        ecmwf, gfs = i["ecmwf_ifs025"], i["gfs_global"]
+        # Ancienne décision de la même cellule : remplacée par la suivante.
+        # (période précédente : une seule décision par période, index ux_selections_periode).
+        journaliser(
+            conn,
+            _decision(
+                variable_id=temp,
+                motif="ancienne",
+                period_start=FIN - timedelta(days=37),
+                period_end=FIN - timedelta(days=7),
+                decide_le=FIN,
+            ),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=temp,
+                status="selected",
+                provider_model_id=ecmwf,
+                p_meilleur=0.9,
+                candidats=(
+                    Candidat(ecmwf, 250, 1.0, 0.9, 1.1, 0.9),
+                    Candidat(gfs, 250, 1.5, 1.4, 1.6, 0.1),
+                ),
+                motif="ecmwf nettement meilleure",
+            ),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=temp,
+                lead_bin="24-48",
+                fenetre="90j",
+                status="tied",
+                candidats=(
+                    Candidat(ecmwf, 250, 1.0, 0.9, 1.1, 0.5),
+                    Candidat(gfs, 250, 1.01, 0.9, 1.1, 0.5),
+                ),
+                motif="indiscernables",
+                decide_le=FIN + 2 * H,
+                valide_jusqu_au=MAINTENANT - H,  # expirée
+            ),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=hum,
+                lead_bin="0-6",
+                fenetre="30j",
+                candidats=(Candidat(ecmwf, 12, 3.0, None, None, None),),
+                motif="trop peu de paires",
+            ),
+        )
+    corps = client.get("/api/selections").json()
+    assert corps["disponible"] is True and corps["raison"] is None
+    assert len(corps["decisions"]) == 3  # une seule décision par cellule
+    par_statut = {d["statut"]: d for d in corps["decisions"]}
+    sel, tied, insuf = (par_statut[s] for s in ("selected", "tied", "insufficient_data"))
+    assert sel == {
+        "variable": "temperature_2m",
+        "lead_bin": "6-24",
+        "fenetre": "cumul",
+        "statut": "selected",
+        "source": "open-meteo/ecmwf_ifs025",
+        "p_meilleur": 0.9,
+        "candidats": [
+            {
+                "source": "open-meteo/ecmwf_ifs025",
+                "n": 250,
+                "mae": 1.0,
+                "mae_ic_bas": 0.9,
+                "mae_ic_haut": 1.1,
+                "p_meilleur": 0.9,
+            },
+            {
+                "source": "open-meteo/gfs_global",
+                "n": 250,
+                "mae": 1.5,
+                "mae_ic_bas": 1.4,
+                "mae_ic_haut": 1.6,
+                "p_meilleur": 0.1,
+            },
+        ],
+        "motif": "ecmwf nettement meilleure",
+        "periode_debut": "2026-10-18T00:00:00Z",
+        "periode_fin": "2026-11-17T00:00:00Z",
+        "decide_le": "2026-11-17T01:00:00Z",
+        "valide_jusqu_au": "2026-11-25T12:00:00Z",
+        "algorithm_version": "selection-test",
+        "expiree": False,
+    }
+    assert (tied["statut"], tied["source"], tied["p_meilleur"], tied["expiree"]) == (
+        "tied",
+        None,
+        None,
+        True,
+    )
+    assert [c["source"] for c in tied["candidats"]] == [
+        "open-meteo/ecmwf_ifs025",
+        "open-meteo/gfs_global",
+    ]
+    assert (insuf["variable"], insuf["statut"], insuf["source"], insuf["motif"]) == (
+        "relative_humidity_2m",
+        "insufficient_data",
+        None,
+        "trop peu de paires",
+    )
+    assert insuf["candidats"][0]["mae_ic_bas"] is None
+    assert insuf["candidats"][0]["p_meilleur"] is None
+    # Filtres et dates en Z.
+    un = client.get("/api/selections", params={"fenetre": "90j"}).json()["decisions"]
+    assert [d["statut"] for d in un] == ["tied"]
+    for d in corps["decisions"]:
+        for cle in ("periode_debut", "periode_fin", "decide_le", "valide_jusqu_au"):
+            assert d[cle].endswith("Z")
+    assert client.get("/api/selections", params={"variable": "inconnue"}).status_code == 404
+    assert client.get("/api/selections", params={"fenetre": "jour"}).status_code == 422
+
+
+# --- Observations (#177) ---------------------------------------------------------------
+
+
+def test_raison_observations() -> None:
+    service = date(2026, 10, 21)
+    assert raison_observations(None, False, None, MAINTENANT, 0) == SANS_STATION
+    assert raison_observations("sta", False, service, MAINTENANT, 3) == NON_MESUREE
+    assert raison_observations("sta", True, None, MAINTENANT, 3) == PAS_EN_SERVICE
+    # Mise en service = 00:00 UTC du jour : demain -> pas encore, aujourd'hui -> en service.
+    assert raison_observations("sta", True, date(2026, 11, 19), MAINTENANT, 0) == PAS_EN_SERVICE
+    assert raison_observations("sta", True, date(2026, 11, 18), MAINTENANT, 1) is None
+    assert raison_observations("sta", True, service, MAINTENANT, 0) == SANS_OBSERVATION
+    assert raison_observations("sta", True, service, MAINTENANT, 2) is None
+
+
+def _observations(engine: Engine) -> None:
+    """Température de `sta-test` (mise en service le 2026-10-21) autour de `MAINTENANT`."""
+    with engine.begin() as conn:
+        station = conn.execute(
+            select(stations.c.id).where(stations.c.code == "sta-test")
+        ).scalar_one()
+        temp = conn.execute(
+            select(variables.c.id).where(variables.c.code == "temperature_2m")
+        ).scalar_one()
+        payload = _payload(conn, 50, "station:sta-test", MAINTENANT, location=None)
+
+        precip = conn.execute(
+            select(variables.c.id).where(variables.c.code == "precipitation_1h")
+        ).scalar_one()
+
+        def obs(
+            delta: timedelta,
+            v: float,
+            flags: list[str] | None = None,
+            var: int = temp,
+            fenetre: timedelta | None = None,
+        ) -> int:
+            fin = MAINTENANT + delta
+            return int(
+                conn.execute(
+                    insert(observations)
+                    .values(
+                        station_id=station,
+                        variable_id=var,
+                        valid_time=fin,
+                        value=v,
+                        window_start=fin - fenetre if fenetre else None,
+                        window_end=fin if fenetre else None,
+                        qc_flags=flags or [],
+                        payload_id=payload,
+                    )
+                    .returning(observations.c.id)
+                ).scalar_one()
+            )
+
+        def evenement(obs_id: int, flag: str, version: str) -> None:
+            conn.execute(
+                insert(qc_events).values(
+                    station_id=station,
+                    variable_id=temp,
+                    observation_id=obs_id,
+                    window_start=MAINTENANT - H,
+                    window_end=MAINTENANT - H,
+                    flag=flag,
+                    algorithm_version=version,
+                )
+            )
+
+        obs(-48 * H, 9.0)  # borne basse exclue
+        obs(-13 * H, -0.5)  # 2026-11-17 23:00 UTC
+        # Événement d'une autre version du QC : ignoré.
+        evenement(obs(-3 * H, 1.5), "SAUT", "qc-0")
+        # 10:00 manquante : trou, jamais comblé.
+        evenement(obs(-H, 7.0), "SAUT", "qc-1")
+        obs(-30 * timedelta(minutes=1), 40.0, ["HORS_PLAGE"])
+        obs(timedelta(0), 2.5, ["PLUIE_INCOHERENTE"])  # flag informatif : reste valide
+        obs(H, 3.0)  # futur
+        # Cumul 2026-11-17 23:30 -> 2026-11-18 00:30 UTC, à cheval sur minuit.
+        obs(-11 * H - 30 * timedelta(minutes=1), 0.4, var=precip, fenetre=H)
+
+
+def _get_obs(client: TestClient, **params: Any) -> Any:
+    r = client.get("/api/observations", params={"lieu": "sta-test"} | params)
+    assert r.status_code == 200
+    return r.json()
+
+
+@pytest.mark.db
+def test_observations(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    vide = _get_obs(client, variable="temperature_2m")
+    assert (vide["points"], vide["raison"]) == ([], SANS_OBSERVATION)
+
+    _observations(engine)
+    assert _get_obs(client, variable="temperature_2m") == {
+        "lieu": "sta-test",
+        "variable": "temperature_2m",
+        "unite": "degC",
+        "station": "sta-test",
+        "mise_en_service": "2026-10-21",
+        "debut": "2026-11-16T12:00:00Z",
+        "fin": "2026-11-18T12:00:00Z",
+        "points": [
+            {"t": "2026-11-17T23:00:00Z", "v": -0.5, "valide": True},
+            {"t": "2026-11-18T09:00:00Z", "v": 1.5, "valide": True},
+            {"t": "2026-11-18T11:00:00Z", "v": 7.0, "valide": False},
+            {"t": "2026-11-18T11:30:00Z", "v": 40.0, "valide": False},
+            {"t": "2026-11-18T12:00:00Z", "v": 2.5, "valide": True},
+        ],
+        "raison": None,
+    }
+    court = _get_obs(client, variable="temperature_2m", heures=1)
+    assert [p["t"] for p in court["points"]] == [
+        "2026-11-18T11:30:00Z",
+        "2026-11-18T12:00:00Z",
+    ]
+    # Capteur absent de la station.
+    hum = _get_obs(client, variable="relative_humidity_2m")
+    assert (hum["unite"], hum["points"], hum["raison"]) == ("percent", [], NON_MESUREE)
+    assert _get_obs(client, variable="precipitation_1h")["points"] == [
+        {"t": "2026-11-18T00:30:00Z", "v": 0.4, "valide": True}
+    ]
+
+
+@pytest.mark.db
+def test_observations_mise_en_service(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    _observations(engine)
+
+    def service(jour: date | None) -> Any:
+        with engine.begin() as conn:
+            conn.execute(
+                update(stations).where(stations.c.code == "sta-test").values(commissioned_on=jour)
+            )
+        return _get_obs(client, variable="temperature_2m")
+
+    # En service le jour même à 00:00 UTC : la mesure de la veille à 23:00 est marquée.
+    jour = service(date(2026, 11, 18))
+    assert [p["valide"] for p in jour["points"]] == [False, True, False, False, True]
+    assert (jour["mise_en_service"], jour["raison"]) == ("2026-11-18", None)
+    # Fenêtre commencée avant la mise en service (#158) : marquée, même finie après.
+    pluie = _get_obs(client, variable="precipitation_1h")
+    assert pluie["points"] == [{"t": "2026-11-18T00:30:00Z", "v": 0.4, "valide": False}]
+    assert pluie["raison"] == SANS_OBSERVATION
+    # Pas encore en service (demain ou date absente) : tout est renvoyé, rien de valide.
+    for date_service in (date(2026, 11, 19), None):
+        attente = service(date_service)
+        assert len(attente["points"]) == 5
+        assert not any(p["valide"] for p in attente["points"])
+        assert attente["raison"] == PAS_EN_SERVICE
+
+
+@pytest.mark.db
+def test_observations_lieu_sans_station(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    with engine.begin() as conn:
+        conn.execute(update(stations).values(active=False))
+    r = _get_obs(client, variable="temperature_2m")
+    assert (r["station"], r["mise_en_service"], r["points"]) == (None, None, [])
+    assert r["raison"] == SANS_STATION
+
+
+@pytest.mark.db
+def test_observations_capteurs(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    _observations(engine)
+    with engine.begin() as conn:
+        lieu = conn.execute(
+            select(locations.c.id).where(locations.c.code == "sta-test")
+        ).scalar_one()
+        # Seconde station du lieu, triée avant, sans capteur : la station mesurée l'emporte.
+        conn.execute(insert(stations).values(code="aaa", location_id=lieu, brand="X", model="Y"))
+    assert _get_obs(client, variable="temperature_2m")["station"] == "sta-test"
+    # Capteur désactivé : l'historique reste affiché, sans « variable non mesurée ».
+    with engine.begin() as conn:
+        conn.execute(update(sensors).values(active=False))
+    r = _get_obs(client, variable="temperature_2m")
+    assert (r["station"], len(r["points"]), r["raison"]) == ("sta-test", 5, None)
+    hum = _get_obs(client, variable="relative_humidity_2m")
+    assert (hum["station"], hum["raison"]) == ("aaa", NON_MESUREE)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("params", "code"),
+    [
+        ({"lieu": "inconnu", "variable": "temperature_2m"}, 404),
+        ({"lieu": "sta-test", "variable": "inconnue"}, 404),
+        ({"lieu": "sta-test", "variable": "temperature_2m", "heures": 0}, 422),
+        ({"lieu": "sta-test", "variable": "temperature_2m", "heures": 241}, 422),
+        ({"variable": "temperature_2m"}, 422),
+    ],
+)
+def test_observations_erreurs(client: TestClient, params: dict[str, Any], code: int) -> None:
+    assert client.get("/api/observations", params=params).status_code == code

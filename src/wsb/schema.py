@@ -48,6 +48,7 @@ ZONE_TYPES = ("ville", "bassin", "region")
 ABRIS = ("ventile", "non_ventile", "aucun")
 DROITS = ("autorisee", "limitee", "interdite", "non_documente")
 SOURCES_HEURE_RUN = ("reponse", "meta_json", "parametre_requete", "aucune")
+RESEAUX_EXTERNES = ("eccc",)
 
 _SLUG = "[a-z0-9]+([-_][a-z0-9]+)*"
 # Source d'un payload brut : « fournisseur/modèle » ou « station:<id> ».
@@ -151,6 +152,40 @@ sensors = Table(
     CheckConstraint("accuracy > 0", name="accuracy"),
     CheckConstraint("height_m >= 0", name="height_m"),
     CheckConstraint(_in("shelter", ABRIS), name="shelter"),
+)
+
+# Plancher d'incertitude (#168, architecture §9.1) par station et variable, unité canonique.
+# Ajout seul (trigger) : une nouvelle valeur est une nouvelle version, valable à partir de
+# `valid_from` (UTC) jusqu'à la version suivante ; la première vaut aussi pour le passé.
+# `floor = sqrt(sensor_component² + representativeness²)`, vérifié par contrainte.
+SOURCES_CAPTEUR = ("constructeur", "defaut")
+uncertainty_floors = Table(
+    "uncertainty_floors",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("valid_from", DateTime(timezone=True), nullable=False),
+    Column("floor", Double, nullable=False),
+    Column("sensor_component", Double, nullable=False),
+    Column("sensor_source", Text, nullable=False),
+    Column("representativeness", Double, nullable=False),
+    Column("justification", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("station_id", "variable_id", "valid_from"),
+    CheckConstraint(
+        # PostgreSQL classe NaN au-dessus de +Infinity : `< 'Infinity'` refuse aussi NaN.
+        "sensor_component >= 0 AND representativeness >= 0 AND floor >= 0"
+        " AND sensor_component < 'Infinity'::float8 AND representativeness < 'Infinity'::float8"
+        " AND floor < 'Infinity'::float8",
+        name="components",
+    ),
+    CheckConstraint(
+        "abs(floor - sqrt(sensor_component ^ 2 + representativeness ^ 2)) <= 1e-9 * (1 + floor)",
+        name="floor",
+    ),
+    CheckConstraint(_in("sensor_source", SOURCES_CAPTEUR), name="sensor_source"),
+    CheckConstraint("justification <> ''", name="justification"),
 )
 
 providers = Table(
@@ -271,6 +306,53 @@ observations = Table(
     Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
     Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
     UniqueConstraint("station_id", "variable_id", "valid_time"),
+    Index(None, "valid_time"),
+)
+
+# Stations officielles voisines (#169) : vérité de contrôle pour la dérive du capteur (#170),
+# jamais une source de prévision ni une station du réseau local. Référentiel (seed).
+external_stations = Table(
+    "external_stations",
+    metadata,
+    _id(),
+    _code(),
+    Column("name", Text, nullable=False),
+    Column("network", Text, nullable=False),
+    # Identifiant de la station dans son réseau (ECCC : CLIMATE_IDENTIFIER).
+    Column("network_station_id", Text, nullable=False),
+    Column("lat", Double, nullable=False),
+    Column("lon", Double, nullable=False),
+    Column("elevation_m", Double, nullable=False),
+    _active(),
+    UniqueConstraint("network", "network_station_id"),
+    CheckConstraint(_in("network", RESEAUX_EXTERNES), name="network"),
+    CheckConstraint("lat BETWEEN -90 AND 90", name="lat"),
+    CheckConstraint("lon BETWEEN -180 AND 180", name="lon"),
+)
+
+station_neighbours = Table(
+    "station_neighbours",
+    metadata,
+    _id(),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("external_station_id", SmallInteger, ForeignKey("external_stations.id"), nullable=False),
+    Column("distance_km", Double, nullable=False),  # orthodromique, depuis la config
+    _active(),
+    UniqueConstraint("station_id", "external_station_id"),
+    CheckConstraint("distance_km > 0", name="distance_km"),
+)
+
+# Mêmes champs que `observations`, rattachés à une station externe. Ajout seul (0017).
+observations_external = Table(
+    "observations_external",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("external_station_id", SmallInteger, ForeignKey("external_stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    *_mesure(),
+    Column("qc_flags", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    Column("payload_id", BigInteger, ForeignKey("raw_payloads.id"), nullable=False),
+    UniqueConstraint("external_station_id", "variable_id", "valid_time"),
     Index(None, "valid_time"),
 )
 
@@ -480,6 +562,113 @@ metric_aggregates = Table(
     Index(None, "fenetre", "period_end"),  # dernière fenêtre calculée (Grafana)
 )
 
+# Journal des décisions (#200, architecture §12.4) : quelle source retenir par cellule
+# (variable, tranche d'échéance, fenêtre) sur une période. Contrairement aux autres tables
+# dérivées, ajout seul (trigger `ajout_seul()`, `wsb_app` limité à SELECT et INSERT) : un
+# recalcul ajoute une décision, ne réécrit jamais, pour comparer les décisions passées. La
+# décision courante d'une cellule est la plus récente (`decide_le`, puis `id`).
+# `candidats` : liste JSON d'un objet par source comparée (`wsb.pipeline.selections`).
+# Seules les fenêtres avec IC sont décidables (`jour` n'en a pas).
+FENETRES_DECISION = ("30j", "90j", "cumul")
+STATUTS_SELECTION = ("selected", "tied", "insufficient_data")
+
+selections = Table(
+    "selections",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("lead_bin", Text, nullable=False),
+    Column("fenetre", Text, nullable=False),
+    Column("period_start", DateTime(timezone=True), nullable=False),
+    Column("period_end", DateTime(timezone=True), nullable=False),
+    Column("status", Text, nullable=False),
+    # Source retenue et sa P(meilleur) : présentes si et seulement si `selected`.
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id")),
+    Column("p_meilleur", Double),
+    Column("candidats", JSONB, nullable=False),
+    Column("motif", Text, nullable=False),
+    Column("algorithm_version", Text, nullable=False),
+    Column("decide_le", DateTime(timezone=True), nullable=False),
+    Column("valide_jusqu_au", DateTime(timezone=True), nullable=False),
+    # Hystérésis (#201) : source retenue par la règle sur la période mais pas encore adoptée.
+    Column("challenger_id", SmallInteger, ForeignKey("provider_models.id")),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES_DECISION), name="fenetre"),
+    CheckConstraint(_dans("status", STATUTS_SELECTION), name="status"),
+    CheckConstraint("period_start < period_end", name="period"),
+    # Une décision ne s'appuie que sur des données passées, et expire après avoir été prise.
+    CheckConstraint("decide_le >= period_end AND valide_jusqu_au > decide_le", name="validite"),
+    CheckConstraint(
+        "(status = 'selected') = (provider_model_id IS NOT NULL)"
+        " AND (provider_model_id IS NULL) = (p_meilleur IS NULL)"
+        " AND (p_meilleur IS NULL OR p_meilleur BETWEEN 0 AND 1)",
+        name="retenue",
+    ),
+    # Liste JSON ; la source retenue en fait partie ; un ex æquo départage au moins deux
+    # sources. CASE : PostgreSQL ne garantit pas l'ordre d'évaluation d'un AND.
+    CheckConstraint(
+        "CASE WHEN jsonb_typeof(candidats) <> 'array' THEN false"
+        " WHEN status = 'selected' THEN candidats @> jsonb_build_array("
+        "jsonb_build_object('provider_model_id', provider_model_id))"
+        " WHEN status = 'tied' THEN jsonb_array_length(candidats) >= 2"
+        " ELSE true END",
+        name="candidats",
+    ),
+    CheckConstraint("motif <> ''", name="motif"),
+    CheckConstraint("algorithm_version <> ''", name="algorithm_version"),
+    # Hystérésis (#201) : source retenue par la règle mais pas encore adoptée.
+    CheckConstraint(
+        "challenger_id IS NULL OR (status = 'selected'"
+        " AND challenger_id <> provider_model_id"
+        " AND candidats @> jsonb_build_array("
+        "jsonb_build_object('provider_model_id', challenger_id)))",
+        name="challenger",
+    ),
+    # Dernière décision par cellule.
+    Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),
+    # Une seule décision par période et par algorithme (#236) : un rejeu concurrent échoue.
+    Index(
+        "ux_selections_periode",
+        "variable_id",
+        "lead_bin",
+        "fenetre",
+        "period_end",
+        "algorithm_version",
+        unique=True,
+    ),
+)
+
+# Complétude journalière (#180) : copie de `wsb.completude.bilan_journalier`, seul calcul,
+# écrite par le job `completude` et `wsb completude`. Table dérivée : les lignes d'un jour sont
+# remplacées à chaque recalcul (rattrapage WU `history/all`). `lieu` : NULL pour une station.
+COMPLETUDE_TYPES = ("station", "fournisseur")
+
+completude_journaliere = Table(
+    "completude_journaliere",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("jour", Date, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("lieu", Text),
+    Column("recus", Integer, nullable=False),
+    Column("attendus", Double, nullable=False),
+    Column("pourcentage", Double, nullable=False),
+    Column("calcule_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(_dans("type", COMPLETUDE_TYPES), name="type"),
+    CheckConstraint("(type = 'station') = (lieu IS NULL)", name="lieu"),
+    CheckConstraint("recus >= 0 AND attendus > 0", name="comptes"),
+    CheckConstraint("pourcentage >= 0 AND pourcentage <= 100", name="pourcentage"),
+    Index(
+        "ux_completude_journaliere_jour_source_lieu",
+        "jour",
+        "source",
+        "lieu",
+        unique=True,
+        postgresql_nulls_not_distinct=True,
+    ),
+)
+
 # Exécutions des jobs planifiés (#65), lues par le monitoring (#67). Une ligne par lancement :
 # `en_cours` jusqu'à la fin (une ligne restée `en_cours` signale un processus tué), `saute`
 # quand le verrou anti-chevauchement est déjà pris. `detail` : bilan court ou type d'erreur.
@@ -536,4 +725,47 @@ alerts = Table(
     Index(
         "ux_alerts_cle_ouverte", "cle", unique=True, postgresql_where=text("resolved_at IS NULL")
     ),
+)
+
+
+# Probabilité d'être la meilleure source (#198, §12.2) : recalculable depuis `pairs`, versionnée
+# par `algorithm_version`. Une ligne par source d'une cellule `(variable, lead_bin, fenêtre,
+# période)` ; `p_meilleur` = fraction des réplicats bootstrap par blocs où la source a le plus
+# petit MAE sur les instants communs à toutes les sources de la cellule. Aucun score composite
+# ni normalisé : la confiance publiée est cette probabilité, rien d'autre.
+FENETRES_FIABILITE = ("90j", "cumul")
+STATUTS_FIABILITE = ("ok", "insufficient_data", "source_unique")
+
+reliability_scores = Table(
+    "reliability_scores",
+    metadata,
+    Column("algorithm_version", Text, primary_key=True),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), primary_key=True),
+    Column("lead_bin", Text, primary_key=True),
+    Column("fenetre", Text, primary_key=True),
+    Column("period_end", DateTime(timezone=True), primary_key=True),
+    Column("provider_model_id", SmallInteger, ForeignKey("provider_models.id"), primary_key=True),
+    Column("period_start", DateTime(timezone=True), nullable=False),
+    Column("statut", Text, nullable=False),
+    Column("n", Integer, nullable=False),  # paires de la source sur les instants communs
+    Column("n_instants", Integer, nullable=False),  # valid_time communs à toutes les sources
+    Column("mae", Double),  # MAE de la source sur les instants communs ; NULL si n = 0
+    Column("p_meilleur", Double),
+    Column("bloc", Integer),  # longueur de bloc en créneaux de la grille ; NULL si non calculée
+    Column("replicats", Integer, nullable=False),
+    Column("graine", Integer, nullable=False),
+    CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
+    CheckConstraint(_dans("fenetre", FENETRES_FIABILITE), name="fenetre"),
+    CheckConstraint(_dans("statut", STATUTS_FIABILITE), name="statut"),
+    CheckConstraint("period_start <= period_end", name="period"),
+    CheckConstraint("n >= 0 AND n_instants >= 0 AND replicats > 0", name="effectifs"),
+    CheckConstraint("(mae IS NULL) = (n = 0) AND (mae IS NULL OR mae >= 0)", name="mae"),
+    # P(meilleur) présente si et seulement si `ok`, dans [0, 1].
+    CheckConstraint(
+        "((statut = 'ok') = (p_meilleur IS NOT NULL))"
+        " AND (p_meilleur IS NULL OR (p_meilleur >= 0 AND p_meilleur <= 1))",
+        name="p_meilleur",
+    ),
+    CheckConstraint("bloc IS NULL OR bloc > 0", name="bloc"),
+    Index(None, "fenetre", "period_end"),
 )

@@ -407,7 +407,9 @@ payload brut complet.
 ## 8.3 Données externes utiles
 
 - **Stations officielles voisines** (METAR aéroports, réseau SYNOP, Meteostat/NOAA ISD) :
-  indispensables pour détecter la dérive de *votre* capteur (§9).
+  indispensables pour détecter la dérive de *votre* capteur (§9). Mis en œuvre (#169) :
+  3 stations ECCC (climat horaire OGC, pas METAR), `config/voisines.yaml`, table
+  `observations_external`, job `voisines` ; fiche `docs/providers/eccc-climat-horaire.md`.
 - **Climatologie** (normales 1991–2020) : pour la baseline climatologique.
 - Réanalyse **ERA5** (accessible gratuitement via Open-Meteo Historical) : référence
   indépendante de contrôle.
@@ -441,9 +443,9 @@ inférieur à ce plancher.** Il affiche « indiscernable ».
 | Risque | Réponse architecturale |
 |---|---|
 | Précision du capteur | Table `sensors` avec précision constructeur ; propagée dans les IC |
-| Calibration / dérive | Comparaison glissante (30 j) avec 2–3 stations officielles voisines → détection de rupture (CUSUM/changepoint) → alerte `SENSOR_DRIFT` |
+| Calibration / dérive | Comparaison glissante (30 j) avec 2–3 stations officielles voisines → détection de rupture (CUSUM/changepoint) → alerte `SENSOR_DRIFT` (#170 : `qc.py`, CUSUM bilatéral, k = plancher / 2, h = max(5σ, plancher), flag excluant, seuils dans `docs/qc.md`) |
 | Emplacement / exposition | Classification OMM stockée ; biais diurne mesuré et documenté ; ne jamais « corriger » silencieusement |
-| Surchauffe par ensoleillement | Détection : biais chaud corrélé au rayonnement et au vent faible → flag `RADIATION_ERROR` sur les heures concernées |
+| Surchauffe par ensoleillement | Détection : biais chaud corrélé au rayonnement et au vent faible → flag `RADIATION_ERROR` sur les heures concernées (#171 : `qc.py`, seuils dans `docs/qc.md`, référence = médiane des modèles en attendant les voisines de #169, donc informatif : n'exclut pas des scores) |
 | Panne capteur | Détection de valeurs figées (ex. humidité constante 6 h), de trous, de valeurs hors plage |
 | Données aberrantes | Contrôles déterministes en escalier (plage → variation → cohérence interne T/Td/HR → cohérence spatiale) — **flag, jamais suppression** |
 | Représentativité | Reconnue explicitement ; comparaisons faites **entre fournisseurs sur la même référence** — le biais de représentativité est en grande partie commun et s'annule dans la comparaison relative |
@@ -588,7 +590,10 @@ C'est, d'expérience, la première cause de résultats faux dans ce type de proj
 - `metric_aggregates` — (zone, variable, provider, model, lead_bin, période, strate) → n, MAE,
   RMSE, ME, MAE_débiaisée, skill_score, IC_bas, IC_haut
 - `categorical_metrics` — idem pour la pluie : seuil, POD, FAR, CSI, ETS, Brier
-- `reliability_scores` — score composite + composantes + N + fenêtre temporelle
+- `reliability_scores` (#198, `0019`) — par (variable, lead_bin, fenêtre `90j`/`cumul`, fin de
+  période, source) : P(meilleur) bootstrap sur l'intersection des `valid_time`, MAE, N, bloc,
+  B, graine, statut (`ok`, `insufficient_data`, `source_unique`). **Aucun score composite ni
+  normalisé** (§12.2) ; pluie exclue (MAE inadapté)
 - `selections` (journal des décisions) — zone, variable, lead_bin, provider retenu, confiance,
   méthode, `algorithm_version`, décidé_le, valide_jusqu'au, motif, alternatives, `status`
 - `provider_incidents` — pannes, changements d'API, dépassements de quota

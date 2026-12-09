@@ -3,15 +3,17 @@
 - `variables.yaml` (#29) : variables canoniques ;
 - `providers.yaml` (#28) : fournisseurs, modèles et sources, via `wsb.registry` ;
 - `zones.yaml` : zones géographiques ;
-- `stations/<id>.yaml` (#23) : une station, son emplacement et ses capteurs.
+- `stations/<id>.yaml` (#23) : une station, son emplacement et ses capteurs ;
+- `planchers.yaml` (#168) : composantes du plancher d'incertitude par variable ;
+- `voisines.yaml` (#169) : stations officielles voisines des stations locales.
 
 Une station a un seul emplacement, qui porte son identifiant (location `code` = station `id`).
-Les fichiers zones et stations sont optionnels : leur absence donne un référentiel sans zone ni
-station.
+Les fichiers zones, stations et voisines sont optionnels : leur absence donne un référentiel
+sans zone, station ni voisine.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
@@ -134,12 +136,44 @@ class Station(_Strict):
         return v
 
 
+class PlancherVariable(_Strict):
+    """Composantes du plancher d'incertitude d'une variable, dans son unité canonique."""
+
+    capteur: Annotated[float, Field(ge=0, allow_inf_nan=False)]  # défaut sans précision connue
+    representativite: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    justification: Annotated[str, Field(min_length=1)]
+
+
+class _FichierPlanchers(_Strict):
+    version: Literal[1]
+    planchers: dict[Slug, PlancherVariable] = Field(default_factory=dict)
+
+
+class Voisine(_Strict):
+    """Station officielle d'un réseau externe, voisine d'une ou plusieurs stations locales."""
+
+    id: Slug
+    nom: str
+    reseau: Literal["eccc"]
+    identifiant: Annotated[str, Field(min_length=1)]  # ECCC : CLIMATE_IDENTIFIER
+    emplacement: Emplacement
+    # Clé = code de station locale ; valeur = distance orthodromique en km.
+    voisine_de: dict[Slug, Annotated[float, Field(gt=0, allow_inf_nan=False)]]
+
+
+class _FichierVoisines(_Strict):
+    version: Literal[1]
+    voisines: list[Voisine] = Field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class Referentiel:
     variables: list[VariableCanonique]
     registre: Registre
     zones: dict[str, Zone]
     stations: list[Station]
+    planchers: dict[str, PlancherVariable] = field(default_factory=dict)
+    voisines: list[Voisine] = field(default_factory=list)
 
 
 def _valider[M: BaseModel](path: Path, model: type[M]) -> M:
@@ -176,6 +210,38 @@ def load_referentiel(config_dir: Path = CONFIG_DIR) -> Referentiel:
             raise ValueError(f"{path} : capteurs de variables inconnues {inconnues}")
         stations.append(st)
 
+    planchers: dict[str, PlancherVariable] = {}
+    planchers_path = config_dir / "planchers.yaml"
+    if planchers_path.exists():
+        fp = _valider(planchers_path, _FichierPlanchers)
+        inconnues = sorted(set(fp.planchers) - set(codes))
+        if inconnues:
+            raise ValueError(f"{planchers_path} : variables inconnues {inconnues}")
+        planchers = dict(fp.planchers)
+
+    voisines: list[Voisine] = []
+    voisines_path = config_dir / "voisines.yaml"
+    if voisines_path.exists():
+        voisines = list(_valider(voisines_path, _FichierVoisines).voisines)
+        ids = [v.id for v in voisines]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"{voisines_path} : id de voisine en double")
+        reseaux = [(v.reseau, v.identifiant) for v in voisines]
+        if len(set(reseaux)) != len(reseaux):
+            raise ValueError(f"{voisines_path} : identifiant de réseau en double")
+        codes_stations = {s.id for s in stations}
+        for v in voisines:
+            inconnues = sorted(set(v.voisine_de) - codes_stations)
+            if inconnues:
+                raise ValueError(
+                    f"{voisines_path} : {v.id} voisine de stations inconnues {inconnues}"
+                )
+
     return Referentiel(
-        variables=list(fv.variables), registre=registre, zones=zones, stations=stations
+        variables=list(fv.variables),
+        registre=registre,
+        zones=zones,
+        stations=stations,
+        planchers=planchers,
+        voisines=voisines,
     )

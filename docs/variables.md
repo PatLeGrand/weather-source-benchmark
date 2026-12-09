@@ -8,7 +8,7 @@ Détail complet : [`config/variables.yaml`](../config/variables.yaml).
 est ramené à cette convention avant toute comparaison. L'heure de la station est l'heure de
 **réception** par notre collecteur, pas l'horloge de la console.
 
-## Les 8 variables
+## Les 8 variables comparées
 | Code | Unité | Valeur station retenue pour l'heure H |
 |---|---|---|
 | `temperature_2m` · `relative_humidity_2m` · `dew_point_2m` · `pressure_msl` | °C · % · °C · hPa | mesure la plus proche de H (± 5 min, figée à H+5 min) |
@@ -16,6 +16,10 @@ est ramené à cette convention avant toute comparaison. L'heure de la station e
 | `wind_direction_10m` | ° | moyenne vectorielle des 10 dernières minutes |
 | `wind_gusts_10m` | m/s | maximum de l'heure écoulée |
 | `precipitation_1h` | mm | cumul de l'heure écoulée |
+
+S'y ajoute le rayonnement solaire `shortwave_radiation` (W/m², moyenne des 10 dernières
+minutes) : il sert seulement au contrôle de surchauffe de la température (`docs/qc.md`) et
+n'est comparé à aucun fournisseur.
 
 ## Trois pièges
 - **Pluie** : le cumul du jour de la console repart à zéro à minuit *local*. On additionne

@@ -1,0 +1,41 @@
+# Plancher d'incertitude par variable (#168, architecture §9.1), unité canonique.
+#
+# plancher = racine(capteur² + representativite²) : erreurs supposées indépendantes.
+# - capteur : précision par défaut, utilisée quand `capteurs.<variable>.precision` de la
+#   station est absente ; sinon la précision constructeur la remplace.
+# - representativite : écart attendu entre un point de mesure et la maille d'un modèle
+#   (exposition et représentativité confondues).
+# Sous ce plancher, un écart de MAE entre deux sources est « indiscernable » (`tied`).
+# Composante capteur par défaut = précision constructeur la plus large du matériel prévu
+# (architecture §8, VEVOR) sur la plage utile au Québec ; à affiner avec les métadonnées (#23).
+# Précipitations absentes : elles se jugent par scores catégoriels, pas par MAE.
+version: 1
+planchers:
+  temperature_2m:
+    capteur: 1.5
+    representativite: 0.5
+    justification: "Constructeur ±1,5 °C entre −20 et 10 °C ; écart point-maille 0,5 °C (§9.1)."
+  dew_point_2m:
+    capteur: 2.0
+    representativite: 0.5
+    justification: "Dérivé de T et HR, cumule leurs erreurs ; même représentativité que T."
+  relative_humidity_2m:
+    capteur: 8.0
+    representativite: 3.0
+    justification: "Constructeur ±8 % hors 40–80 % ; variabilité locale de quelques %."
+  pressure_msl:
+    capteur: 5.0
+    representativite: 0.3
+    justification: "Constructeur ±5 hPa ; réduction au niveau de la mer comprise."
+  wind_speed_10m:
+    capteur: 1.0
+    representativite: 1.5
+    justification: "Constructeur ±0,5 m/s ou ±10 %, porté à 1 m/s (mât sous 10 m) ; représentativité 1–2 m/s (§9.1)."
+  wind_gusts_10m:
+    capteur: 1.0
+    representativite: 2.0
+    justification: "Rafale très locale et dépendante de l'échantillonnage ; plus large que le vent moyen."
+  wind_direction_10m:
+    capteur: 10.0
+    representativite: 20.0
+    justification: "Girouette amateur ±10° ; obstacles et relief local dévient le vent de ~20°."

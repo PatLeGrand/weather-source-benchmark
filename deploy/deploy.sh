@@ -18,7 +18,7 @@ APP=/opt/wsb/app
 FRONT=/opt/wsb/front
 JOBS_ENV=/etc/wsb/jobs.env               # compte des jobs et de l'API
 DEMO_PASSWORD=/etc/wsb/demo-password
-TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-alertes.timer wsb-station-wu.timer)
+TIMERS=(wsb-collecte.timer wsb-normalisation.timer wsb-quotidien.timer wsb-completude.timer wsb-alertes.timer wsb-station-wu.timer wsb-voisines.timer wsb-selections.timer)
 
 usage() { sed -n '5p' "$0" | sed 's/^# *//' >&2; exit 2; }
 log() { printf '==> %s\n' "$*"; }
@@ -92,6 +92,9 @@ echo "$COMMIT" > /opt/wsb/commit-deploye
 
 log "migrations (compte propriétaire, URL jamais affichée)"
 WSB_APP="$APP" "$APP/deploy/proprietaire.sh" alembic upgrade head
+
+log "référentiel (idempotent)"
+WSB_APP="$APP" "$APP/deploy/proprietaire.sh" wsb seed
 
 if [ -n "$FRONT_ARCHIVE" ]; then
   log "front statique"

@@ -1,0 +1,13 @@
+# Décisions de sélection hebdomadaires (#202), le lundi à 05:30 UTC : après le job quotidien
+# de 04:20 qui calcule la P(meilleur) 90 j et cumul finissant la veille. Rattrapé au démarrage.
+[Unit]
+Description=wsb : decisions de selection hebdomadaires
+
+[Timer]
+OnCalendar=Mon *-*-* 05:30:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=wsb-job@selections.service
+
+[Install]
+WantedBy=timers.target

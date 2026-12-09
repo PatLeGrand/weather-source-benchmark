@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection
+from sqlalchemy import Connection, select
 from test_pipeline_metriques import _inserer_obs, _inserer_prev, _inserer_run, ids_metriques
 from typer.testing import CliRunner
 
@@ -17,6 +17,7 @@ from wsb.pipeline.rapport import (
     formater,
     intersection,
     parser_duree,
+    plancher_applicable,
     resoudre_variable,
     stations_sans_mise_en_service,
 )
@@ -126,3 +127,73 @@ def test_stations_sans_mise_en_service(conn: Connection, ids_metriques: dict[str
     conn.execute(stations.update().values(commissioned_on=None))
     codes = conn.execute(stations.select().where(stations.c.active)).all()
     assert stations_sans_mise_en_service(conn) == sorted(r.code for r in codes)
+
+
+def _version(
+    conn: Connection, ids: dict[str, Any], variable: str, debut: datetime, f: float
+) -> None:
+    from wsb.schema import uncertainty_floors
+
+    conn.execute(
+        uncertainty_floors.insert().values(
+            station_id=ids["station"],
+            variable_id=ids["variables"][variable],
+            valid_from=debut,
+            floor=f,
+            sensor_component=f,
+            sensor_source="defaut",
+            representativeness=0.0,
+            justification="test",
+        )
+    )
+
+
+@pytest.mark.db
+def test_plancher_applicable_par_periode(conn: Connection, ids_metriques: dict[str, Any]) -> None:
+    ids, lieu = ids_metriques, {ids_metriques["location"]}
+    temp = ids["variables"]["temperature_2m"]
+    j = timedelta(days=1)
+    assert plancher_applicable(conn, temp, lieu, T, T + j) is None  # aucune version
+    # Trois versions : 0,5 dès T, 1,0 dès T+10 j, 0,8 dès T+20 j.
+    _version(conn, ids, "temperature_2m", T, 0.5)
+    _version(conn, ids, "temperature_2m", T + 10 * j, 1.0)
+    _version(conn, ids, "temperature_2m", T + 20 * j, 0.8)
+    # Dans une seule version.
+    assert plancher_applicable(conn, temp, lieu, T + 2 * j, T + 9 * j) == 0.5
+    assert plancher_applicable(conn, temp, lieu, T + 11 * j, T + 19 * j) == 1.0
+    assert plancher_applicable(conn, temp, lieu, T + 21 * j, T + 30 * j) == 0.8
+    # Avant la première : la première vaut aussi pour le passé.
+    assert plancher_applicable(conn, temp, lieu, T - 30 * j, T - 20 * j) == 0.5
+    # À cheval : la plus grande, par prudence.
+    assert plancher_applicable(conn, temp, lieu, T + 15 * j, T + 25 * j) == 1.0
+    # Bornes (incluses, comme les paires `valid_time <= fin`) : une version qui commence à
+    # `fin` compte ; celle qui finit à `debut` ne compte plus.
+    assert plancher_applicable(conn, temp, lieu, T + 2 * j, T + 10 * j) == 1.0
+    assert plancher_applicable(conn, temp, lieu, T + 20 * j, T + 25 * j) == 0.8
+    # Autre variable, autre lieu, aucun lieu : rien.
+    assert plancher_applicable(conn, ids["variables"]["wind_speed_10m"], lieu, T, T + j) is None
+    assert plancher_applicable(conn, temp, {-1}, T, T + j) is None
+    assert plancher_applicable(conn, temp, set(), T, T + j) is None
+    with pytest.raises(ValueError, match="fuseau"):
+        plancher_applicable(conn, temp, lieu, T.replace(tzinfo=None), T + j)
+
+    # Seconde station, à un autre lieu, dont la seule version (2,0) date de T+15 j.
+    from wsb.schema import locations, stations
+
+    loc = conn.execute(select(locations).where(locations.c.id == ids["location"])).one()
+    lieu2 = conn.execute(
+        locations.insert()
+        .values(code="sta-test-2", name="Seconde", lat=loc.lat, lon=loc.lon, zone_id=loc.zone_id)
+        .returning(locations.c.id)
+    ).scalar_one()
+    sta2 = conn.execute(
+        stations.insert()
+        .values(code="sta-test-2", location_id=lieu2, brand="X", model="Y")
+        .returning(stations.c.id)
+    ).scalar_one()
+    _version(conn, {**ids, "station": sta2}, "temperature_2m", T + 15 * j, 2.0)
+    # Bornes indépendantes par station : la première station n'est pas coupée par la seconde.
+    assert plancher_applicable(conn, temp, lieu, T + 11 * j, T + 19 * j) == 1.0
+    # Première version de la seconde station étendue au passé ; maximum sur les deux.
+    assert plancher_applicable(conn, temp, {lieu2}, T + 2 * j, T + 9 * j) == 2.0
+    assert plancher_applicable(conn, temp, lieu | {lieu2}, T + 2 * j, T + 9 * j) == 2.0

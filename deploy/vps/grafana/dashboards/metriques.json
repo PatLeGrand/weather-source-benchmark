@@ -1,0 +1,412 @@
+{
+  "id": null,
+  "uid": "wsb-metriques",
+  "title": "Métriques — MAE, RMSE, biais avec IC 95 %",
+  "description": "Scores par source, tranche d'horizon et strate, tels que fournis par la vue grafana.metriques (aucun calcul dans Grafana). Tableau descriptif : il ne classe pas les sources.",
+  "tags": [
+    "wsb"
+  ],
+  "timezone": "utc",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "graphTooltip": 0,
+  "links": [],
+  "liveNow": false,
+  "fiscalYearStartMonth": 0,
+  "weekStart": "",
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wsb-postgres"
+        },
+        "definition": "SELECT DISTINCT variable FROM grafana.metriques ORDER BY 1",
+        "description": "Précipitations absentes : MAE/RMSE y sont trompeurs, voir les scores catégoriels (wsb precip).",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Variable",
+        "multi": false,
+        "name": "variable",
+        "options": [],
+        "query": "SELECT DISTINCT variable FROM grafana.metriques ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "30j",
+          "value": "30j"
+        },
+        "description": "Fenêtre glissante finissant à la date choisie. Les agrégats journaliers (sans IC) ne sont pas affichés.",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Fenêtre",
+        "multi": false,
+        "name": "fenetre",
+        "options": [
+          {
+            "selected": true,
+            "text": "30j",
+            "value": "30j"
+          },
+          {
+            "selected": false,
+            "text": "90j",
+            "value": "90j"
+          },
+          {
+            "selected": false,
+            "text": "cumul",
+            "value": "cumul"
+          }
+        ],
+        "query": "30j,90j,cumul",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wsb-postgres"
+        },
+        "definition": "SELECT DISTINCT to_char(period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM grafana.metriques WHERE fenetre = ${fenetre:sqlstring} ORDER BY 1 DESC",
+        "description": "Dernier jour UTC de la fenêtre. Par défaut le calcul le plus récent.",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Fin de période (UTC)",
+        "multi": false,
+        "name": "fin",
+        "options": [],
+        "query": "SELECT DISTINCT to_char(period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM grafana.metriques WHERE fenetre = ${fenetre:sqlstring} ORDER BY 1 DESC",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 2,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "toutes",
+          "value": "toutes"
+        },
+        "description": "heure : tranche de 3 h UTC de validité ; saison : saison météorologique ; precipitation et vent : régime observé à la station. Conditionner sur l'observé décrit où une source se trompe, ce n'est pas un critère de sélection.",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Stratification",
+        "multi": false,
+        "name": "strate_type",
+        "options": [
+          {
+            "selected": true,
+            "text": "toutes",
+            "value": "toutes"
+          },
+          {
+            "selected": false,
+            "text": "heure",
+            "value": "heure"
+          },
+          {
+            "selected": false,
+            "text": "saison",
+            "value": "saison"
+          },
+          {
+            "selected": false,
+            "text": "precipitation",
+            "value": "precipitation"
+          },
+          {
+            "selected": false,
+            "text": "vent",
+            "value": "vent"
+          }
+        ],
+        "query": "toutes,heure,saison,precipitation,vent",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wsb-postgres"
+        },
+        "definition": "SELECT DISTINCT strate FROM grafana.metriques WHERE strate_type = ${strate_type:sqlstring} ORDER BY 1",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Strate",
+        "multi": true,
+        "name": "strate",
+        "options": [],
+        "query": "SELECT DISTINCT strate FROM grafana.metriques WHERE strate_type = ${strate_type:sqlstring} ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "Tranche d'horizon [bas, haut[ en heures ; 72+ = 72 h et plus.",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Horizon (h)",
+        "multi": true,
+        "name": "horizon",
+        "options": [
+          {
+            "selected": false,
+            "text": "0-6",
+            "value": "0-6"
+          },
+          {
+            "selected": false,
+            "text": "6-24",
+            "value": "6-24"
+          },
+          {
+            "selected": false,
+            "text": "24-48",
+            "value": "24-48"
+          },
+          {
+            "selected": false,
+            "text": "48-72",
+            "value": "48-72"
+          },
+          {
+            "selected": false,
+            "text": "72+",
+            "value": "72+"
+          }
+        ],
+        "query": "0-6,6-24,24-48,48-72,72+",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wsb-postgres"
+        },
+        "definition": "SELECT DISTINCT source FROM grafana.metriques ORDER BY 1",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Sources de prévision",
+        "multi": true,
+        "name": "source",
+        "options": [],
+        "query": "SELECT DISTINCT source FROM grafana.metriques ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Lecture",
+      "gridPos": {
+        "h": 5,
+        "w": 16,
+        "x": 0,
+        "y": 0
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Tableau descriptif, pas un classement.** Les sources sont listées par ordre alphabétique, sans rang. Chaque score porte sur les paires de sa propre source (pas sur des instants communs) : **ce tableau ne permet jamais de départager deux sources**, que leurs IC 95 % se chevauchent ou non. Seuls la différence appariée sur des instants communs et le test de Diebold-Mariano le permettent : voir `wsb report`.\n\n**insufficient_data** : effectif ou nombre de blocs sous le minimum du bootstrap ; aucun score n'est affiché. Biais (ME) = prévision − observation. Paires avant la mise en service de la station exclues."
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Stations de référence",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wsb-postgres"
+      },
+      "description": "Source des observations auxquelles les prévisions sont comparées.",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wsb-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT DISTINCT source AS \"station\" FROM grafana.observations ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "${variable} — fenêtre ${fenetre} au ${fin} (UTC), stratification ${strate_type}",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wsb-postgres"
+      },
+      "description": "Valeurs et IC 95 % (bootstrap circulaire par blocs) lus tels quels dans grafana.metriques. Ordre : horizon, strate, puis source par ordre alphabétique. Un tri par colonne ne constitue pas un classement : voir le panneau Lecture.",
+      "gridPos": {
+        "h": 20,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(MAE|RMSE|biais)/"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": "insufficient_data"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "paires (N)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "statut"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": {
+                        "text": "ok (IC 95 %)",
+                        "index": 0
+                      },
+                      "insufficient_data": {
+                        "text": "insufficient_data",
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wsb-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT lead_bin AS \"horizon (h)\", strate, source, n AS \"paires (N)\", statut, mae AS \"MAE\", mae_ci_low AS \"MAE IC 95 % bas\", mae_ci_high AS \"MAE IC 95 % haut\", rmse AS \"RMSE\", rmse_ci_low AS \"RMSE IC 95 % bas\", rmse_ci_high AS \"RMSE IC 95 % haut\", me AS \"biais (ME)\", me_ci_low AS \"biais IC 95 % bas\", me_ci_high AS \"biais IC 95 % haut\", unit AS \"unité\", to_char(period_start AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ' → ' || to_char(period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS \"période (UTC)\" FROM grafana.metriques WHERE variable = ${variable:sqlstring} AND fenetre = ${fenetre:sqlstring} AND to_char(period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD') = ${fin:sqlstring} AND strate_type = ${strate_type:sqlstring} AND strate = ANY(ARRAY[${strate:sqlstring}]::text[]) AND lead_bin = ANY(ARRAY[${horizon:sqlstring}]::text[]) AND source = ANY(ARRAY[${source:sqlstring}]::text[]) ORDER BY array_position(ARRAY['0-6', '6-24', '24-48', '48-72', '72+'], lead_bin), strate, source",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

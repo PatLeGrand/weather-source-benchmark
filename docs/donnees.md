@@ -98,12 +98,59 @@ cellule, et la différence **appariée** entre deux sources sur leurs `valid_tim
 - Moins de 200 paires ou de 3 blocs : `insufficient_data`, aucun IC.
 - Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
 
-`wsb report` affiche ces IC (`--replicats`, `--graine`, `--plancher` ; `--replicats 0` = sans IC).
-Le plancher n'est pas encore en base : il est passé à la main. Les IC par cellule et par strate
+`wsb report` affiche ces IC (`--replicats`, `--graine` ; `--replicats 0` = sans IC). Il lit le
+plancher en base ; `--plancher` le remplace. Les IC par cellule et par strate
 sont stockés dans `metric_aggregates` (#143) ; les différences entre sources ne le sont pas.
 Chaque paire est aussi testée par **Diebold–Mariano** (#142) : variance HAC de Newey–West,
 troncature = max(échéance haute de la tranche, 24 h, règle de Newey–West, bande d'Andrews),
 correction de Harvey–Leybourne–Newbold, loi de Student. Les p-valeurs sont ajustées par
 **Benjamini–Hochberg** sur les paires de chaque tranche. Verdict : un gagnant seulement si l'IC
 du ΔMAE exclut 0 **et** la p ajustée (perte absolue) est sous 5 % ; sinon `tied`.
+
+## P(meilleur) (#198)
+`reliability_scores` (migration `0019`, dérivée, `p-meilleur-1`) : par variable, tranche
+d'échéance et fenêtre (`90j`, `cumul`, finissant à J-1, calculées par le job quotidien), une
+ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
+- Toutes les sources sur les mêmes `(lieu, valid_time)` (intersection) et, à chaque réplicat
+  du bootstrap par blocs, les mêmes poids. `p_meilleur` = part des réplicats où la source a le
+  plus petit MAE ; ex æquo partagés, somme 1 par cellule.
+- Sous 200 paires communes : `insufficient_data` ; une seule source : `source_unique`.
+- Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
+  probabilité.
+
+## API scores et décisions (#203)
+Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,
+`cumul`), dernière période de `metric_aggregates` (strate `toutes`, plus récente fin puis plus
+récent début : deux périodes ne sont jamais mêlées ; une source calculée sur un autre début
+en est absente) et, par source, MAE, RMSE
+et biais avec IC 95 %, N et P(meilleur) (`reliability_scores`). Sans IC : IC `null`, pas de
+P(meilleur), `classee: false`. `GET /api/selections` : dernière décision par cellule, dont
+`insufficient_data`, avec `expiree` si `valide_jusqu_au` est passé. Filtres : `variable`,
+`lead_bin`, `fenetre` ; `paires` compte les paires de la variable et de la tranche filtrées.
+Contrat détaillé : docstring de `src/wsb/api/lecture.py`.
+
+## Plancher d'incertitude (#168)
+`uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,
+`racine(capteur² + représentativité²)` dans l'unité canonique. Valeurs par défaut et
+justifications dans `config/planchers.yaml` ; la précision constructeur de la station
+(`capteurs.<variable>.precision`) remplace la composante capteur. `wsb seed` ajoute une version
+datée (`valid_from`, UTC) quand une valeur change, sans jamais modifier l'ancienne. Sur une
+période qui couvre plusieurs versions, le rapport prend la plus grande ; la première vaut aussi
+pour le passé. Pas de plancher pour la pluie (scores catégoriels).
+
+## Journal des décisions (#200)
+`selections` (migration `0018`, ajout seul) : une décision par cellule (variable, tranche
+d'échéance, fenêtre `30j`/`90j`/`cumul`) et période. `status` : `selected` (source retenue et
+sa P(meilleur)), `tied` (au moins deux sources indiscernables) ou `insufficient_data` ; aucune
+source retenue dans les deux derniers cas. `candidats` (JSON) garde, par source, N, MAE, IC du
+MAE et P(meilleur) ; plus `motif`, `algorithm_version`, `decide_le` et `valide_jusqu_au` (UTC).
+Contrairement aux autres tables dérivées, rien n'est réécrit : un recalcul (autre période ou
+autre version de l'algorithme) ajoute une décision,
+la plus récente fait foi, les anciennes restent comparables. Une seule décision par cellule,
+période et version d'algorithme (index unique `ux_selections_periode`, migration `0021`) : un
+job rejoué ne double pas le journal. Écriture et lecture : `wsb.pipeline.selections`
+(`journaliser`, `dernieres_decisions`). Calcul : job `selections` (`wsb.pipeline.selection_hebdo`).
+S'il passe avant le job quotidien, il décide sur la dernière P(meilleur) d'au plus 3 jours et
+signale les fenêtres absentes ; au-delà, il échoue. Une décision précédente expirée n'entre pas
+dans l'hystérésis.
 
