@@ -6,15 +6,33 @@ sur des fenêtres `]window_start, window_end]` UTC identiques entre prévision e
 Table de contingence par `(station, source, lead_bin, seuil)` sur l'intersection des
 `valid_time` des sources d'une même `(station, lead_bin)`. Un score dont le dénominateur est
 nul vaut `None` (non défini). Sans intervalle de confiance : aucune conclusion de classement.
+
+Scores probabilistes (#208), pour les sources qui annoncent une probabilité `p` de
+l'événement `cumul >= seuil` (le seuil est celui que la source donne à sa probabilité) :
+- **Brier** `BS = moyenne((p - o)²)`, `o ∈ {0, 1}` l'événement observé ;
+- **Brier skill score** `BSS = 1 - BS / (ō (1 - ō))` contre la climatologie de l'échantillon
+  (fréquence observée `ō` de la cellule, la même pour toutes les sources grâce à
+  l'intersection) ; non défini (`None`) si `ō ∈ {0, 1}` ;
+- **diagramme de fiabilité** : par classe de probabilité, effectif, probabilité moyenne
+  annoncée et fréquence observée ;
+- **IC 95 %** du Brier par bootstrap circulaire par blocs (`bootstrap.intervalles`) : le BS
+  est le carré moyen de `e = p - o`, son IC est le carré de l'IC du RMSE de `e`
+  (transformation croissante ; seule l'interpolation entre deux réplicats voisins diffère).
+  Sous `bootstrap.N_MIN` paires : `insufficient_data`, aucun IC.
+Une source sans probabilité au seuil d'une cellule est listée dans les exclusions, jamais
+comptée comme une probabilité nulle.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Protocol
 
 from sqlalchemy import Connection, select
 
 from wsb.pipeline import appariement
+from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.rapport import BANDEAU
 from wsb.schema import (
     LEAD_BINS,
@@ -148,7 +166,18 @@ def charger_lignes(conn: Connection, debut: datetime, fin: datetime) -> list[Lig
     ]
 
 
-def intersection(lignes: Sequence[Ligne]) -> list[Ligne]:
+class _Situee(Protocol):
+    @property
+    def station(self) -> str: ...
+    @property
+    def source(self) -> str: ...
+    @property
+    def lead_bin(self) -> str: ...
+    @property
+    def valid_time(self) -> datetime: ...
+
+
+def intersection[L: _Situee](lignes: Sequence[L]) -> list[L]:
     """Garde les `valid_time` couverts par toutes les sources de leur `(station, lead_bin)`."""
     sources: dict[tuple[str, str], set[str]] = {}
     couverture: dict[tuple[str, str, datetime], set[str]] = {}
@@ -218,3 +247,240 @@ def formater(cellules: Sequence[Cellule], debut: datetime, fin: datetime) -> str
     return "\n".join(
         [*tete, "", ligne(entetes), ligne(["-" * w for w in largeurs])] + [ligne(r) for r in corps]
     )
+
+
+# --- Scores probabilistes (#208) ---
+
+CLASSES_FIABILITE = 11  # classes centrées sur 0 ; 0,1 ; … ; 1 (probabilités annoncées par 10 %)
+MOTIF_SANS_PROBABILITE = "sans probabilité de précipitation"
+MOTIF_AUTRE_SEUIL = "probabilité fournie pour un autre seuil"
+MOTIF_SANS_INSTANT_COMMUN = "aucun valid_time commun avec les autres sources probabilistes"
+
+
+@dataclass(frozen=True)
+class LigneProba:
+    """Paire probabiliste : probabilité annoncée de `cumul >= seuil`, cumul observé (mm)."""
+
+    station: str
+    source: str
+    lead_bin: str
+    valid_time: datetime
+    seuil: float
+    probabilite: float
+    observation: float
+
+
+@dataclass(frozen=True)
+class ClasseFiabilite:
+    """Classe `k` : `p` dans `[(k - 0,5) / 10, (k + 0,5) / 10[`, bornes 0 et 1 incluses.
+
+    Classe vide : `n = 0`, probabilité moyenne et fréquence observée non définies (`None`).
+    """
+
+    centre: float
+    n: int
+    p_moyenne: float | None
+    frequence_observee: float | None
+
+
+@dataclass(frozen=True)
+class ScoreBrier:
+    """Brier, BSS, IC et fiabilité d'une cellule ; `ic_brier` seulement si `statut_ic = ok`.
+
+    Le BSS n'a pas d'IC : il décrit une source, il ne sert pas à classer les sources.
+    """
+
+    n: int
+    brier: float
+    frequence_observee: float  # ō, climatologie de l'échantillon
+    brier_climatologie: float  # ō (1 - ō)
+    bss: float | None  # None si ō vaut 0 ou 1 (référence parfaite)
+    statut_ic: bs.Statut
+    ic_brier: bs.Intervalle | None
+    bloc: int | None
+    replicats: int
+    graine: int
+    fiabilite: tuple[ClasseFiabilite, ...]
+
+
+@dataclass(frozen=True)
+class CelluleBrier:
+    station: str
+    source: str
+    lead_bin: str
+    seuil: float
+    score: ScoreBrier
+
+
+@dataclass(frozen=True)
+class Exclusion:
+    """Source écartée des scores probabilistes ; `seuil = None` : aucun seuil fourni."""
+
+    station: str
+    source: str
+    lead_bin: str
+    seuil: float | None
+    motif: str
+
+
+def _verifier_probabilite(p: float) -> None:
+    if not (math.isfinite(p) and 0.0 <= p <= 1.0):
+        raise ValueError(f"probabilité hors de [0, 1] : {p}")
+
+
+def classe_fiabilite(p: float) -> int:
+    """Indice de la classe de fiabilité de `p` (0 à `CLASSES_FIABILITE - 1`)."""
+    _verifier_probabilite(p)
+    return min(int(p * (CLASSES_FIABILITE - 1) + 0.5), CLASSES_FIABILITE - 1)
+
+
+def brier(probabilites: Sequence[float], evenements: Sequence[bool]) -> float:
+    """`BS = moyenne((p - o)²)` avec `o = 1` si l'événement est observé."""
+    if len(probabilites) != len(evenements):
+        raise ValueError("probabilités et événements doivent avoir la même longueur")
+    if not probabilites:
+        raise ValueError("au moins une paire est nécessaire")
+    for p in probabilites:
+        _verifier_probabilite(p)
+    carres = ((p - o) ** 2 for p, o in zip(probabilites, evenements, strict=True))
+    return math.fsum(carres) / len(probabilites)
+
+
+def diagramme_fiabilite(
+    probabilites: Sequence[float], evenements: Sequence[bool]
+) -> tuple[ClasseFiabilite, ...]:
+    """Effectif, probabilité moyenne et fréquence observée de chaque classe de probabilité."""
+    if len(probabilites) != len(evenements):
+        raise ValueError("probabilités et événements doivent avoir la même longueur")
+    sommes_p = [0.0] * CLASSES_FIABILITE
+    sommes_o = [0] * CLASSES_FIABILITE
+    effectifs = [0] * CLASSES_FIABILITE
+    for p, o in zip(probabilites, evenements, strict=True):
+        k = classe_fiabilite(p)
+        effectifs[k] += 1
+        sommes_p[k] += p
+        sommes_o[k] += int(o)
+    return tuple(
+        ClasseFiabilite(
+            k / (CLASSES_FIABILITE - 1),
+            n,
+            sommes_p[k] / n if n else None,
+            sommes_o[k] / n if n else None,
+        )
+        for k, n in enumerate(effectifs)
+    )
+
+
+def scorer(
+    valid_times: Sequence[datetime],
+    probabilites: Sequence[float],
+    evenements: Sequence[bool],
+    *,
+    replicats: int = bs.REPLICATS,
+    graine: int = bs.GRAINE,
+    n_min: int = bs.N_MIN,
+    plancher: timedelta = bs.PLANCHER_BLOC,
+) -> ScoreBrier:
+    """Brier, BSS contre la climatologie de l'échantillon, IC 95 % et diagramme de fiabilité."""
+    if len(valid_times) != len(probabilites):
+        raise ValueError("valid_time et probabilités doivent avoir la même longueur")
+    score = brier(probabilites, evenements)
+    n = len(probabilites)
+    o_barre = sum(evenements) / n
+    reference = o_barre * (1.0 - o_barre)
+    ic = bs.intervalles(
+        valid_times,
+        [p - o for p, o in zip(probabilites, evenements, strict=True)],
+        replicats=replicats,
+        graine=graine,
+        n_min=n_min,
+        plancher=plancher,
+    )
+    return ScoreBrier(
+        n=n,
+        brier=score,
+        frequence_observee=o_barre,
+        brier_climatologie=reference,
+        bss=None if reference == 0.0 else 1.0 - score / reference,
+        statut_ic=ic.statut,
+        ic_brier=None if ic.rmse is None else bs.Intervalle(ic.rmse.bas**2, ic.rmse.haut**2),
+        bloc=ic.bloc,
+        replicats=ic.replicats,
+        graine=ic.graine,
+        fiabilite=diagramme_fiabilite(probabilites, evenements),
+    )
+
+
+def sources_presentes(lignes: Iterable[Ligne]) -> set[tuple[str, str, str]]:
+    """`(station, lead_bin, source)` des paires de cumul, probabilité fournie ou non."""
+    return {(li.station, li.lead_bin, li.source) for li in lignes}
+
+
+def _cle_tri(station: str, lead_bin: str, source: str, seuil: float | None) -> tuple[object, ...]:
+    rang = LEAD_BINS.index(lead_bin) if lead_bin in LEAD_BINS else len(LEAD_BINS)
+    return (station, rang, lead_bin, source, -1.0 if seuil is None else seuil)
+
+
+def construire_brier(
+    lignes: Sequence[LigneProba],
+    sources: Iterable[tuple[str, str, str]] = (),
+    *,
+    replicats: int = bs.REPLICATS,
+    graine: int = bs.GRAINE,
+    n_min: int = bs.N_MIN,
+    plancher: timedelta = bs.PLANCHER_BLOC,
+) -> tuple[list[CelluleBrier], list[Exclusion]]:
+    """Scores de Brier par `(station, source, lead_bin, seuil)` et sources exclues.
+
+    `sources` : `(station, lead_bin, source)` présentes dans les paires de cumul (voir
+    `sources_presentes`) ; celles sans aucune probabilité sont exclues explicitement. Une
+    cellule existe pour chaque seuil auquel une source annonce une probabilité ; les autres
+    sources probabilistes de la même `(station, lead_bin)` sans probabilité à ce seuil sont
+    exclues. Comparaison sur l'intersection des `valid_time` des sources probabilistes d'un
+    même `(station, lead_bin, seuil)`.
+    """
+    for li in lignes:
+        _verifier_probabilite(li.probabilite)
+        if not math.isfinite(li.observation):
+            raise ValueError(f"observation non finie : {li.observation}")
+    seuils_fournis: dict[tuple[str, str, str], set[float]] = {}
+    par_seuil: dict[float, list[LigneProba]] = {}
+    for li in lignes:
+        seuils_fournis.setdefault((li.station, li.lead_bin, li.source), set()).add(li.seuil)
+        par_seuil.setdefault(li.seuil, []).append(li)
+    seuils_groupe: dict[tuple[str, str], set[float]] = {}
+    for (sta, lbin, _), fournis in seuils_fournis.items():
+        seuils_groupe.setdefault((sta, lbin), set()).update(fournis)
+
+    exclusions: list[Exclusion] = []
+    for sta, lbin, src in set(sources) | set(seuils_fournis):
+        fournis = seuils_fournis.get((sta, lbin, src), set())
+        if not fournis:
+            exclusions.append(Exclusion(sta, src, lbin, None, MOTIF_SANS_PROBABILITE))
+            continue
+        for s in seuils_groupe[(sta, lbin)] - fournis:
+            exclusions.append(Exclusion(sta, src, lbin, s, MOTIF_AUTRE_SEUIL))
+
+    cellules: list[CelluleBrier] = []
+    for s, lignes_s in par_seuil.items():
+        groupes: dict[tuple[str, str, str], list[LigneProba]] = {}
+        for li in intersection(lignes_s):
+            groupes.setdefault((li.station, li.lead_bin, li.source), []).append(li)
+        for sta, lbin, src in {(li.station, li.lead_bin, li.source) for li in lignes_s}:
+            g = groupes.get((sta, lbin, src))
+            if not g:
+                exclusions.append(Exclusion(sta, src, lbin, s, MOTIF_SANS_INSTANT_COMMUN))
+                continue
+            score = scorer(
+                [li.valid_time for li in g],
+                [li.probabilite for li in g],
+                [li.observation >= s for li in g],
+                replicats=replicats,
+                graine=graine,
+                n_min=n_min,
+                plancher=plancher,
+            )
+            cellules.append(CelluleBrier(sta, src, lbin, s, score))
+    cellules.sort(key=lambda c: _cle_tri(c.station, c.lead_bin, c.source, c.seuil))
+    exclusions.sort(key=lambda e: _cle_tri(e.station, e.lead_bin, e.source, e.seuil))
+    return cellules, exclusions
