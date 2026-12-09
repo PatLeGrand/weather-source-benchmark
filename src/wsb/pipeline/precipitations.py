@@ -27,9 +27,9 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, Select, select
 
 from wsb.pipeline import appariement
 from wsb.pipeline import bootstrap as bs
@@ -121,11 +121,15 @@ class Cellule:
     table: Contingence
 
 
-def charger_lignes(conn: Connection, debut: datetime, fin: datetime) -> list[Ligne]:
-    """Paires QC-valides de `precipitation_1h` avec `debut <= valid_time <= fin` (UTC)."""
+def requete_paires(debut: datetime, fin: datetime) -> Select[Any]:
+    """Requête des paires QC-valides de `precipitation_1h`, `debut <= valid_time <= fin` (UTC).
+
+    Colonnes : `station`, `provider`, `provider_model`, `lead_bin`, `valid_time`, `prevision`,
+    `observation` ; `forecast_runs` et `provider_models` sont joints (colonnes ajoutables).
+    """
     if debut.tzinfo is None or fin.tzinfo is None:
         raise ValueError("debut et fin doivent être horodatés avec fuseau (UTC)")
-    rows = conn.execute(
+    return (
         select(
             stations.c.code.label("station"),
             providers.c.code.label("provider"),
@@ -152,7 +156,12 @@ def charger_lignes(conn: Connection, debut: datetime, fin: datetime) -> list[Lig
             pairs.c.valid_time <= fin,
         )
         .order_by(pairs.c.valid_time, pairs.c.forecast_id, pairs.c.observation_id)
-    ).all()
+    )
+
+
+def charger_lignes(conn: Connection, debut: datetime, fin: datetime) -> list[Ligne]:
+    """Paires QC-valides de `precipitation_1h` avec `debut <= valid_time <= fin` (UTC)."""
+    rows = conn.execute(requete_paires(debut, fin)).all()
     return [
         Ligne(
             str(r.station),
