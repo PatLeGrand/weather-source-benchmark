@@ -49,13 +49,13 @@ Résolution spatiale : « 1 to 11 km resolution » (modèles globaux et haute r�
 - Gratuit : **100 000 appels/mois**, sans carte bancaire. Au-delà du quota, plus de données jusqu'au 1er du mois, minuit UTC.
 - **Il n'existe pas de plan « Pro ».** Les plans Starter et Pro+ ont chacun un essai de **7 jours**. L'inscription donne 7 jours de Business, puis le compte passe automatiquement au plan gratuit — https://www.weatherapi.com/signup.aspx
 
-## Licence et conditions — https://www.weatherapi.com/terms.aspx
-- **Bloquant à trancher avant collecte — stockage limité.** Le cache des prévisions est de « maximum 24 hours ». Garder plus longtemps ou « storing data beyond your subscription term constitutes a breach ». Notre archive brute immuable des prévisions **contredit les CGU** : il faut une décision avant de collecter (demander une autorisation écrite au fournisseur, ou ne garder que les erreurs calculées ?).
+## Licence et conditions — https://www.weatherapi.com/terms
+- **Stockage limité — gardé pour les tests.** Le cache des prévisions est de « maximum 24 hours ». Garder plus longtemps ou « storing data beyond your subscription term constitutes a breach ». Notre archive brute immuable des prévisions **contredit les CGU** : gardé pour les tests (décision de l'équipe) ; module isolé, retirable ; à trancher et signaler avant toute publication des résultats.
 - **Attribution obligatoire en plan gratuit** : « for all uses of the data, you will credit WeatherAPI.com by name or brand logo ». La page des docs dit seulement « would appreciate » — https://www.weatherapi.com/docs/attribution/. Les CGU font foi.
 - **Redistribution** : la revente est interdite. Les copies sont permises pour usage personnel ou commercial, y compris dans des applications en ligne. Le fournisseur revendique la propriété des « derivative works ». Publier les données brutes archivées : non autorisé explicitement.
 
 ## Pièges pour l'adaptateur
-- **Collecte bloquée** tant que la clause des CGU sur le cache de 24 h n'est pas tranchée (voir Licence).
+- **Gardé pour les tests** : la clause des CGU sur le cache de 24 h n'est pas tranchée (voir Licence) ; module isolé, retirable, à trancher avant toute publication.
 - `time` est en heure locale sans fuseau : n'utiliser que `time_epoch` (voir Temps).
 - `wind_kph` est décrit comme une vitesse « maximum » : ne pas le comparer à la moyenne 10 min avant d'avoir tranché (voir Variables MVP).
 - `precip_mm` et `gust_kph` n'ont pas de fenêtre documentée : `semantique: inconnue`, `statut: a_confirmer`, donc non comparés (voir Sémantique de `precip_mm`).

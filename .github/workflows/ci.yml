@@ -94,7 +94,7 @@ jobs:
         run: uv run alembic upgrade head
 
       - name: Tests (pytest)
-        run: uv run pytest
+        run: uv run pytest --durations=15
 
   frontend:
     name: Frontend

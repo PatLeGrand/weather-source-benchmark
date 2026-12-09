@@ -31,8 +31,10 @@ supprimée. Sur le VPS, seul le dernier dump est gardé, dans `/var/backups/wsb`
 
 ## Sauvegarde manquante
 `wsb-backup` horodate chaque réussite dans `/var/lib/wsb-backup/last-success`. À 06:00 UTC,
-`wsb-backup-check` échoue si elle date de plus de 26 h : il écrit `SAUVEGARDE MANQUANTE` dans le
-journal, et `systemctl --failed` le montre. Vérifier à la main : `sudo wsb-backup-check`.
+`wsb-backup-check` échoue (code 1) si la dernière sauvegarde date de plus de 26 h
+(`SAUVEGARDE MANQUANTE`), ou si `/var/lib/wsb-backup/last-restore-test` est absent ou date de plus
+de 35 j (`TEST DE RESTAURATION MANQUANT` — lancer un premier `sudo wsb-restore-test` après
+installation). `systemctl --failed` le montre. Vérifier à la main : `sudo wsb-backup-check`.
 Ce signal sera repris par les alertes (#67).
 
 ## Restauration
@@ -50,10 +52,13 @@ Ce signal sera repris par les alertes (#67).
   depuis le Pi ([vps.md](vps.md)).
 
 - **Test automatique (#213)** : `wsb-restore-test.timer` lance ce test le 1er de chaque mois à
-  05:00 UTC. Il écrit `/var/lib/wsb-backup/last-restore-test` (ligne `RÉSULTAT`) s'il réussit ;
-  sinon alerte Discord. Il échoue si la révision Alembic diffère, si une table manque, ou si une
-  table principale s'écarte de plus de 5 % de la base vivante (`raw_payloads` et `selections`
-  ne doivent jamais avoir plus de lignes que la production).
+  05:00 UTC. Au démarrage, le script nettoie d'éventuels conteneurs `wsb-restore-test-*` et
+  dossiers `wsb-restore.*` laissés par un arrêt brutal précédent. Il écrit
+  `/var/lib/wsb-backup/last-restore-test` (ligne `RÉSULTAT`) s'il réussit ; sinon alerte Discord.
+  Il échoue si l'instantané a plus de 30 h, si la révision Alembic diffère, si une table manque,
+  si une table principale s'écarte de plus de 5 % de la base vivante (`raw_payloads` et
+  `selections` ne doivent jamais avoir plus de lignes que la production), ou si le nombre de
+  fichiers bruts restaurés dépasse l'archive vivante ou tombe sous 95 % de celle-ci.
 
 ## Journal des tests de restauration
 Coller la ligne `RÉSULTAT`. Les écarts de lignes viennent de l'ingestion écrite depuis l'instantané.

@@ -144,6 +144,16 @@ def test_registre_reel_conditions_utilisation_renseignees(reel: Registre) -> Non
     assert incomplets == []
 
 
+def test_registre_reel_consulte_le_pas_dans_le_futur(reel: Registre) -> None:
+    aujourdhui_utc = datetime.now(UTC).date()
+    futurs = [
+        (nom, f.licence.consulte_le)
+        for nom, f in reel.fournisseurs.items()
+        if f.licence.consulte_le is not None and f.licence.consulte_le > aujourdhui_utc
+    ]
+    assert futurs == []
+
+
 # --- Fichier réel ---
 
 

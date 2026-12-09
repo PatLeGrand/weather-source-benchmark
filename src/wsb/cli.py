@@ -618,10 +618,20 @@ def restauration_verifier(
     revision_restauree: Annotated[str, typer.Option(help="Révision Alembic restaurée.")],
     revision_vivante: Annotated[str, typer.Option(help="Révision Alembic vivante.")],
     tolerance: Annotated[float, typer.Option(min=0.0, help="Écart relatif toléré.")] = 0.05,
+    fichiers_restaures: Annotated[
+        int | None, typer.Option(min=0, help="Nombre de fichiers bruts restaurés.")
+    ] = None,
+    fichiers_vivants: Annotated[
+        int | None, typer.Option(min=0, help="Nombre de fichiers bruts vivants.")
+    ] = None,
 ) -> None:
     """Compare la base restaurée à la base vivante (#213) ; sortie 1 s'il y a un écart."""
-    from wsb.restauration import lire_comptes, verifier
+    from wsb.restauration import lire_comptes, verifier, verifier_fichiers_bruts
 
+    if (fichiers_restaures is None) != (fichiers_vivants is None):
+        raise typer.BadParameter(
+            "--fichiers-restaures et --fichiers-vivants doivent être fournis ensemble"
+        )
     try:
         ecarts = verifier(
             lire_comptes(restaurees.read_text(encoding="utf-8")),
@@ -630,6 +640,8 @@ def restauration_verifier(
             revision_vivante,
             tolerance,
         )
+        if fichiers_restaures is not None and fichiers_vivants is not None:
+            ecarts.extend(verifier_fichiers_bruts(fichiers_restaures, fichiers_vivants, tolerance))
     except (OSError, ValueError) as erreur:
         typer.echo(f"lecture impossible : {erreur}", err=True)
         raise typer.Exit(1) from None
@@ -638,6 +650,28 @@ def restauration_verifier(
             typer.echo(f"ECART {ecart}", err=True)
         raise typer.Exit(1)
     typer.echo("OK base restaurée conforme à la base vivante")
+
+
+@app.command("restauration-instantane")
+def restauration_instantane(
+    fichier: Annotated[Path, typer.Argument(help="Sortie JSON de `restic snapshots --json`.")],
+    age_max_h: Annotated[
+        float, typer.Option(min=0.0, help="Âge maximal autorisé de l'instantané (heures).")
+    ] = 30.0,
+) -> None:
+    """Vérifie que l'instantané restic a au plus `age_max_h` heures (#234)."""
+    from wsb.restauration import verifier_age_instantane
+
+    try:
+        ecarts = verifier_age_instantane(fichier.read_text(encoding="utf-8"), age_max_h=age_max_h)
+    except (OSError, ValueError) as erreur:
+        typer.echo(f"lecture impossible : {erreur}", err=True)
+        raise typer.Exit(1) from None
+    if ecarts:
+        for ecart in ecarts:
+            typer.echo(f"ECART {ecart}", err=True)
+        raise typer.Exit(1)
+    typer.echo("OK âge de l'instantané conforme")
 
 
 @app.command("restauration-alerte")
