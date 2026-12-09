@@ -14,7 +14,7 @@
 #   quota               limites publiées ; absentes = non documentées.
 #   licence             conditions d'utilisation (#215, docs/conditions-fournisseurs.md) :
 #                       stockage, redistribution, usage_commercial ∈ autorisee | limitee |
-#                       interdite | non_documente ; consulte_le = date de lecture (UTC).
+#                       interdite | non_documente ; consulte_le = jour UTC de la lecture.
 #   source_heure_run    reponse | meta_json | parametre_requete | aucune (→ horodater la collecte nous-mêmes).
 #   modele_sous_jacent  identifiant du modèle numérique, partagé entre fournisseurs qui
 #                       servent le même modèle (non indépendants, architecture §1.2-B) ;
@@ -51,11 +51,11 @@ fournisseurs:
       attribution: Weather data by Open-Meteo.com
       stockage: non_documente
       redistribution: autorisee
-      usage_commercial: interdite
+      usage_commercial: interdite   # API gratuite seulement (plans payants commerciaux)
       consulte_le: 2026-12-04
       note: >
-        API gratuite non commerciale ; données CC BY 4.0. Licences amont NOAA et CMC propres,
-        DWD et ECMWF en CC-BY. Synthèse : docs/conditions-fournisseurs.md
+        Usage commercial interdit pour l'API gratuite seulement ; données CC BY 4.0. Licences
+        amont NOAA et CMC propres, DWD et ECMWF en CC-BY. Synthèse : docs/conditions-fournisseurs.md
     source_heure_run: parametre_requete
     fiche: docs/providers/open-meteo.md
     parametres: {wind_speed_unit: ms, temperature_unit: celsius, precipitation_unit: mm, timezone: GMT, timeformat: unixtime}

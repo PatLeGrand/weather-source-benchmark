@@ -73,7 +73,7 @@ class Licence(_Strict):
     attribution: str
     stockage: Droit
     redistribution: Droit
-    # Conditions d'utilisation : usage commercial et date de consultation (date seule, ni
+    # Conditions d'utilisation : usage commercial et jour UTC de la lecture (date seule, ni
     # datetime ni chaîne : PyYAML lit `2026-12-04` en date).
     usage_commercial: Droit | None = None
     consulte_le: Annotated[date, Strict()] | None = None

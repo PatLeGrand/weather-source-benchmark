@@ -45,11 +45,27 @@ set +a
 RAW_DIR="${WSB_RAW_DIR:-/srv/wsb/raw}"
 DUMP_DIR="${WSB_DUMP_DIR:-/var/backups/wsb}"
 IMAGE="${WSB_PG_IMAGE:-postgres:16.15-bookworm}"
-TARGET="$(mktemp -d "${WSB_RESTORE_PARENT:-/var/tmp}/wsb-restore.XXXXXX")"
+RESTORE_PARENT="${WSB_RESTORE_PARENT:-/var/tmp}"
+# Nettoyage des résidus d'un arrêt brutal précédent (seulement wsb-restore-test-* et wsb-restore.*).
+while IFS= read -r ancien; do
+  [ -n "$ancien" ] && docker rm -f -v "$ancien" >/dev/null 2>&1 || true
+done < <(docker ps -a --format '{{.Names}}' 2>/dev/null | grep '^wsb-restore-test-' || true)
+find "$RESTORE_PARENT" -maxdepth 1 -mindepth 1 -type d -name 'wsb-restore.*' -exec rm -rf -- {} +
+TARGET="$(mktemp -d "$RESTORE_PARENT/wsb-restore.XXXXXX")"
 rst() { restic -o rclone.args="serve restic --stdio" "$@"; }
 start=$(date -u +%s)
 
 rst snapshots --compact --host wsb-vps --tag nightly --latest 1
+rst snapshots --json --host wsb-vps --tag nightly "$SNAP" >"$TARGET/instantane.json"
+# Âge vérifié pour `latest` seulement : un instantané choisi à la main peut être ancien.
+age_max=30
+[ "$SNAP" = latest ] || age_max=1000000
+"$CLI" restauration-instantane --age-max-h "$age_max" "$TARGET/instantane.json" \
+  >"$TARGET/instantane-verif.txt" 2>&1 || {
+  cat "$TARGET/instantane-verif.txt" >&2
+  die "instantané non conforme : $(head -n1 "$TARGET/instantane-verif.txt")"
+}
+cat "$TARGET/instantane-verif.txt"
 echo "Espace libre pour la restauration :"; df -h "$TARGET"
 rst restore "$SNAP" --host wsb-vps --tag nightly --target "$TARGET"
 dump="$TARGET$DUMP_DIR"
@@ -73,6 +89,20 @@ docker exec "$NAME" psql -U postgres -d "$db" -At -c "$REVISION" >"$TARGET/revis
   die "révision Alembic illisible dans la base restaurée."
 echo "--- lignes restaurées"; cat "$TARGET/lignes-restaurees.txt"
 
+(cd "$raw" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) >"$TARGET/manifeste-brut.sha256"
+nfiles=$(wc -l <"$TARGET/manifeste-brut.sha256")
+nlive=""
+if [ -d "$RAW_DIR" ]; then
+  nlive=$(find "$RAW_DIR" -type f -exec printf '.\n' {} + | wc -l)
+  if [ "$nfiles" -eq 0 ] && [ "$nlive" -gt 0 ]; then
+    die "archive brute restaurée vide."
+  fi
+  if [ "$nfiles" -gt 0 ]; then
+    (cd "$RAW_DIR" && sha256sum --quiet -c "$TARGET/manifeste-brut.sha256") || die "archive brute restaurée ≠ archive vivante."
+    echo "OK archive brute identique à l'archive vivante ($nfiles/$nlive fichiers)"
+  fi
+fi
+
 # Base vivante : SELECT seulement, transaction en lecture seule.
 vivante_ok=0
 if [ -r "$ENV_FILE" ]; then
@@ -91,10 +121,15 @@ fi
 if [ "$vivante_ok" -eq 1 ]; then
   echo "--- écarts avec la base vivante (attendus seulement si l'ingestion a écrit depuis l'instantané)"
   diff "$TARGET/lignes-restaurees.txt" "$TARGET/lignes-vivantes.txt" || true
+  extra_brut=()
+  if [ -n "$nlive" ]; then
+    extra_brut=(--fichiers-restaures "$nfiles" --fichiers-vivants "$nlive")
+  fi
   "$CLI" restauration-verifier \
     --restaurees "$TARGET/lignes-restaurees.txt" --vivantes "$TARGET/lignes-vivantes.txt" \
     --revision-restauree "$(tr -d '[:space:]' <"$TARGET/revision-restauree.txt")" \
     --revision-vivante "$(tr -d '[:space:]' <"$TARGET/revision-vivante.txt")" \
+    ${extra_brut[@]+"${extra_brut[@]}"} \
     >"$TARGET/verification.txt" 2>&1 || {
     cat "$TARGET/verification.txt" >&2
     die "base restaurée non conforme : $(head -n1 "$TARGET/verification.txt")"
@@ -103,17 +138,7 @@ if [ "$vivante_ok" -eq 1 ]; then
 elif [ "$AUTO" = 1 ]; then
   die "comptage de la base vivante impossible."
 else
-  echo "AVERTISSEMENT : comptage de la base vivante impossible, comparaison non faite." >&2
-fi
-
-(cd "$raw" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) >"$TARGET/manifeste-brut.sha256"
-nfiles=$(wc -l <"$TARGET/manifeste-brut.sha256")
-if [ -d "$RAW_DIR" ] && [ "$nfiles" -eq 0 ] && [ -n "$(find "$RAW_DIR" -type f -print -quit)" ]; then
-  die "archive brute restaurée vide."
-fi
-if [ -d "$RAW_DIR" ] && [ "$nfiles" -gt 0 ]; then
-  (cd "$RAW_DIR" && sha256sum --quiet -c "$TARGET/manifeste-brut.sha256") || die "archive brute restaurée ≠ archive vivante."
-  echo "OK archive brute identique à l'archive vivante ($nfiles fichiers)"
+  echo "AVERTISSEMENT : comptage de la base vivante impossible : ni lignes ni nombre de fichiers bruts comparés." >&2
 fi
 
 resultat="$(date -u +%Y-%m-%dT%H:%M:%SZ) RÉSULTAT instantané=$SNAP durée=$((($(date -u +%s) - start) / 60))min"

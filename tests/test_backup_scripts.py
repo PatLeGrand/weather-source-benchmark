@@ -63,9 +63,19 @@ def stamp(state: Path, age: timedelta) -> None:
     (state / "last-success").write_text(when.strftime("%Y-%m-%dT%H:%M:%SZ\n"))
 
 
+def restore_stamp(state: Path, age: timedelta) -> None:
+    when = datetime.now(UTC) - age
+    ligne = (
+        f"{when.strftime('%Y-%m-%dT%H:%M:%SZ')} RÉSULTAT instantané=latest durée=1min"
+        " tables=12 fichiers_bruts=10 manifeste=0123456789abcdef\n"
+    )
+    (state / "last-restore-test").write_text(ligne)
+
+
 @bash_requis
 def test_check_passes_on_recent_backup(tmp_path: Path) -> None:
     stamp(tmp_path, timedelta(hours=25))
+    restore_stamp(tmp_path, timedelta(days=34))
     assert run_check(tmp_path).returncode == 0
 
 
@@ -73,23 +83,84 @@ def test_check_passes_on_recent_backup(tmp_path: Path) -> None:
 @pytest.mark.parametrize("age", [timedelta(hours=27), timedelta(days=3)])
 def test_check_flags_stale_backup(tmp_path: Path, age: timedelta) -> None:
     stamp(tmp_path, age)
+    restore_stamp(tmp_path, timedelta(days=1))
     result = run_check(tmp_path)
     assert result.returncode == 1
     assert "SAUVEGARDE MANQUANTE" in result.stderr
 
 
 @bash_requis
-@pytest.mark.parametrize("content", [None, "", "pas une date\n", "2026-11-11\n"])
-def test_check_flags_missing_empty_or_garbled_stamp(tmp_path: Path, content: str | None) -> None:
+@pytest.mark.parametrize(
+    ("content", "attendu"),
+    [
+        (None, "aucune réussite enregistrée"),
+        ("", "aucune réussite enregistrée"),
+        ("pas une date\n", "horodatage illisible"),
+        ("2026-11-11\n", "horodatage illisible"),
+    ],
+)
+def test_check_flags_missing_empty_or_garbled_stamp(
+    tmp_path: Path, content: str | None, attendu: str
+) -> None:
     if content is not None:
         (tmp_path / "last-success").write_text(content)
-    assert run_check(tmp_path).returncode == 1
+    result = run_check(tmp_path)
+    assert result.returncode == 1
+    assert "SAUVEGARDE MANQUANTE" in result.stderr
+    assert attendu in result.stderr
 
 
 @bash_requis
 def test_check_flags_future_stamp(tmp_path: Path) -> None:
     stamp(tmp_path, -timedelta(hours=2))
-    assert run_check(tmp_path).returncode == 1
+    result = run_check(tmp_path)
+    assert result.returncode == 1
+    assert "SAUVEGARDE MANQUANTE" in result.stderr
+    assert "horodatage dans le futur" in result.stderr
+
+
+@bash_requis
+@pytest.mark.parametrize("age", [timedelta(days=36), timedelta(days=60)])
+def test_check_flags_stale_restore_test(tmp_path: Path, age: timedelta) -> None:
+    stamp(tmp_path, timedelta(hours=1))
+    restore_stamp(tmp_path, age)
+    result = run_check(tmp_path)
+    assert result.returncode == 1
+    assert "TEST DE RESTAURATION MANQUANT" in result.stderr
+    assert "dernière réussite" in result.stderr
+
+
+@bash_requis
+@pytest.mark.parametrize(
+    ("content", "attendu"),
+    [
+        (None, "aucune réussite enregistrée"),
+        ("", "aucune réussite enregistrée"),
+        ("   \n", "horodatage illisible"),
+        ("pas une date RÉSULTAT\n", "horodatage illisible"),
+        ("2026-11-11 RÉSULTAT\n", "horodatage illisible"),
+    ],
+)
+def test_check_flags_missing_empty_or_garbled_restore_stamp(
+    tmp_path: Path, content: str | None, attendu: str
+) -> None:
+    stamp(tmp_path, timedelta(hours=1))
+    if content is not None:
+        (tmp_path / "last-restore-test").write_text(content)
+    result = run_check(tmp_path)
+    assert result.returncode == 1
+    assert "TEST DE RESTAURATION MANQUANT" in result.stderr
+    assert attendu in result.stderr
+
+
+@bash_requis
+def test_check_flags_future_restore_stamp(tmp_path: Path) -> None:
+    stamp(tmp_path, timedelta(hours=1))
+    restore_stamp(tmp_path, -timedelta(hours=2))
+    result = run_check(tmp_path)
+    assert result.returncode == 1
+    assert "TEST DE RESTAURATION MANQUANT" in result.stderr
+    assert "horodatage dans le futur" in result.stderr
 
 
 def test_vps_never_hard_deletes_on_b2() -> None:
