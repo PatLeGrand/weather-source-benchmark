@@ -1,4 +1,13 @@
-import type { Endpoints, Lieu, Observations, Variable } from "./types";
+import type {
+  CandidatSelection,
+  CelluleScores,
+  Decision,
+  Endpoints,
+  Lieu,
+  Observations,
+  ScoreSource,
+  Variable,
+} from "./types";
 
 const HOUR = 3_600_000;
 export const lieux: Lieu[] = [
@@ -43,6 +52,174 @@ export function hash(value: string): number {
 }
 function noise(key: string): number {
   return hash(key) / 0xffffffff - 0.5;
+}
+
+const metrique = (valeur: number, marge: number) => ({
+  valeur,
+  ic_bas: Math.round((valeur - marge) * 100) / 100,
+  ic_haut: Math.round((valeur + marge) * 100) / 100,
+});
+const sansIc = (valeur: number) => ({ valeur, ic_bas: null, ic_haut: null });
+const GEM = "open-meteo/gem_regional";
+const RDPS = "environnement-canada/rdps";
+const OWM = "openweathermap/forecast5";
+const WAPI = "weatherapi/forecast";
+const PERIODE = {
+  periode_debut: "2026-09-01T00:00:00Z",
+  periode_fin: "2026-11-29T00:00:00Z",
+};
+function score(
+  source: string,
+  n: number,
+  mae: number,
+  p: number | null,
+): ScoreSource {
+  const ok = p !== null;
+  return {
+    source,
+    n,
+    statut: ok ? "ok" : "sans_ic",
+    classee: ok,
+    mae: ok ? metrique(mae, 0.08) : sansIc(mae),
+    rmse: ok ? metrique(mae * 1.25, 0.1) : sansIc(mae * 1.25),
+    biais: ok ? metrique(-0.1, 0.12) : sansIc(-0.1),
+    p_meilleur: p,
+  };
+}
+const insuffisant = (source: string, n: number): ScoreSource => ({
+  source,
+  n,
+  statut: "insufficient_data",
+  classee: false,
+  mae: sansIc(0),
+  rmse: sansIc(0),
+  biais: sansIc(0),
+  p_meilleur: null,
+});
+/** Exemples de démonstration (température) : un selected, un tied, un insufficient_data. */
+function demoScores(): Endpoints["scores"] {
+  const cellule = (
+    lead_bin: string,
+    fenetre: CelluleScores["fenetre"],
+    sources: ScoreSource[],
+    n_instants: number,
+  ): CelluleScores => ({
+    variable: "temperature_2m",
+    unite: "degC",
+    lead_bin,
+    fenetre,
+    ...PERIODE,
+    n_instants,
+    sources,
+  });
+  const cellules = [
+    cellule(
+      "24-48",
+      "90j",
+      [GEM, RDPS, OWM, WAPI].map((s) => insuffisant(s, 12)),
+      12,
+    ),
+    cellule(
+      "48-72",
+      "90j",
+      [
+        score(GEM, 1980, 0.9, 0.82),
+        score(RDPS, 1975, 1.3, 0.14),
+        score(OWM, 1960, 1.6, 0.03),
+        score(WAPI, 1950, 1.9, 0.01),
+      ],
+      1980,
+    ),
+    cellule(
+      "48-72",
+      "cumul",
+      [
+        score(GEM, 5210, 1.02, 0.48),
+        score(RDPS, 5190, 1.07, 0.44),
+        score(OWM, 5150, 1.7, 0.08),
+        score(WAPI, 5100, 1.9, null),
+      ],
+      5210,
+    ),
+  ];
+  return {
+    disponible: true,
+    raison: null,
+    paires: cellules.reduce((total, c) => total + (c.n_instants ?? 0), 0),
+    cellules,
+  };
+}
+function demoSelections(): Endpoints["selections"] {
+  const base = {
+    variable: "temperature_2m",
+    ...PERIODE,
+    decide_le: "2026-11-29T06:00:00Z",
+    valide_jusqu_au: "2026-12-06T06:00:00Z",
+    algorithm_version: "v1",
+    expiree: false,
+  };
+  const candidat = (
+    source: string,
+    n: number,
+    mae: number,
+    p: number,
+  ): CandidatSelection => ({
+    source,
+    n,
+    mae,
+    mae_ic_bas: Math.round((mae - 0.08) * 100) / 100,
+    mae_ic_haut: Math.round((mae + 0.08) * 100) / 100,
+    p_meilleur: p,
+  });
+  const decisions: Decision[] = [
+    {
+      ...base,
+      lead_bin: "24-48",
+      fenetre: "90j",
+      statut: "insufficient_data",
+      source: null,
+      p_meilleur: null,
+      candidats: [],
+      motif: "moins de 200 paires : environnement-canada/rdps, open-meteo/gem_regional",
+    },
+    {
+      ...base,
+      lead_bin: "48-72",
+      fenetre: "90j",
+      statut: "selected",
+      source: GEM,
+      p_meilleur: 0.82,
+      candidats: [candidat(GEM, 1980, 0.9, 0.82), candidat(RDPS, 1975, 1.3, 0.14)],
+      motif: "P(meilleur) au-dessus du seuil et IC du MAE disjoint des autres",
+    },
+    {
+      ...base,
+      lead_bin: "48-72",
+      fenetre: "cumul",
+      statut: "tied",
+      source: null,
+      p_meilleur: null,
+      candidats: [
+        candidat(GEM, 5210, 1.02, 0.48),
+        candidat(RDPS, 5190, 1.07, 0.44),
+      ],
+      motif: "IC du MAE qui se chevauchent et aucune source au-dessus du seuil",
+    },
+  ];
+  return { disponible: true, raison: null, decisions };
+}
+/** Filtre les exemples selon `variable` et `lead_bin` ; raison explicite si rien ne correspond. */
+function filtrerDemo<T extends { variable: string; lead_bin: string }>(
+  items: T[],
+  params: URLSearchParams,
+): T[] {
+  const variable = params.get("variable");
+  const leadBin = params.get("lead_bin");
+  return items.filter(
+    (item) =>
+      (!variable || item.variable === variable) &&
+      (!leadBin || item.lead_bin === leadBin),
+  );
 }
 
 export function mock<K extends keyof Endpoints>(
@@ -152,17 +329,32 @@ export function mock<K extends keyof Endpoints>(
     })),
     lieux,
     variables,
-    scores: {
-      disponible: false,
-      raison: "observations station non disponibles",
-      paires: 0,
-      cellules: [],
-    },
-    selections: {
-      disponible: false,
-      raison: "aucune décision journalisée",
-      decisions: [],
-    },
+    scores: (() => {
+      const cellules = filtrerDemo(demoScores().cellules, params);
+      return cellules.length
+        ? {
+            disponible: true,
+            raison: null,
+            paires: cellules.reduce((t, c) => t + (c.n_instants ?? 0), 0),
+            cellules,
+          }
+        : {
+            disponible: false,
+            raison: "observations station non disponibles",
+            paires: 0,
+            cellules: [],
+          };
+    })(),
+    selections: (() => {
+      const decisions = filtrerDemo(demoSelections().decisions, params);
+      return decisions.length
+        ? { disponible: true, raison: null, decisions }
+        : {
+            disponible: false,
+            raison: "aucune décision journalisée",
+            decisions: [],
+          };
+    })(),
     previsions: {
       lieu: lieu.code,
       variable: variable.code,

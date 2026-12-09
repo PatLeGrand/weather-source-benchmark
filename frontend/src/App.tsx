@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { mockStore } from "./api";
+import { leadBinForHorizon } from "./data";
 import { useForecastView } from "./hooks/useForecastView";
 import { useResource } from "./hooks/useResource";
 import { useTheme } from "./hooks/useTheme";
@@ -27,8 +28,14 @@ export default function App() {
   const sources = useResource("sources");
   const places = useResource("lieux");
   const variables = useResource("variables");
-  const scores = useResource("scores");
   const view = useForecastView(places.data, variables.data, sources.data);
+  // Scores et décisions : variable et tranche d'échéance de l'horizon choisi.
+  const scoresQuery = new URLSearchParams({
+    variable: view.variable,
+    lead_bin: leadBinForHorizon(view.heures),
+  }).toString();
+  const scores = useResource("scores", scoresQuery);
+  const selections = useResource("selections", scoresQuery);
 
   return (
     <>
@@ -48,10 +55,17 @@ export default function App() {
           now={now}
         />
 
-        <div className="insights-grid">
+        <div className="insights-grid insights-grid-single">
           <DisagreementSection view={view} now={now} />
-          <ScoresSection scores={scores} />
         </div>
+
+        <ScoresSection
+          scores={scores}
+          selections={selections}
+          variable={view.variable}
+          heures={view.heures}
+          names={view.names}
+        />
 
         <PipelineSection sources={sources} />
       </main>
