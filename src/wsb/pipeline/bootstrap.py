@@ -404,6 +404,186 @@ def difference_appariee(
 
 
 @dataclass(frozen=True)
+class IntervallesBrier:
+    """IC du Brier et du BSS (contre la climatologie de l'échantillon) d'une cellule (#233).
+
+    `bss` absent quand l'IC du Brier l'est, ou quand un réplicat valide n'a aucune variance
+    climatologique (`ō` du réplicat à 0 ou 1, pluie absente du réplicat) : écarter ces réplicats
+    biaiserait l'IC, le BSS reste alors indicatif.
+    """
+
+    statut: Statut
+    n: int
+    n_instants: int
+    bloc: int | None
+    replicats: int
+    graine: int
+    brier: Intervalle | None = None
+    bss: Intervalle | None = None
+
+
+@dataclass(frozen=True)
+class DifferenceBrier:
+    """`BS_A - BS_B` sur les `valid_time` communs (#233) ; négatif = A meilleur."""
+
+    statut: StatutDifference
+    n_a: int
+    n_b: int
+    n_instants: int
+    bloc: int | None
+    replicats: int
+    graine: int
+    d_brier: float | None = None
+    ic: Intervalle | None = None
+    p_a_meilleur: float | None = None  # P(BS_A < BS_B) sur les réplicats
+
+
+def _sommes_brier(
+    instants: NDArray[np.int64], probabilites: Sequence[float], evenements: Sequence[bool]
+) -> tuple[NDArray[np.int64], Tableau, Tableau]:
+    """Sommes par instant de `e = p - o` (comme `_sommes_par_instant`) et de `o` (colonne 1)."""
+    p = np.asarray(probabilites, dtype=np.float64)
+    o = np.asarray(evenements, dtype=np.float64)
+    if p.shape != o.shape:
+        raise ValueError("probabilités et événements doivent avoir la même longueur")
+    uniques, sommes_e = _sommes_par_instant(instants, p - o)
+    _, sommes_o = _sommes_par_instant(instants, o)
+    return uniques, sommes_e, sommes_o
+
+
+def _brier_bss(sommes_e: Tableau, sommes_o: Tableau) -> tuple[Tableau, Tableau]:
+    """`(BS, BSS)` depuis des sommes `(..., 4)` ; NaN si `N = 0` ou si `ō ∈ {0, 1}` (BSS)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n = sommes_e[..., 0]
+        score = sommes_e[..., 3] / n
+        o_barre = sommes_o[..., 1] / n
+        reference = o_barre * (1.0 - o_barre)
+        bss = np.where(reference > 0.0, 1.0 - score / reference, np.nan)
+    return score, bss
+
+
+def intervalles_brier(
+    valid_times: Sequence[datetime],
+    probabilites: Sequence[float],
+    evenements: Sequence[bool],
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    niveau: float = NIVEAU,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> IntervallesBrier:
+    """IC percentile du Brier et du BSS par bootstrap circulaire par blocs.
+
+    Bloc et poids identiques à `intervalles` sur `e = p - o` (même grille, même graine) ; chaque
+    réplicat recalcule sa climatologie `ō (1 - ō)` : le BSS de l'échantillon est rééchantillonné
+    en entier, numérateur et référence ensemble.
+    """
+    _verifier(replicats, niveau)
+    instants, sommes_e, sommes_o = _sommes_brier(
+        _microsecondes(valid_times), probabilites, evenements
+    )
+    n = len(probabilites)
+
+    def insuffisant(bloc: int | None = None) -> IntervallesBrier:
+        return IntervallesBrier("insufficient_data", n, instants.size, bloc, replicats, graine)
+
+    if n < n_min or instants.size < 2:
+        return insuffisant()
+    bloc, grilles = _preparer(instants, [sommes_e], plancher)
+    if grilles is None or bloc is None:
+        return insuffisant(bloc)
+    (grille_e,) = grilles
+    prepa = _grille(instants, sommes_o)  # mêmes instants : même pas, même taille
+    if prepa is None:
+        return insuffisant(bloc)
+    (grille_o,) = prepa[1]
+
+    rng = np.random.default_rng(graine)
+    lots_e, lots_o = [], []
+    for w in poids_bootstrap(grille_e.shape[0], bloc, replicats, rng):
+        lots_e.append(w @ grille_e)
+        lots_o.append(w @ grille_o)
+    score, bss = _brier_bss(np.concatenate(lots_e), np.concatenate(lots_o))
+    valides = np.isfinite(score)
+    if np.count_nonzero(valides) < REPLICATS_MIN:
+        return insuffisant(bloc)
+    ic_bss = _ic(bss[valides], niveau) if np.all(np.isfinite(bss[valides])) else None
+    return IntervallesBrier(
+        "ok", n, instants.size, bloc, replicats, graine, brier=_ic(score, niveau), bss=ic_bss
+    )
+
+
+def difference_brier(
+    valid_times_a: Sequence[datetime],
+    probabilites_a: Sequence[float],
+    evenements_a: Sequence[bool],
+    valid_times_b: Sequence[datetime],
+    probabilites_b: Sequence[float],
+    evenements_b: Sequence[bool],
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    niveau: float = NIVEAU,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> DifferenceBrier:
+    """Bootstrap apparié de `BS_A - BS_B` sur les `valid_time` communs (#233).
+
+    Mêmes règles que `difference_appariee` : bloc commun, mêmes poids pour A et B ; `tied` si
+    l'IC du ΔBS contient 0, sinon `a_meilleur` / `b_meilleur`. Aucune correction de
+    comparaisons multiples ici.
+    """
+    _verifier(replicats, niveau)
+    inst_a, som_a, _ = _sommes_brier(_microsecondes(valid_times_a), probabilites_a, evenements_a)
+    inst_b, som_b, _ = _sommes_brier(_microsecondes(valid_times_b), probabilites_b, evenements_b)
+    communs, ia, ib = np.intersect1d(inst_a, inst_b, assume_unique=True, return_indices=True)
+    som_a, som_b = som_a[ia], som_b[ib]
+    n_a, n_b = int(som_a[:, 0].sum()), int(som_b[:, 0].sum())
+
+    def insuffisant(bloc: int | None = None) -> DifferenceBrier:
+        return DifferenceBrier("insufficient_data", n_a, n_b, communs.size, bloc, replicats, graine)
+
+    if min(n_a, n_b) < n_min or communs.size < 2:
+        return insuffisant()
+    bloc, grilles = _preparer(communs, [som_a, som_b], plancher)
+    if grilles is None or bloc is None:
+        return insuffisant(bloc)
+    grille_a, grille_b = grilles
+
+    rng = np.random.default_rng(graine)
+    lots_a, lots_b = [], []
+    for w in poids_bootstrap(grille_a.shape[0], bloc, replicats, rng):
+        lots_a.append(w @ grille_a)
+        lots_b.append(w @ grille_b)
+    reps_a, reps_b = np.concatenate(lots_a), np.concatenate(lots_b)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r_a = reps_a[:, 3] / reps_a[:, 0]
+        r_b = reps_b[:, 3] / reps_b[:, 0]
+    valides = np.isfinite(r_a) & np.isfinite(r_b)
+    if np.count_nonzero(valides) < REPLICATS_MIN:
+        return insuffisant(bloc)
+
+    d = float(som_a[:, 3].sum() / n_a - som_b[:, 3].sum() / n_b)
+    ic = _ic((r_a - r_b)[valides], niveau)
+    statut: StatutDifference = (
+        "tied" if ic.contient(0.0) else "a_meilleur" if d < 0 else "b_meilleur"
+    )
+    return DifferenceBrier(
+        statut,
+        n_a,
+        n_b,
+        communs.size,
+        bloc,
+        replicats,
+        graine,
+        d_brier=d,
+        ic=ic,
+        p_a_meilleur=float(np.mean(r_a[valides] < r_b[valides])),
+    )
+
+
+@dataclass(frozen=True)
 class ProbabilitesMeilleur[K]:
     """P(meilleur) des sources d'une cellule ; `p` et `replicats_valides` seulement si `ok`.
 

@@ -495,7 +495,8 @@ def precip(
     cellules, exclusions = precipitations.construire_brier(
         probas, precipitations.sources_presentes(lignes)
     )
-    typer.echo(multimodeles.formater(cellules, exclusions, ensembles, debut, fin))
+    comparaisons = precipitations.comparer_brier(probas)
+    typer.echo(multimodeles.formater(cellules, exclusions, ensembles, debut, fin, comparaisons))
 
 
 @app.command()
