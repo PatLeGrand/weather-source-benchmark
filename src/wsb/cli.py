@@ -458,6 +458,27 @@ def report(
     typer.echo(selection_hebdo.formater_decisions(decisions, code, sources))
 
 
+@app.command("sortie-phase2")
+def sortie_phase2() -> None:
+    """Critère de sortie de la phase 2 (#211) : une conclusion défendable avec IC sur ≥ 3 mois.
+
+    Lit les décisions du job hebdomadaire et les dates de mise en service ; dit si le critère
+    est atteint et, sinon, ce qui manque à chaque cellule (durée, N, IC chevauchants).
+    """
+    from datetime import UTC, datetime
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline import sortie_phase2 as sp2
+
+    engine = create_engine_utc()
+    try:
+        with engine.connect() as conn:
+            bilan, noms = sp2.charger(conn, datetime.now(UTC))
+    finally:
+        engine.dispose()
+    typer.echo(sp2.formater(bilan, noms))
+
+
 @app.command()
 def precip(
     since: Annotated[str, typer.Option(help="Fenêtre glissante jusqu'à maintenant (30d, 12h).")],
