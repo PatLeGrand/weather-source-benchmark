@@ -15,7 +15,9 @@ from wsb.pipeline.rapport import (
     charger_lignes,
     construire_rapport,
     formater,
+    formater_modeles,
     intersection,
+    modeles_sources,
     parser_duree,
     plancher_applicable,
     resoudre_variable,
@@ -117,6 +119,34 @@ def test_station_sans_mise_en_service_annoncee() -> None:
         "aucune paire exploitable)"
     ) in texte.splitlines()
     assert "insufficient_data" not in formater([], "temperature_2m", T, T)
+
+
+@pytest.mark.db
+def test_modeles_sources_depuis_le_registre(
+    conn: Connection, ids_metriques: dict[str, Any]
+) -> None:
+    modeles = modeles_sources(conn)
+    assert modeles["open-meteo/gem_regional"] == modeles["environnement-canada/rdps"]
+    assert modeles["open-meteo/gem_regional"] == "cmc-gem-rdps"
+    assert modeles["open-meteo/gfs_global"] == "ncep-gfs"
+    assert modeles["openweathermap/forecast5"] is None
+    assert modeles["weatherapi/forecast"] is None
+
+
+def test_formater_modeles_partages_et_inconnus() -> None:
+    modeles = {"ec/rdps": "cmc-gem-rdps", "om/rdps": "cmc-gem-rdps", "om/gfs": "ncep-gfs"}
+    lignes = formater_modeles(["om/gfs", "owm/f5", "om/rdps", "ec/rdps", "om/gfs"], modeles)
+    assert lignes == [
+        "Modèles sous-jacents (des sources du même modèle ne sont pas des avis indépendants) :",
+        "  cmc-gem-rdps (partagé) : ec/rdps, om/rdps",
+        "  ncep-gfs : om/gfs",
+        "  modèle inconnu : owm/f5",
+    ]  # owm/f5 absent du mapping : traité comme inconnu
+    debut = datetime(2026, 11, 1, tzinfo=UTC)
+    rapport = construire_rapport([Ligne("om/gfs", "0-6", 1, debut, 1.0)])
+    texte = formater(rapport, "temperature_2m", debut, debut, modeles=modeles)
+    assert "  ncep-gfs : om/gfs" in texte
+    assert "Modèles sous-jacents" not in formater(rapport, "temperature_2m", debut, debut)
 
 
 @pytest.mark.db

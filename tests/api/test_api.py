@@ -545,7 +545,7 @@ def test_scores_valeurs(base: tuple[Engine, TestClient]) -> None:
     corps = r.json()
     assert (corps["disponible"], corps["raison"], corps["paires"]) == (True, None, 0)
     (cellule,) = corps["cellules"]
-    assert {k: v for k, v in cellule.items() if k != "sources"} == {
+    assert {k: v for k, v in cellule.items() if k not in ("sources", "modeles")} == {
         "variable": "temperature_2m",
         "unite": "degC",
         "lead_bin": "6-24",
@@ -554,9 +554,17 @@ def test_scores_valeurs(base: tuple[Engine, TestClient]) -> None:
         "periode_fin": "2026-11-17T00:00:00Z",
         "n_instants": 240,
     }
+    # Trois modèles distincts : aucun partage (#210).
+    assert cellule["modeles"] == [
+        {"modele": "cmc-gem-rdps", "sources": ["open-meteo/gem_regional"]},
+        {"modele": "ecmwf-ifs", "sources": ["open-meteo/ecmwf_ifs025"]},
+        {"modele": "ncep-gfs", "sources": ["open-meteo/gfs_global"]},
+    ]
     ecmwf, gem, gfs = cellule["sources"]
     assert ecmwf == {
         "source": "open-meteo/ecmwf_ifs025",
+        "modele": "ecmwf-ifs",
+        "modele_partage": False,
         "n": 250,
         "statut": "ok",
         "classee": True,
@@ -622,6 +630,26 @@ def test_cellules_scores_masque_p_meilleur_sans_ic() -> None:
     (cellule,) = cellules_scores([ligne])
     source = cellule["sources"][0]
     assert (source["p_meilleur"], source["classee"]) == (None, False)
+
+    # Modèles sous-jacents (#210) : partage signalé, modèle inconnu regroupé en dernier.
+    lignes = [
+        {**ligne, "source": "ec/hrdps", "modele": "cmc-gem-hrdps"},
+        {**ligne, "source": "om/hrdps", "modele": "cmc-gem-hrdps"},
+        {**ligne, "source": "om/gfs", "modele": "ncep-gfs"},
+        {**ligne, "source": "owm/forecast5", "modele": None},
+    ]
+    (cellule,) = cellules_scores(lignes)
+    assert {s["source"]: (s["modele"], s["modele_partage"]) for s in cellule["sources"]} == {
+        "ec/hrdps": ("cmc-gem-hrdps", True),
+        "om/hrdps": ("cmc-gem-hrdps", True),
+        "om/gfs": ("ncep-gfs", False),
+        "owm/forecast5": (None, False),
+    }
+    assert cellule["modeles"] == [
+        {"modele": "cmc-gem-hrdps", "sources": ["ec/hrdps", "om/hrdps"]},
+        {"modele": "ncep-gfs", "sources": ["om/gfs"]},
+        {"modele": None, "sources": ["owm/forecast5"]},
+    ]
 
 
 def _decision(**kw: Any) -> Decision:

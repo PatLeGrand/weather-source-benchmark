@@ -204,3 +204,98 @@ def test_bout_en_bout_depuis_rapport() -> None:
     assert next(x for x in candidats if x.source == "B").ic_mae is None
     d = decider(candidats, verdicts, plancher=0.1)
     assert d.statut == "insufficient_data" and "IC du MAE indisponible : B" in d.motif
+
+
+# --- Sources jumelles : même modèle sous-jacent (#210) ------------------------------------------
+
+
+def m(source: str, modele: str | None, mae: float, bas: float, haut: float) -> Candidat:
+    return replace(c(source, mae, bas, haut), modele=modele)
+
+
+# Deux redistributeurs du HRDPS indiscernables, GFS nettement derrière.
+JUMELLES = [
+    m("ec/hrdps", "hrdps", 1.05, 0.95, 1.15),
+    m("om/hrdps", "hrdps", 1.0, 0.9, 1.1),
+    m("om/gfs", "gfs", 1.6, 1.5, 1.7),
+]
+
+
+def test_jumelles_le_modele_gagne() -> None:
+    d = decider(JUMELLES, {}, plancher=0.1)
+    assert d.statut == "selected" and d.retenue == "om/hrdps"
+    assert d.candidats == ("om/hrdps", "ec/hrdps", "om/gfs")
+    assert "modèle hrdps significativement meilleur que chaque autre modèle" in d.motif
+    assert "écart au second (om/gfs) 0.6 > plancher 0.1" in d.motif
+    assert "jumelle(s) du même modèle, indiscernable(s) : ec/hrdps : IC chevauchants" in d.motif
+
+
+def test_sans_modele_les_jumelles_restent_ex_aequo() -> None:
+    # Comportement de selection-1 : sans modèle connu, aucune règle des jumelles.
+    d = decider([replace(x, modele=None) for x in JUMELLES], {}, plancher=0.1)
+    assert d.statut == "tied" and d.candidats == ("om/hrdps", "ec/hrdps")
+
+
+def test_jumelles_et_autre_modele_indiscernable() -> None:
+    icon = m("om/icon", "icon", 1.08, 0.98, 1.18)
+    d = decider([*JUMELLES, icon], {}, plancher=0.1)
+    assert d.statut == "tied" and d.candidats == ("om/hrdps", "ec/hrdps", "om/icon")
+
+
+def test_trois_jumelles_et_autre_modele_inconnu_departage() -> None:
+    # L'« autre modèle » départagé peut être inconnu : il reste un autre avis.
+    d = decider(
+        [*JUMELLES[:2], m("x/hrdps", "hrdps", 1.02, 0.92, 1.12), m("owm/f5", None, 1.6, 1.5, 1.7)],
+        {},
+        plancher=0.1,
+    )
+    assert d.statut == "selected" and d.retenue == "om/hrdps"
+    assert d.candidats == ("om/hrdps", "x/hrdps", "ec/hrdps", "owm/f5")
+    assert "écart au second (owm/f5)" in d.motif
+
+
+def test_jumelles_seules_sans_autre_modele() -> None:
+    # Rien ne montre que le modèle bat un autre modèle : pas de conclusion.
+    d = decider(JUMELLES[:2], {}, plancher=0.1)
+    assert d.statut == "tied"
+
+
+def test_modele_inconnu_jamais_partage() -> None:
+    inconnus = [replace(x, modele=None) for x in JUMELLES[:2]] + [JUMELLES[2]]
+    assert decider(inconnus, {}, plancher=0.1).statut == "tied"
+
+
+def test_jumelle_departagee_ne_bloque_pas() -> None:
+    # Une jumelle nettement moins bonne n'empêche pas la règle ; motif classique sans jumelle.
+    d = decider(
+        [m("om/hrdps", "hrdps", 1.0, 0.9, 1.1), m("ec/hrdps", "hrdps", 1.6, 1.5, 1.7), JUMELLES[2]],
+        {},
+        plancher=0.1,
+    )
+    assert d.statut == "selected" and d.retenue == "om/hrdps"
+    assert "jumelle" not in d.motif
+
+
+def test_bout_en_bout_jumelles() -> None:
+    """Erreurs quasi identiques pour deux sources du même modèle : chaîne réelle."""
+    rng = np.random.default_rng(210)
+    n = 24 * 20
+    t = horaires(n)
+    ea = ar1(n, 0.6, 1.0, rng)
+    jumelle = ea + 0.01 * rng.standard_normal(n)
+    eb = 2.0 * ar1(n, 0.6, 1.0, rng)
+    lignes = []
+    for source, erreurs in [("A", ea), ("A2", jumelle), ("B", eb)]:
+        lignes += [Ligne(source, "0-6", 1, ti, float(x)) for ti, x in zip(t, erreurs, strict=True)]
+    inc = construire_incertitude(lignes, replicats=200, graine=1)
+    rapport = construire_rapport(lignes)
+
+    candidats, verdicts = entrees_tranche(rapport, inc, "0-6")
+    assert decider(candidats, verdicts, plancher=0.1).statut == "tied"
+
+    modeles = {"A": "modele-a", "A2": "modele-a", "B": "modele-b"}
+    candidats, verdicts = entrees_tranche(rapport, inc, "0-6", modeles)
+    assert {x.source: x.modele for x in candidats} == modeles
+    d = decider(candidats, verdicts, plancher=0.1)
+    assert d.statut == "selected" and d.retenue in {"A", "A2"}
+    assert "modèle modele-a" in d.motif

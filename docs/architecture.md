@@ -29,7 +29,9 @@ ce ne sont pas des sources de prévision.
 Tout est en **UTC**. L’archive brute reste **immuable**, après masquage des secrets
 à l’entrée ; le QC marque les données sans supprimer le brut. Aucun secret dans le dépôt.
 Aucun LLM dans les erreurs, scores ou choix des fournisseurs. Aucun classement sans
-**intervalle de confiance** ; les écarts indiscernables restent ex æquo. La veille
+**intervalle de confiance** ; les écarts indiscernables restent ex æquo, sauf entre sources
+d’un même modèle sous-jacent : si ce modèle bat nettement tous les autres, sa meilleure source
+est retenue (deux redistributeurs du même modèle ne sont pas deux avis). La veille
 assistée par IA reste hors pipeline, soumise à validation humaine.
 
 ## Jalons

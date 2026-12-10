@@ -13,6 +13,13 @@ sources sont comparées sur l'intersection de leurs échantillons ; la source de
    alors que `bootstrap.difference_appariee` ne déclare `tied` que sous le plancher : la règle
    est donc ici plus prudente que le verdict de paire.
 
+Sources jumelles (#210, §15.1) : deux fournisseurs qui redistribuent le même modèle numérique
+font presque les mêmes erreurs et restent indiscernables l'un de l'autre ; ce n'est ni un
+consensus ni une égalité entre modèles. Si **toutes** les sources indiscernables du premier
+partagent son modèle sous-jacent (connu) et qu'au moins une source d'un autre modèle est
+départagée, la cellule est `selected` : le modèle gagne, et la meilleure de ses sources est
+retenue (motif explicite). Un modèle inconnu (`None`) n'est jamais partagé.
+
 Sinon `tied` avec la liste des sources indiscernables du premier (premier compris), ou
 `insufficient_data` s'il manque des paires, un IC ou le plancher. Le motif dit en clair quelle
 condition a manqué, source par source, et distingue un test DM non significatif d'un test
@@ -27,7 +34,7 @@ from typing import Literal
 from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.rapport import Incertitude, LigneRapport
 
-ALGORITHME = "selection-1"
+ALGORITHME = "selection-2"  # selection-1 : sans la règle des jumelles (#210)
 N_MIN = bs.N_MIN
 
 Statut = Literal["selected", "tied", "insufficient_data"]
@@ -41,6 +48,7 @@ class Candidat:
     n: int
     mae: float
     ic_mae: bs.Intervalle | None
+    modele: str | None = None  # modèle numérique sous-jacent (`models.code`), None = inconnu
 
 
 @dataclass(frozen=True)
@@ -140,6 +148,21 @@ def decider(
             f"écart au second ({second.source}) {_nombre(second.mae - premier.mae)} "
             f"> plancher {_nombre(plancher)}",
         )
+    modele = premier.modele
+    jumelles = [c for c in suivants if c.source in indiscernables]
+    # Sources d'autres modèles, toutes départagées (sinon elles seraient indiscernables).
+    autres = [c for c in suivants if c.modele is None or c.modele != modele]
+    if modele is not None and autres and all(c.modele == modele for c in jumelles):
+        second = autres[0]
+        return Decision(
+            "selected",
+            premier.source,
+            tuple(c.source for c in ordre),
+            f"{premier.source} retenue : modèle {modele} significativement meilleur que chaque "
+            f"autre modèle, écart au second ({second.source}) "
+            f"{_nombre(second.mae - premier.mae)} > plancher {_nombre(plancher)} ; "
+            "jumelle(s) du même modèle, indiscernable(s) : " + " | ".join(raisons),
+        )
     return Decision(
         "tied",
         None,
@@ -150,19 +173,26 @@ def decider(
 
 
 def entrees_tranche(
-    lignes: Sequence[LigneRapport], incertitude: Incertitude, lead_bin: str
+    lignes: Sequence[LigneRapport],
+    incertitude: Incertitude,
+    lead_bin: str,
+    modeles: Mapping[str, str | None] | None = None,
 ) -> tuple[list[Candidat], dict[tuple[str, str], bs.StatutDifference]]:
     """Candidats et verdicts d'une tranche, depuis `construire_rapport` et `construire_incertitude`.
 
-    Les deux doivent porter sur les mêmes lignes (intersection des échantillons).
+    Les deux doivent porter sur les mêmes lignes (intersection des échantillons). `modeles` :
+    source → modèle sous-jacent (`rapport.modeles_sources`) ; absent = tous inconnus.
     """
+    modeles = modeles or {}
     candidats = []
     for li in lignes:
         if li.lead_bin != lead_bin:
             continue
         cellule = incertitude.cellules.get((li.source, lead_bin))
         ic = cellule.mae if cellule is not None else None
-        candidats.append(Candidat(li.source, li.metriques.n, li.metriques.mae, ic))
+        candidats.append(
+            Candidat(li.source, li.metriques.n, li.metriques.mae, ic, modeles.get(li.source))
+        )
     verdicts = {
         (a, b): t.verdict for (lbin, a, b), t in incertitude.tests.items() if lbin == lead_bin
     }
