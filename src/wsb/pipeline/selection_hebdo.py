@@ -197,6 +197,7 @@ def decisions_brutes(
 ) -> list[Decision]:
     """Décision de la règle pour chaque cellule, avant hystérésis."""
     ids = ids_sources(conn)
+    modeles = rapport.modeles_sources(conn)
     variables = {
         v.id: v.circular for v in conn.execute(select(s.variables.c.id, s.variables.c.circular))
     }
@@ -223,7 +224,7 @@ def decisions_brutes(
         )
         for cellule in cellules:
             candidats, verdicts = selection.entrees_tranche(
-                lignes_rapport, incertitude, cellule.lead_bin
+                lignes_rapport, incertitude, cellule.lead_bin, modeles
             )
             regle = selection.decider(candidats, verdicts, plancher)
             # Plancher station toujours visible dans le motif journalisé (§12.2).

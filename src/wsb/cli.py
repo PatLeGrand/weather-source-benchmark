@@ -428,6 +428,7 @@ def report(
                 raise typer.BadParameter(str(e), param_hint="--variable") from None
             lignes = rapport.charger_lignes(conn, var_id, debut, fin, circulaire=circulaire)
             sans_date = rapport.stations_sans_mise_en_service(conn)
+            modeles = rapport.modeles_sources(conn)
             en_base = rapport.plancher_applicable(
                 conn, var_id, {li.location_id for li in lignes}, debut, fin
             )
@@ -450,7 +451,7 @@ def report(
         incertitude = dataclasses.replace(incertitude, origine_plancher=origine)
     typer.echo(
         rapport.formater(
-            rapport.construire_rapport(lignes), code, debut, fin, incertitude, sans_date
+            rapport.construire_rapport(lignes), code, debut, fin, incertitude, sans_date, modeles
         )
     )
     # Décisions journalisées par le job hebdomadaire (#202) : fenêtres 90 j et cumul, pas

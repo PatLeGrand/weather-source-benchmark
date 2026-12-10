@@ -696,6 +696,15 @@ Un système honnête doit pouvoir répondre : *« pour le vent en zone A, aucun 
 distingue statistiquement ; 3 candidats sont indiscernables. »* Prévoir ce statut dès le
 départ : `selections.status ∈ {selected, tied, insufficient_data}`.
 
+Sources jumelles (#210, §15.1, `selection-2`) : deux sources du même modèle sous-jacent
+(`provider_models.model_id`, connu) font des erreurs quasi identiques et restent
+indiscernables entre elles. Si toutes les sources indiscernables du premier sont ses jumelles
+et qu'au moins une source d'un autre modèle est départagée, la cellule est `selected` (meilleure
+jumelle retenue, motif explicite). Les jumelles ne sont ni un consensus ni une égalité entre
+modèles. Limites connues : la P(meilleur) se répartit entre jumelles ; la famille BH compte les
+paires jumelles (plus prudent). Scores : regroupés par modèle à la lecture (API `modeles`,
+rapport), sans fusion des erreurs de deux sources.
+
 ---
 
 # 13. Stack technique recommandée

@@ -26,7 +26,7 @@ from sqlalchemy import Connection
 from wsb.pipeline.selections import Decision, derniere_decision, journaliser
 
 # À composer avec la version de la règle dans `algorithm_version` (le job #202 journalise
-# `selection-1+hysteresis-1`) : l'historique lu doit venir du même algorithme complet.
+# `selection-2+hysteresis-1`) : l'historique lu doit venir du même algorithme complet.
 VERSION = "hysteresis-1"
 PERIODES_POUR_BASCULER = 2
 
