@@ -11,9 +11,9 @@ première paire exploitable, toutes sources et variables confondues). Pour chaqu
 3. sous `bootstrap.N_MIN` paires communes pour une source : `insufficient_data`, aucune P.
 
 La pluie (`precipitation_1h`) est exclue : le MAE seul récompense la prévision « 0 mm »
-(intermittence) ; sa sélection relèvera des scores catégoriels. Aucun score composite ni
-normalisé n'est calculé : la confiance publiée est P(meilleur) seule. Calcul déterministe
-(graine fixe), sans LLM, tout en UTC.
+(intermittence) ; sa sélection se fait par ETS apparié (`selection_pluie`, #220). Aucun
+score composite ni normalisé n'est calculé : la confiance publiée est P(meilleur) seule.
+Calcul déterministe (graine fixe), sans LLM, tout en UTC.
 
 Limite assumée : une source présente sur une petite partie de la fenêtre (nouvelle ou arrêtée)
 réduit l'intersection de toute la cellule, jusqu'à `insufficient_data` : c'est le prix de la
