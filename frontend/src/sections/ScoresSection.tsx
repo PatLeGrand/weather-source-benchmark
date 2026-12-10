@@ -37,8 +37,40 @@ const MISES_EN_GARDE: Record<string, string> = {
     "moyenne, pas une erreur qui se compense.",
 };
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const plural = (n: number, mot: string) => `${number(n)} ${mot}${n === 1 ? "" : "s"}`;
+const capitalize = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+const plural = (n: number, mot: string) =>
+  `${number(n)} ${mot}${n === 1 ? "" : "s"}`;
+
+const ets = (value: number) =>
+  new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 2 }).format(value);
+
+/**
+ * Pluie (#257) : la retenue a le plus grand ETS ; l'écart au second n'est cité qu'avec son IC
+ * (différence appariée, premier − source).
+ */
+function EtsBlock({ decision }: { decision: Decision }) {
+  const retenu = decision.candidats.find((c) => c.source === decision.source);
+  const ecarts = decision.candidats.filter(
+    (c) => c.d_ets != null && c.d_ets_ic_bas != null && c.d_ets_ic_haut != null,
+  );
+  const plusProche = ecarts.reduce<(typeof ecarts)[number] | undefined>(
+    (min, c) =>
+      min === undefined || (c.d_ets ?? 0) < (min.d_ets ?? 0) ? c : min,
+    undefined,
+  );
+  if (!retenu || retenu.ets == null) return null;
+  return (
+    <p className="muted">
+      Score ETS (pluie ≥ {ets(decision.seuil ?? 0)} mm, plus grand = meilleur) :{" "}
+      {ets(retenu.ets)}
+      {plusProche &&
+        ` ; écart au second : ${ets(plusProche.d_ets ?? 0)} (IC 95 % ${ets(
+          plusProche.d_ets_ic_bas ?? 0,
+        )} à ${ets(plusProche.d_ets_ic_haut ?? 0)})`}
+    </p>
+  );
+}
 
 function DecisionBlock({
   decision,
@@ -57,17 +89,28 @@ function DecisionBlock({
           <p className="decision-title">
             <strong>Source retenue : {name(decision.source)}</strong>
             {decision.p_meilleur !== null && (
-              <> — probabilité d’être la meilleure : {probabilite(decision.p_meilleur)}</>
+              <>
+                {" "}
+                — probabilité d’être la meilleure :{" "}
+                {probabilite(decision.p_meilleur)}
+              </>
             )}
           </p>
           {retenu && retenu.mae !== null && (
             <p className="muted">
               MAE de la source retenue :{" "}
               {intervalle(
-                { valeur: retenu.mae, ic_bas: retenu.mae_ic_bas, ic_haut: retenu.mae_ic_haut },
+                {
+                  valeur: retenu.mae,
+                  ic_bas: retenu.mae_ic_bas,
+                  ic_haut: retenu.mae_ic_haut,
+                },
                 unite,
               )}
             </p>
+          )}
+          {decision.score === "ets" && retenu && (
+            <EtsBlock decision={decision} />
           )}
         </>
       )}
@@ -122,7 +165,9 @@ function ScoresTable({
   decision: Decision | undefined;
 }) {
   const unite = unitLabel(cellule.unite);
-  const parMae = [...cellule.sources].sort((a, b) => a.mae.valeur - b.mae.valeur);
+  const parMae = [...cellule.sources].sort(
+    (a, b) => a.mae.valeur - b.mae.valeur,
+  );
   // Rang seulement si la décision de la même fenêtre est « selected », encore valide, que toutes
   // les sources sont classées et que la source retenue est bien la première par MAE (avec
   // l'hystérésis, une source maintenue peut ne plus l'être : le rang contredirait la décision).
@@ -139,57 +184,62 @@ function ScoresTable({
   const miseEnGarde = MISES_EN_GARDE[cellule.variable];
   return (
     <>
-    {miseEnGarde && (
-      <p className="muted" role="note">
-        {miseEnGarde}
-      </p>
-    )}
-    <div className="table-scroll scores-table" tabIndex={0} role="region" aria-label={`Tableau des scores, ${titre}`}>
-      <table>
-        <caption>
-          Scores {titre.toLowerCase()} : erreur absolue moyenne (MAE), erreur
-          quadratique (RMSE) et biais, avec intervalle de confiance à 95 %
-          « valeur [bas ; haut] ».{" "}
-          {tousClasses
-            ? "Sources classées par MAE croissante."
-            : "Aucun classement possible : sources en ordre alphabétique."}
-        </caption>
-        <thead>
-          <tr>
-            {tousClasses && <th scope="col">Rang</th>}
-            <th scope="col">Source</th>
-            <th scope="col">MAE</th>
-            <th scope="col">RMSE</th>
-            <th scope="col">Biais</th>
-            <th scope="col">P(meilleur)</th>
-            <th scope="col">N</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sources.map((source, i) => (
-            <tr key={source.source}>
-              {tousClasses && <td>{i + 1}</td>}
-              <th scope="row">{name(source.source)}</th>
-              {source.statut === "insufficient_data" ? (
-                <td colSpan={3}>Données insuffisantes</td>
-              ) : (
-                <>
-                  <td>{intervalle(source.mae, unite)}</td>
-                  <td>{intervalle(source.rmse, unite)}</td>
-                  <td>{intervalle(source.biais, unite)}</td>
-                </>
-              )}
-              <td>
-                {source.classee && source.p_meilleur !== null
-                  ? probabilite(source.p_meilleur)
-                  : "—"}
-              </td>
-              <td>{number(source.n)} paires</td>
+      {miseEnGarde && (
+        <p className="muted" role="note">
+          {miseEnGarde}
+        </p>
+      )}
+      <div
+        className="table-scroll scores-table"
+        tabIndex={0}
+        role="region"
+        aria-label={`Tableau des scores, ${titre}`}
+      >
+        <table>
+          <caption>
+            Scores {titre.toLowerCase()} : erreur absolue moyenne (MAE), erreur
+            quadratique (RMSE) et biais, avec intervalle de confiance à 95 % «
+            valeur [bas ; haut] ».{" "}
+            {tousClasses
+              ? "Sources classées par MAE croissante."
+              : "Aucun classement possible : sources en ordre alphabétique."}
+          </caption>
+          <thead>
+            <tr>
+              {tousClasses && <th scope="col">Rang</th>}
+              <th scope="col">Source</th>
+              <th scope="col">MAE</th>
+              <th scope="col">RMSE</th>
+              <th scope="col">Biais</th>
+              <th scope="col">P(meilleur)</th>
+              <th scope="col">N</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {sources.map((source, i) => (
+              <tr key={source.source}>
+                {tousClasses && <td>{i + 1}</td>}
+                <th scope="row">{name(source.source)}</th>
+                {source.statut === "insufficient_data" ? (
+                  <td colSpan={3}>Données insuffisantes</td>
+                ) : (
+                  <>
+                    <td>{intervalle(source.mae, unite)}</td>
+                    <td>{intervalle(source.rmse, unite)}</td>
+                    <td>{intervalle(source.biais, unite)}</td>
+                  </>
+                )}
+                <td>
+                  {source.classee && source.p_meilleur !== null
+                    ? probabilite(source.p_meilleur)
+                    : "—"}
+                </td>
+                <td>{number(source.n)} paires</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
@@ -252,7 +302,9 @@ export function ScoresSection({
             </p>
           )}
           {scores.data.disponible && fenetres.length === 0 && (
-            <State empty={`Aucun score pour ${variable} sur la tranche ${leadBin} h.`} />
+            <State
+              empty={`Aucun score pour ${variable} sur la tranche ${leadBin} h.`}
+            />
           )}
           {fenetres.map((fenetre) => {
             const cellule = cellules.find((c) => c.fenetre === fenetre);
@@ -269,7 +321,9 @@ export function ScoresSection({
                   <DecisionBlock
                     decision={decision}
                     name={name}
-                    unite={unitLabel(cellule?.unite ?? cellules[0]?.unite ?? "")}
+                    unite={unitLabel(
+                      cellule?.unite ?? cellules[0]?.unite ?? "",
+                    )}
                   />
                 )}
                 {cellule ? (

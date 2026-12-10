@@ -297,6 +297,13 @@ def _inserer_brut(conn: Connection, ids: dict[str, int], **changes: Any) -> None
         ({"valide_jusqu_au": FIN}, "ck_selections_validite"),
         ({"period_start": FIN}, "ck_selections_period"),
         ({"motif": ""}, "ck_selections_motif"),
+        # Score (#257) : ETS avec son seuil, MAE sans seuil.
+        ({"score": "ets", "seuil": 0.2}, None),
+        ({"score": "brier"}, "ck_selections_score"),
+        ({"score": "ets"}, "ck_selections_seuil"),
+        ({"seuil": 0.2}, "ck_selections_seuil"),
+        ({"score": "ets", "seuil": 0.0}, "ck_selections_seuil"),
+        ({"score": "ets", "seuil": float("inf")}, "ck_selections_seuil"),
     ],
 )
 def test_contraintes(
@@ -304,6 +311,9 @@ def test_contraintes(
 ) -> None:
     if contrainte is None:
         _inserer_brut(conn, ids, **changes)
+        # Sans score explicite, la décision est au MAE (défaut de la colonne, #257).
+        score = conn.execute(select(s.selections.c.score)).scalar_one()
+        assert score == changes.get("score", "mae")
         return
     with pytest.raises(IntegrityError, match=contrainte), conn.begin_nested():
         _inserer_brut(conn, ids, **changes)

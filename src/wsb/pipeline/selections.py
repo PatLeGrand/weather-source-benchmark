@@ -7,8 +7,12 @@ Une décision porte sur une cellule (variable, tranche d'échéance, fenêtre) e
 - `selected` : une source retenue, avec sa P(meilleur) ;
 - `tied` : au moins deux sources indiscernables, aucune retenue ;
 - `insufficient_data` : pas assez de paires pour conclure, aucune retenue.
-Chaque candidat garde son MAE, l'IC 95 % du MAE et sa P(meilleur). Pas de conclusion de
-classement sans IC : en `selected` et `tied`, chaque candidat a son IC et sa P(meilleur).
+`score` dit ce qui départage les candidats (#257) : `mae` (plus petit = meilleur ; chaque
+candidat garde son MAE, l'IC 95 % du MAE et sa P(meilleur)) ou `ets` au seuil `seuil` en mm,
+pour la pluie (plus grand = meilleur ; chaque candidat garde son ETS et sa P(meilleur), et
+chaque source autre que le premier la différence appariée au premier, son IC 95 % et sa p BH).
+Pas de conclusion de classement sans IC : en `selected` et `tied`, chaque candidat a son IC et
+sa P(meilleur).
 
 La table est en ajout seul : un recalcul ajoute une décision, il ne réécrit jamais l'ancienne.
 La décision courante d'une cellule est la plus récente (`decide_le`, puis `id`). Les contrôles
@@ -28,11 +32,18 @@ from wsb import schema as s
 
 Statut = Literal["selected", "tied", "insufficient_data"]
 assert get_args(Statut) == s.STATUTS_SELECTION
+Score = Literal["mae", "ets"]
+assert get_args(Score) == s.SCORES_SELECTION
 
 
 @dataclass(frozen=True)
 class Candidat:
-    """Une source comparée dans la cellule. IC et P(meilleur) absents sous l'effectif minimal."""
+    """Une source comparée dans la cellule. IC et P(meilleur) absents sous l'effectif minimal.
+
+    Décision au MAE : `mae` et son IC 95 %. Décision à l'ETS (#257, pluie) : `ets`, et pour
+    chaque source autre que le premier (plus grand ETS) la différence appariée
+    `d_ets = ETS_premier - ETS_source`, son IC 95 % et sa p-valeur ajustée BH (`p_bh`).
+    """
 
     provider_model_id: int
     n: int
@@ -40,14 +51,20 @@ class Candidat:
     mae_ci_low: float | None
     mae_ci_high: float | None
     p_meilleur: float | None
+    ets: float | None = None
+    d_ets: float | None = None
+    d_ets_ci_low: float | None = None
+    d_ets_ci_high: float | None = None
+    p_bh: float | None = None
 
     def __post_init__(self) -> None:
         if self.n < 0:
             raise ValueError(f"candidat {self.provider_model_id} : n négatif")
-        for nom in ("mae", "mae_ci_low", "mae_ci_high", "p_meilleur"):
+        for nom in (*_CHAMPS_MAE, "p_meilleur", *_CHAMPS_ETS):
             v = getattr(self, nom)
             if v is not None and not math.isfinite(v):
                 raise ValueError(f"candidat {self.provider_model_id} : {nom} non fini")
+        self._verifier_ets()
         if self.mae is not None and self.mae < 0:
             raise ValueError(f"candidat {self.provider_model_id} : MAE négatif")
         if (self.mae_ci_low is None) != (self.mae_ci_high is None):
@@ -61,10 +78,36 @@ class Candidat:
         if self.p_meilleur is not None and not 0 <= self.p_meilleur <= 1:
             raise ValueError(f"candidat {self.provider_model_id} : P(meilleur) hors [0, 1]")
 
+    def _verifier_ets(self) -> None:
+        ident = self.provider_model_id
+        # Tolérance : un ETS égal à -1/3 ou 1 peut sortir de ses bornes d'un arrondi.
+        if self.ets is not None and not -1 / 3 - 1e-9 <= self.ets <= 1 + 1e-9:
+            raise ValueError(f"candidat {ident} : ETS hors [-1/3, 1]")
+        if (self.d_ets_ci_low is None) != (self.d_ets_ci_high is None):
+            raise ValueError(f"candidat {ident} : IC du ΔETS incomplet")
+        if self.d_ets_ci_low is not None:
+            if self.d_ets is None or self.ets is None:
+                raise ValueError(f"candidat {ident} : IC du ΔETS sans ΔETS ni ETS")
+            assert self.d_ets_ci_high is not None
+            if self.d_ets_ci_low > self.d_ets_ci_high:
+                raise ValueError(f"candidat {ident} : bornes de l'IC du ΔETS inversées")
+        if self.p_bh is not None and not 0 <= self.p_bh <= 1:
+            raise ValueError(f"candidat {ident} : p BH hors [0, 1]")
+
     @property
     def comparable(self) -> bool:
-        """MAE, IC et P(meilleur) présents : la source peut entrer dans un classement."""
-        return self.mae_ci_low is not None and self.p_meilleur is not None
+        """Score, IC et P(meilleur) présents : la source peut entrer dans un classement.
+
+        MAE : IC du MAE. ETS : ETS défini ; l'IC porte sur la différence au premier, vérifiée
+        par `Decision` (le premier n'en a pas).
+        """
+        if self.p_meilleur is None:
+            return False
+        return self.mae_ci_low is not None or self.ets is not None
+
+
+_CHAMPS_MAE = ("mae", "mae_ci_low", "mae_ci_high")
+_CHAMPS_ETS = ("ets", "d_ets", "d_ets_ci_low", "d_ets_ci_high", "p_bh")
 
 
 def _verifier_utc(nom: str, t: datetime) -> None:
@@ -92,6 +135,9 @@ class Decision:
     # Hystérésis (#201) : source retenue par la règle sur la période, la source précédente
     # étant maintenue. Mot-clé seul, pour rester après les champs des sous-classes.
     challenger_id: int | None = field(default=None, kw_only=True)
+    # Score qui départage les candidats (#257) : `mae`, ou `ets` au seuil `seuil` (mm).
+    score: Score = field(default="mae", kw_only=True)
+    seuil: float | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.lead_bin not in s.LEAD_BINS:
@@ -115,8 +161,24 @@ class Decision:
         sources = [c.provider_model_id for c in self.candidats]
         if len(set(sources)) != len(sources):
             raise ValueError("source en double parmi les candidats")
+        self._verifier_score()
         self._verifier_statut()
         self._verifier_challenger()
+
+    def _verifier_score(self) -> None:
+        if self.score not in s.SCORES_SELECTION:
+            raise ValueError(f"score inconnu : {self.score!r}")
+        if (self.score == "ets") != (self.seuil is not None):
+            raise ValueError("un seuil accompagne le score ets, et lui seul")
+        if self.seuil is not None and not (math.isfinite(self.seuil) and self.seuil > 0):
+            raise ValueError("le seuil doit être fini et strictement positif")
+        # Un candidat ne porte que les champs de son score.
+        etrangers = _CHAMPS_ETS if self.score == "mae" else _CHAMPS_MAE
+        for c in self.candidats:
+            if any(getattr(c, nom) is not None for nom in etrangers):
+                raise ValueError(
+                    f"candidat {c.provider_model_id} : champs étrangers au score {self.score}"
+                )
 
     def _verifier_statut(self) -> None:
         if (self.status == "selected") != (self.provider_model_id is not None):
@@ -127,6 +189,13 @@ class Decision:
             return
         if not all(c.comparable for c in self.candidats):
             raise ValueError(f"{self.status} : chaque candidat doit avoir son IC et P(meilleur)")
+        if self.score == "ets":
+            # Le premier n'a pas de ΔETS ; chaque autre a sa différence, son IC et sa p BH.
+            sans_ic = [c for c in self.candidats if c.d_ets_ci_low is None or c.p_bh is None]
+            if len(sans_ic) != 1:
+                raise ValueError(
+                    f"{self.status} : un seul candidat (le premier) sans IC du ΔETS ni p BH"
+                )
         if self.status == "tied":
             if len(self.candidats) < 2:
                 raise ValueError("tied : au moins deux candidats")

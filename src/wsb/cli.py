@@ -406,7 +406,14 @@ def report(
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
-    from wsb.pipeline import bootstrap, rapport, selection_hebdo, selections
+    from wsb.pipeline import (
+        bootstrap,
+        precipitations,
+        rapport,
+        selection_hebdo,
+        selection_pluie,
+        selections,
+    )
 
     if 0 < replicats < bootstrap.REPLICATS_MIN:
         raise typer.BadParameter(
@@ -432,8 +439,14 @@ def report(
             en_base = rapport.plancher_applicable(
                 conn, var_id, {li.location_id for li in lignes}, debut, fin
             )
+            # La pluie est décidée à l'ETS (#257), sous son propre algorithme.
+            algorithme = (
+                selection_pluie.ALGORITHME
+                if code == precipitations.VARIABLE
+                else selection_hebdo.ALGORITHME
+            )
             decisions = selections.dernieres_decisions(
-                conn, variable_id=var_id, algorithm_version=selection_hebdo.ALGORITHME
+                conn, variable_id=var_id, algorithm_version=algorithme
             )
             sources = selection_hebdo.journal_noms(conn)
     finally:

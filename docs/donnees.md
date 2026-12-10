@@ -128,7 +128,10 @@ les `valid_time` communs à toutes les sources, au seuil de 0,2 mm/h (« il pleu
   Benjamini-Hochberg sur toutes les comparaisons.
 - `selected` si l'IC du ΔETS exclut 0 et que la p BH est < 5 % contre chaque source, et la
   règle des jumelles (#210) s'applique. Sinon `tied`, ou `insufficient_data` sous 200 paires.
-- Pas encore journalisé ni dans l'API : le journal (#200) stocke des MAE.
+- Journalisé chaque semaine (#257) par le job des sélections, sur les mêmes périodes (90 j,
+  cumul), stations regroupées et sans hystérésis. Le journal porte `score` (`mae` ou `ets`) et
+  `seuil` (migration 0023) ; `wsb report --variable precipitation_1h` et `/api/selections`
+  l'affichent avec l'ETS, le ΔETS au premier et son IC.
 
 ## API scores et décisions (#203)
 Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,

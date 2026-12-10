@@ -290,7 +290,13 @@ def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
     analyser(conn)  # sinon l'appariement peut tourner plusieurs minutes (#241)
     apparier(conn)
     analyser(conn)
-    return {"a": a, "b": b, "temperature": var["temperature_2m"], "vent": var["wind_speed_10m"]}
+    return {
+        "a": a,
+        "b": b,
+        "temperature": var["temperature_2m"],
+        "vent": var["wind_speed_10m"],
+        "precipitation": var["precipitation_1h"],
+    }
 
 
 @pytest.mark.db
