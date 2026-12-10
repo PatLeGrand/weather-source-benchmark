@@ -118,6 +118,18 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 - Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
   probabilité.
 
+## Sélection de la pluie (#220)
+`wsb precip --since 90d --selection` (`selection-pluie-ets-1`) : par station et tranche, sur
+les `valid_time` communs à toutes les sources, au seuil de 0,2 mm/h (« il pleut »).
+- Critère : **ETS** (plus grand = meilleur). Ni le MAE ni le Brier d'une prévision oui/non
+  (taux d'erreur) ne conviennent, car ils récompensent une source qui ne prévoit jamais de pluie.
+- P(meilleur) sur l'ETS, comme #198. Le premier est comparé à chaque autre source par
+  différence appariée (bootstrap par blocs, mêmes poids). Les p-valeurs sont ajustées par
+  Benjamini-Hochberg sur toutes les comparaisons.
+- `selected` si l'IC du ΔETS exclut 0 et que la p BH est < 5 % contre chaque source, et la
+  règle des jumelles (#210) s'applique. Sinon `tied`, ou `insufficient_data` sous 200 paires.
+- Pas encore journalisé ni dans l'API : le journal (#200) stocke des MAE.
+
 ## API scores et décisions (#203)
 Lecture seule, sans calcul. `GET /api/scores` : par variable, tranche et fenêtre (`30j`, `90j`,
 `cumul`), dernière période de `metric_aggregates` (strate `toutes`, plus récente fin puis plus
