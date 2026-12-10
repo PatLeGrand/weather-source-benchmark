@@ -215,6 +215,40 @@ def test_fenetre_exigee_pour_les_cumuls(conn: Connection, ids: dict[str, int]) -
     assert [(p[0], p[3]) for p in paires(conn)] == [(avec, 0.5)]
 
 
+@pytest.mark.parametrize(
+    "bascule",
+    [
+        datetime(2026, 3, 8, 7, tzinfo=UTC),  # 02:00 EST → 03:00 EDT
+        datetime(2026, 11, 1, 6, tzinfo=UTC),  # 02:00 EDT → 01:00 EST
+        datetime(2027, 3, 14, 7, tzinfo=UTC),  # 02:00 EST → 03:00 EDT
+    ],
+)
+def test_nuit_de_changement_d_heure_ni_perte_ni_doublon(
+    conn: Connection, ids: dict[str, int], bascule: datetime
+) -> None:
+    """Série horaire qui traverse le changement d'heure (#214) : une paire par heure UTC."""
+    heures = [bascule + k * H for k in range(-3, 4)]
+    murales = {h.astimezone(TORONTO).replace(tzinfo=None) for h in heures}
+    # Le test traverse bien le saut : heure locale répétée à l'automne, trou au printemps.
+    assert len(murales) == (6 if bascule.month == 11 else 7)
+    r = run(conn, ids, heures[0] - 6 * H)
+    attendues = {}
+    for k, h in enumerate(heures):
+        observation(conn, ids, "temperature_2m", h.astimezone(TORONTO), 10.0 + k)
+        observation(conn, ids, "precipitation_1h", h, float(k), fenetre=True)
+        f = prevision(conn, ids, r, "temperature_2m", h, 11.0 + k)
+        attendues[f] = (6.0 + k, 1.0)
+        f = prevision(conn, ids, r, "precipitation_1h", h, k + 0.5, fenetre=True)
+        attendues[f] = (6.0 + k, 0.5)
+
+    conn.execute(text("SET LOCAL TIME ZONE 'America/Toronto'"))
+    assert apparier(conn).nouvelles == 2 * len(heures)
+    assert {f: (lead, err) for f, lead, _, err, _ in paires(conn)} == attendues
+    distinctes = select(func.count(s.pairs.c.observation_id.distinct()))
+    assert conn.execute(distinctes).scalar_one() == 2 * len(heures)
+    assert apparier(conn).nouvelles == 0
+
+
 def test_qc_ok_herite_et_rafraichi(conn: Connection, ids: dict[str, int]) -> None:
     hors_plage = observation(conn, ids, "temperature_2m", T, 60.0, flags=("HORS_PLAGE",))
     informatif = observation(conn, ids, "temperature_2m", T + H, 10.0, flags=("PLUIE_INCOHERENTE",))

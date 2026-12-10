@@ -38,7 +38,8 @@ l'ajoute en base (`wsb seed`). Les heures déjà normalisées ne la reçoivent q
 
 # Grafana en lecture seule (#159)
 
-Interne : aucune route Caddy, port sur `127.0.0.1:3000`. Prérequis : migration 0012 appliquée.
+Interne : aucune route Caddy, port sur `127.0.0.1:3001` (le 3000 de l'hôte est pris par une autre
+application du VPS). Prérequis : migration 0012 appliquée.
 
 ```bash
 # 1. Fichiers de provisioning et compose (à refaire si deploy/vps/ change)
@@ -52,7 +53,7 @@ sudo /opt/wsb/app/deploy/vps/grafana-role.sh
 cd /opt/wsb && sudo docker compose --env-file /etc/wsb/.env up -d --force-recreate grafana
 ```
 
-- **Accès** : `ssh -L 3000:127.0.0.1:3000 ubuntu@169.58.142.183`, puis http://localhost:3000
+- **Accès** : `ssh -N -L 3000:127.0.0.1:3001 ubuntu@169.58.142.183`, puis http://localhost:3000
   (identifiant `admin`, mot de passe : `sudo cat /etc/wsb/grafana/admin-password`).
 - **Secrets** : `/etc/wsb/grafana` (`500`, uid 472 = compte du conteneur) ne contient que ces deux
   fichiers (`400`, uid 472) ; seul ce dossier est monté, en lecture seule. `/etc/wsb/.env` n'est
