@@ -21,6 +21,7 @@ from sqlalchemy import (
     Boolean,
     ColumnElement,
     Connection,
+    Date,
     DateTime,
     Text,
     and_,
@@ -37,7 +38,16 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert
 
 from wsb.pipeline import qc
-from wsb.schema import forecast_runs, forecasts, observations, pairs, qc_events, stations, variables
+from wsb.schema import (
+    forecast_runs,
+    forecasts,
+    observations,
+    pairs,
+    qc_events,
+    rebasages_derive,
+    stations,
+    variables,
+)
 
 # Table `observations` ou un de ses alias.
 Observations = Any
@@ -62,12 +72,34 @@ def tranche(lead: Any) -> ColumnElement[Any]:
 
 
 def qc_valide(obs: Observations = observations) -> ColumnElement[bool]:
-    """Vrai si l'observation `obs` n'a aucun flag excluant (initial ou `qc_events`)."""
+    """Vrai si l'observation `obs` n'a aucun flag excluant (initial ou `qc_events`).
+
+    Rebasage (#237) : un `SENSOR_DRIFT` d'un épisode commencé avant une décision `depuis` de la
+    même station et variable n'exclut plus les observations à partir de 00:00 UTC ce jour-là.
+    Le flag reste dans `qc_events` ; les heures d'avant `depuis` restent exclues.
+    """
     informatifs = cast(sorted(qc.FLAGS_INFORMATIFS), ARRAY(Text))
+    rb = rebasages_derive
+    neutralise = and_(
+        qc_events.c.flag == "SENSOR_DRIFT",
+        exists()
+        .where(
+            rb.c.station_id == qc_events.c.station_id,
+            rb.c.variable_id == qc_events.c.variable_id,
+            # `<=` : rebaser au jour du remplacement (= début de l'épisode) est le cas nominal.
+            # Un épisode suivant commence au plus tôt 20 jours après (référence à refaire).
+            cast(qc_events.c.details["debut_derive"].astext, Date()) <= rb.c.depuis,
+            func.coalesce(obs.c.window_start, obs.c.valid_time)
+            >= func.timezone("UTC", cast(rb.c.depuis, DateTime())),
+        )
+        # Corrélé à `qc_events` et à `obs` des requêtes englobantes, pas seulement la plus proche.
+        .correlate_except(rb),
+    )
     evenement_exclu = exists().where(
         qc_events.c.observation_id == obs.c.id,
         qc_events.c.algorithm_version == qc.ALGORITHME,
         qc_events.c.flag.not_in(qc.FLAGS_INFORMATIFS),
+        not_(neutralise),
     )
     return and_(obs.c.qc_flags.contained_by(informatifs), not_(evenement_exclu))
 
