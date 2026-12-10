@@ -84,6 +84,19 @@ def test_cumuls_ecartes(points: list[ForecastPoint], cle: str) -> None:
     assert len(bilan.previsions) == len(points) - 1
 
 
+@pytest.mark.parametrize(
+    "bascule", [datetime(2026, 3, 8, 7, tzinfo=UTC), datetime(2027, 3, 14, 7, tzinfo=UTC)]
+)
+def test_passage_a_l_heure_d_ete_conserve_quatre_heures_utc(bascule: datetime) -> None:
+    debut = bascule - 2 * H
+    heures = [debut + i * H for i in range(4)]
+    # 02:00 locale n'existe pas : 00, 01, 03, 04 h à Toronto.
+    assert [h.astimezone(ZoneInfo("America/Toronto")).hour for h in heures] == [0, 1, 3, 4]
+    bilan = normaliser([point(t, issued=debut - H) for t in heures], source(), {V: "mm"})
+    assert [n.valid_time for n in bilan.previsions] == heures
+    assert [n.lead_time_hours for n in bilan.previsions] == [1, 2, 3, 4]
+
+
 def test_changement_heure_conserve_quatre_heures_utc() -> None:
     debut = datetime(2026, 11, 1, 4, tzinfo=UTC)
     heures = [debut + i * H for i in range(4)]

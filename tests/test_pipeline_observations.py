@@ -147,6 +147,41 @@ def test_pluie_remise_a_zero_a_minuit_local() -> None:
     assert res[h - HEURE_1].value == 0 and res[h - HEURE_1].qc_flags == ()
 
 
+@pytest.mark.parametrize(
+    "minuit",
+    [
+        datetime(2026, 3, 9, 4, 0, 30, tzinfo=UTC),  # premier minuit en heure d'été (UTC-4)
+        datetime(2026, 11, 2, 5, 0, 30, tzinfo=UTC),  # premier minuit en heure normale (UTC-5)
+        datetime(2027, 3, 15, 4, 0, 30, tzinfo=UTC),
+    ],
+)
+def test_pluie_remise_a_zero_apres_changement_d_heure(minuit: datetime) -> None:
+    pts = reguliere(minuit - 2 * HEURE_1, minuit - M, 50) + reguliere(minuit, minuit + HEURE_1, 0)
+    h = minuit.replace(minute=0, second=0) + HEURE_1
+    res = pluie(pts, [h - HEURE_1, h])
+    assert res[h].value == 0 and res[h].qc_flags == ()
+    assert res[h - HEURE_1].value == 0 and res[h - HEURE_1].qc_flags == ()
+
+
+@pytest.mark.parametrize(
+    "bascule",
+    [
+        datetime(2026, 3, 8, 7, tzinfo=UTC),
+        datetime(2026, 11, 1, 6, tzinfo=UTC),
+        datetime(2027, 3, 14, 7, tzinfo=UTC),
+    ],
+)
+def test_heures_utc_continues_a_travers_le_changement_d_heure(bascule: datetime) -> None:
+    heures = [bascule + k * HEURE_1 for k in range(-2, 3)]
+    echs = serie(heures[0] - HEURE_1, heures[-1], tempf=50.0)
+    lignes, _ = deriver(echs, heures, TZ)
+    temperatures = sorted(
+        (li.valid_time, li.value) for li in lignes if li.variable == "temperature_2m"
+    )
+    assert [t for t, _ in temperatures] == heures
+    assert all(v == pytest.approx(10.0) for _, v in temperatures)
+
+
 def test_pluie_remise_a_zero_espacee_de_plus_de_5_min_et_pluie_apres_minuit() -> None:
     minuit = datetime(2026, 7, 2, 4, 0, 30, tzinfo=UTC)  # 00:00:30 à Toronto
     h = minuit.replace(minute=0, second=0)  # heure close à minuit local
