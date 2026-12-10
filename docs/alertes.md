@@ -11,6 +11,7 @@
 | Job en échec | dernière exécution terminée d'un job en `echec` (`job_runs`) |
 | Quota fournisseur | appels > 80 % du quota déclaré, par heure, jour ou mois UTC (`provider_calls`) |
 | Dérive du capteur | heures `SENSOR_DRIFT` de moins de 7 jours ; une alerte par épisode (`docs/qc.md`) |
+| Horloge de la station | écart médian sur 24 h entre réception WU et dernier relevé hors de [−2 min, 5 min + 2 min] ; seuil `WSB_HORLOGE_SEUIL_S` (`docs/qc.md`, `CLOCK_DRIFT`) |
 | Sauvegarde absente | témoin `/var/lib/wsb-backup/last-success` absent, illisible ou de plus de 26 h |
 
 Historique : table `alerts` (un épisode par condition, soldé au rétablissement, jamais

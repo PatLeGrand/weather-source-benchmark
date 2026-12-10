@@ -63,5 +63,5 @@ def normaliser(
     bilan.echecs_previsions = sum(resultat_prev.echecs.values())
     resultat_obs = obs.normaliser(conn, racine=racine)
     bilan.observations = resultat_obs.observations
-    bilan.evenements = resultat_obs.calmes + qc.controler(conn).evenements
+    bilan.evenements = resultat_obs.calmes + qc.controler(conn, racine=racine).evenements
     return bilan

@@ -64,7 +64,13 @@ SEUIL_GEL_C = 0.0
 # RADIATION_ERROR reste informatif tant que sa référence vient des modèles évalués : exclure
 # les heures où la station s'écarte d'eux avantagerait les sources proches de leur médiane et
 # pourrait inverser le classement (docs/qc.md).
-FLAGS_INFORMATIFS: frozenset[str] = frozenset({"PLUIE_INCOHERENTE", "RADIATION_ERROR"})
+# CLOCK_DRIFT (#212) : quelques minutes d'écart d'horloge ne changent pas l'heure appariée ; le
+# flag signale la journée sans retirer d'heures (docs/qc.md).
+FLAGS_INFORMATIFS: frozenset[str] = frozenset(
+    {"PLUIE_INCOHERENTE", "RADIATION_ERROR", "CLOCK_DRIFT"}
+)
+# Journées UTC closes réévaluées pour CLOCK_DRIFT à chaque passage (rattrapage d'un QC arrêté).
+JOURS_HORLOGE = 3
 FLAGS_EXCLUS: frozenset[str] = frozenset(
     {
         "HORS_PLAGE",
@@ -886,6 +892,41 @@ def _evenements_derive(
     return evenements
 
 
+def evenements_horloge(
+    conn: Connection,
+    code_station: str,
+    variables_station: Sequence[str],
+    maintenant: datetime,
+    racine: Path | None = None,
+) -> list[EvenementQC]:
+    """`CLOCK_DRIFT` informatif sur les `JOURS_HORLOGE` dernières journées UTC closes (#212).
+
+    Un événement par variable observée de la station, fenêtre [00:00, 24:00[ UTC.
+    """
+    from wsb.pipeline import horloge  # import local : horloge → observations → qc
+
+    if maintenant.utcoffset() != timedelta(0):
+        raise ValueError("maintenant doit être en UTC")
+    marge = horloge.seuil()
+    aujourd_hui = datetime.combine(maintenant.astimezone(UTC).date(), time(), UTC)
+    evenements = []
+    for recul in range(JOURS_HORLOGE, 0, -1):
+        debut = aujourd_hui - timedelta(days=recul)
+        fin = debut + timedelta(days=1)
+        derive = horloge.evaluer(horloge.ecarts(conn, code_station, debut, fin, racine), marge)
+        if derive is None:
+            continue
+        details = {
+            "mediane_s": derive.mediane.total_seconds(),
+            "heures_mesurees": derive.n,
+            "seuil_s": derive.seuil.total_seconds(),
+        }
+        evenements += [
+            EvenementQC(v, None, debut, fin, horloge.FLAG, details) for v in variables_station
+        ]
+    return evenements
+
+
 def observation_valide(flags: Sequence[str] | set[str] | frozenset[str]) -> bool:
     """Vrai si aucun flag n'exclut l'observation des scores (seuls les informatifs passent)."""
     return all(f in FLAGS_INFORMATIFS for f in flags)
@@ -914,8 +955,15 @@ def flags_observation(
     return frozenset([*initiaux, *ev_flags])
 
 
-def controler_station(conn: Connection, station_id: int, code_station: str) -> int:
+def controler_station(
+    conn: Connection,
+    station_id: int,
+    code_station: str,
+    maintenant: datetime | None = None,
+    racine: Path | None = None,
+) -> int:
     """Exécute les contrôles QC niveau 1 sur une station et insère les `qc_events` manquants."""
+    maintenant = maintenant or datetime.now(UTC)
     conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"wsb-qc:{code_station}"))))
 
     var_rows = conn.execute(
@@ -968,6 +1016,8 @@ def controler_station(conn: Connection, station_id: int, code_station: str) -> i
         references = references_temperature(conn, station_id, candidates)
         evenements += evaluer_radiation(serie, plages=plages, references=references)
     evenements += _evenements_derive(conn, station_id, serie, evenements, id_par_code)
+    observees = sorted({o.variable for o in serie})
+    evenements += evenements_horloge(conn, code_station, observees, maintenant, racine)
     if not evenements:
         return 0
 
@@ -1011,13 +1061,15 @@ def controler_station(conn: Connection, station_id: int, code_station: str) -> i
     return len(a_inserer)
 
 
-def controler(conn: Connection) -> BilanQC:
+def controler(
+    conn: Connection, maintenant: datetime | None = None, racine: Path | None = None
+) -> BilanQC:
     """Exécute le moteur QC niveau 1 sur chaque station active ; l'appelant committe."""
     bilan = BilanQC()
     rows = conn.execute(
         select(stations.c.id, stations.c.code).where(stations.c.active).order_by(stations.c.code)
     ).all()
     for sid, code in rows:
-        bilan.evenements += controler_station(conn, sid, code)
+        bilan.evenements += controler_station(conn, sid, code, maintenant, racine)
         bilan.stations.append(code)
     return bilan
