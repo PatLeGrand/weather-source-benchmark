@@ -529,13 +529,22 @@ def precip(
             help="Brier, IC et fiabilité de la probabilité multi-modèles (à la place des tables).",
         ),
     ] = False,
+    selection: Annotated[
+        bool,
+        typer.Option(
+            "--selection",
+            help="Sélection de source par ETS apparié à 0,2 mm (à la place des tables).",
+        ),
+    ] = False,
 ) -> None:
     """Tables de contingence et POD/FAR/CSI/ETS des précipitations par seuil."""
     from datetime import UTC, datetime
 
     from wsb.db import create_engine_utc
-    from wsb.pipeline import multimodeles, precipitations, rapport
+    from wsb.pipeline import multimodeles, precipitations, rapport, selection_pluie
 
+    if brier and selection:
+        raise typer.BadParameter("--brier et --selection s'excluent", param_hint="--selection")
     try:
         duree = rapport.parser_duree(since)
     except ValueError as e:
@@ -547,8 +556,13 @@ def precip(
         with engine.connect() as conn:
             lignes = precipitations.charger_lignes(conn, debut, fin)
             lignes_modeles = multimodeles.charger_lignes_modeles(conn, debut, fin) if brier else []
+            modeles = rapport.modeles_sources(conn) if selection else {}
     finally:
         engine.dispose()
+    if selection:
+        decisions = selection_pluie.selectionner(lignes, modeles)
+        typer.echo(selection_pluie.formater(decisions, debut, fin))
+        return
     if not brier:
         typer.echo(precipitations.formater(precipitations.construire(lignes), debut, fin))
         return

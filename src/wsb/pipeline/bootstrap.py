@@ -23,6 +23,8 @@ Méthode (déterministe, sans LLM) :
 - **P(meilleur)** (#198) entre plusieurs sources : mêmes instants (intersection de tous les
   `valid_time`) et mêmes poids pour toutes ; fraction des réplicats où chacune a le plus petit
   MAE, ex æquo partagés à parts égales.
+- **ETS de la pluie** (#220) : mêmes règles sur la table de contingence par instant
+  `(N, H, FA, M)` ; chaque réplicat recalcule l'ETS (plus grand = meilleur).
 - **Données insuffisantes** : moins de `N_MIN` paires, moins de 3 blocs de créneaux observés,
   grille démesurée ou moins de `REPLICATS_MIN` réplicats non vides →
   `insufficient_data`, aucun intervalle n'est produit.
@@ -679,6 +681,228 @@ def probabilites_meilleur[K](
         replicats,
         graine,
         mae,
+        p={k: float(v / valides) for k, v in zip(cles, parts, strict=True)},
+        replicats_valides=valides,
+    )
+
+
+# --- ETS de la pluie (#220) ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DifferenceETS:
+    """`ETS_A - ETS_B` sur les `valid_time` communs (#220) ; **positif** = A meilleur.
+
+    `p_valeur` : p bootstrap bilatérale de `ΔETS = 0`, `2 (k + 1) / (B + 1)` avec `k` le plus
+    petit des nombres de réplicats `Δ* <= 0` et `Δ* >= 0`, cohérente avec l'IC percentile (IC à
+    95 % sans 0 ⇔ p < 5 %, aux arrondis près). Elle sert à la correction de Benjamini-Hochberg.
+
+    Les réplicats où un ETS n'est pas défini (ni pluie prévue ni observée tirée) sont écartés ;
+    `replicats_valides` en donne le nombre. Ce filtre n'est pas neutre si la pluie est très
+    rare : il est alors plus fréquent et l'IC moins fiable.
+    """
+
+    statut: StatutDifference
+    n_a: int
+    n_b: int
+    n_instants: int
+    bloc: int | None
+    replicats: int
+    graine: int
+    d_ets: float | None = None
+    ic: Intervalle | None = None
+    p_a_meilleur: float | None = None  # P(ETS_A > ETS_B) sur les réplicats, ex æquo partagés
+    p_valeur: float | None = None
+    replicats_valides: int = 0
+
+
+def _sommes_contingence(
+    instants: NDArray[np.int64], prevu: Sequence[bool], observe: Sequence[bool]
+) -> tuple[NDArray[np.int64], Tableau]:
+    """Instants triés uniques et matrice `(n_instants, 4)` : `(N, H, FA, M)` par instant."""
+    f = np.asarray(prevu, dtype=bool)
+    o = np.asarray(observe, dtype=bool)
+    if f.shape != instants.shape or o.shape != instants.shape:
+        raise ValueError("valid_time, prévisions et observations doivent avoir la même longueur")
+    uniques, inverse = np.unique(instants, return_inverse=True)
+    sommes = np.zeros((uniques.size, 4))
+    colonnes = np.column_stack([np.ones(f.size), f & o, f & ~o, ~f & o]).astype(np.float64)
+    np.add.at(sommes, inverse, colonnes)
+    return uniques, sommes
+
+
+def ets(sommes: Tableau) -> Tableau:
+    """ETS depuis des sommes `(..., 4)` `(N, H, FA, M)` ; NaN si non défini.
+
+    `ETS = (H - He) / (H + FA + M - He)`, `He = (H + M)(H + FA) / N` : coups au but attendus par
+    hasard. Non défini si `N = 0` ou si le dénominateur est nul (ni pluie prévue ni observée).
+    """
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n, h, fa, m = (sommes[..., j] for j in range(4))
+        hasard = (h + m) * (h + fa) / n
+        den = h + fa + m - hasard
+        return np.where(den > 0, (h - hasard) / den, np.nan)
+
+
+def _series_ets(
+    valid_times: Sequence[datetime], prevu: Sequence[bool], observe: Sequence[bool]
+) -> tuple[NDArray[np.int64], Tableau]:
+    return _sommes_contingence(_microsecondes(valid_times), prevu, observe)
+
+
+def difference_ets(
+    valid_times_a: Sequence[datetime],
+    prevu_a: Sequence[bool],
+    observe_a: Sequence[bool],
+    valid_times_b: Sequence[datetime],
+    prevu_b: Sequence[bool],
+    observe_b: Sequence[bool],
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    niveau: float = NIVEAU,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> DifferenceETS:
+    """Bootstrap apparié de `ETS_A - ETS_B` sur les `valid_time` communs (#220).
+
+    Mêmes règles que `difference_brier` : bloc commun, mêmes poids pour A et B, réplicats où un
+    ETS n'est pas défini écartés ; `tied` si l'IC du ΔETS contient 0, sinon `a_meilleur` (ΔETS
+    > 0) ou `b_meilleur`. Aucune correction de comparaisons multiples ici (`p_valeur` brute).
+    """
+    _verifier(replicats, niveau)
+    inst_a, som_a = _series_ets(valid_times_a, prevu_a, observe_a)
+    inst_b, som_b = _series_ets(valid_times_b, prevu_b, observe_b)
+    communs, ia, ib = np.intersect1d(inst_a, inst_b, assume_unique=True, return_indices=True)
+    som_a, som_b = som_a[ia], som_b[ib]
+    n_a, n_b = int(som_a[:, 0].sum()), int(som_b[:, 0].sum())
+
+    def insuffisant(bloc: int | None = None) -> DifferenceETS:
+        return DifferenceETS("insufficient_data", n_a, n_b, communs.size, bloc, replicats, graine)
+
+    if min(n_a, n_b) < n_min or communs.size < 2:
+        return insuffisant()
+    point_a, point_b = float(ets(som_a.sum(axis=0))), float(ets(som_b.sum(axis=0)))
+    if not (math.isfinite(point_a) and math.isfinite(point_b)):
+        return insuffisant()
+    bloc, grilles = _preparer(communs, [som_a, som_b], plancher)
+    if grilles is None or bloc is None:
+        return insuffisant(bloc)
+    grille_a, grille_b = grilles
+
+    rng = np.random.default_rng(graine)
+    lots_a, lots_b = [], []
+    for w in poids_bootstrap(grille_a.shape[0], bloc, replicats, rng):
+        lots_a.append(ets(w @ grille_a))
+        lots_b.append(ets(w @ grille_b))
+    r_a, r_b = np.concatenate(lots_a), np.concatenate(lots_b)
+    valides = np.isfinite(r_a) & np.isfinite(r_b)
+    if np.count_nonzero(valides) < REPLICATS_MIN:
+        return insuffisant(bloc)
+
+    d = point_a - point_b
+    delta = (r_a - r_b)[valides]
+    ic = _ic(delta, niveau)
+    statut: StatutDifference = (
+        "tied" if ic.contient(0.0) else "a_meilleur" if d > 0 else "b_meilleur"
+    )
+    # (k + 1) / (B + 1) : jamais 0 sur un nombre fini de réplicats (Davison et Hinkley 1997).
+    k = int(min(np.count_nonzero(delta <= 0.0), np.count_nonzero(delta >= 0.0)))
+    p_valeur = min(1.0, 2.0 * (k + 1) / (delta.size + 1))
+    ra, rb = r_a[valides], r_b[valides]
+    egaux = np.isclose(ra, rb, rtol=TOLERANCE_EX_AEQUO, atol=0.0)
+    p_a = float(np.mean((ra > rb) & ~egaux) + 0.5 * np.mean(egaux))
+    return DifferenceETS(
+        statut,
+        n_a,
+        n_b,
+        communs.size,
+        bloc,
+        replicats,
+        graine,
+        d_ets=d,
+        ic=ic,
+        p_a_meilleur=p_a,
+        p_valeur=p_valeur,
+        replicats_valides=int(delta.size),
+    )
+
+
+@dataclass(frozen=True)
+class MeilleurETS[K]:
+    """P(meilleur) sur l'ETS ; `p` seulement si `ok`. `n` et `ets` sur les instants communs."""
+
+    statut: StatutMeilleur
+    n: dict[K, int]
+    n_instants: int
+    bloc: int | None
+    replicats: int
+    graine: int
+    ets: dict[K, float]  # ETS ponctuel ; absent si non défini
+    p: dict[K, float] | None = None
+    replicats_valides: int = 0
+
+
+def probabilites_meilleur_ets[K](
+    series: Mapping[K, tuple[Sequence[datetime], Sequence[bool], Sequence[bool]]],
+    *,
+    replicats: int = REPLICATS,
+    graine: int = GRAINE,
+    n_min: int = N_MIN,
+    plancher: timedelta = PLANCHER_BLOC,
+) -> MeilleurETS[K]:
+    """P(meilleur) : fraction des réplicats où chaque source a le **plus grand** ETS (#220).
+
+    `series` : par source, `(valid_time, prévu, observé)`. Comme `probabilites_meilleur` :
+    intersection exacte des instants, mêmes poids pour toutes les sources, ex æquo partagés
+    (somme 1). Un réplicat où l'ETS d'une source n'est pas défini est écarté.
+    """
+    _verifier(replicats, NIVEAU)
+    if not series:
+        raise ValueError("au moins une source est nécessaire")
+    cles = list(series)
+    par_source = [_series_ets(*series[k]) for k in cles]
+    communs = par_source[0][0]
+    for instants, _ in par_source[1:]:
+        communs = np.intersect1d(communs, instants, assume_unique=True)
+    alignees = [s[np.searchsorted(i, communs)] for i, s in par_source]
+    n = {k: int(a[:, 0].sum()) for k, a in zip(cles, alignees, strict=True)}
+    points = {k: float(ets(a.sum(axis=0))) for k, a in zip(cles, alignees, strict=True)}
+    ponctuels = {k: v for k, v in points.items() if math.isfinite(v)}
+
+    def sans_p(statut: StatutMeilleur, bloc: int | None = None) -> MeilleurETS[K]:
+        return MeilleurETS(statut, n, communs.size, bloc, replicats, graine, ponctuels)
+
+    if len(cles) < 2:
+        return sans_p("source_unique")
+    if min(n.values()) < n_min or communs.size < 2 or len(ponctuels) < len(cles):
+        return sans_p("insufficient_data")
+    bloc, grilles = _preparer(communs, alignees, plancher)
+    if grilles is None or bloc is None:
+        return sans_p("insufficient_data", bloc)
+
+    rng = np.random.default_rng(graine)
+    parts = np.zeros(len(cles))
+    valides = 0
+    for w in poids_bootstrap(grilles[0].shape[0], bloc, replicats, rng):
+        scores = np.column_stack([ets(w @ g) for g in grilles])
+        scores = scores[np.all(np.isfinite(scores), axis=1)]
+        if scores.shape[0] == 0:
+            continue
+        maxi = scores.max(axis=1, keepdims=True)
+        gagnants = np.isclose(scores, maxi, rtol=TOLERANCE_EX_AEQUO, atol=0.0)
+        parts += (gagnants / gagnants.sum(axis=1, keepdims=True)).sum(axis=0)
+        valides += scores.shape[0]
+    if valides < REPLICATS_MIN:
+        return sans_p("insufficient_data", bloc)
+    return MeilleurETS(
+        "ok",
+        n,
+        communs.size,
+        bloc,
+        replicats,
+        graine,
+        ponctuels,
         p={k: float(v / valides) for k, v in zip(cles, parts, strict=True)},
         replicats_valides=valides,
     )
