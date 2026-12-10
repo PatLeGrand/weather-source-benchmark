@@ -25,12 +25,13 @@ autre source. Plusieurs runs d'une source au même instant comptent chacun, comm
 
 Pas de plancher d'incertitude : il porte sur des écarts en unités physiques, pas sur un score
 catégoriel. Les autres seuils (`precipitations.SEUILS_MM`) restent descriptifs (`wsb precip`).
-Calcul déterministe (graine fixe), sans LLM, tout en UTC. Non journalisé : le journal des
-sélections porte des MAE (#200) ; l'y brancher demande d'en généraliser le score.
+Calcul déterministe (graine fixe), sans LLM, tout en UTC. Journalisé chaque semaine (#257) par
+`selection_hebdo`, stations regroupées (`regrouper_stations`), score `ets` au seuil
+`SEUIL_DECISION`, sans hystérésis.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
@@ -273,6 +274,27 @@ def selectionner(
         )
         for i, c in enumerate(cellules)
     ]
+
+
+TOUTES = "toutes"  # stations regroupées, comme les décisions au MAE du journal (#257)
+
+
+def regrouper_stations(lignes: Sequence[pr.Ligne]) -> list[pr.Ligne]:
+    """Lignes de toutes les stations sous une seule cellule par tranche, pour le journal.
+
+    Par tranche, seules les sources présentes à **toutes** les stations de la tranche sont
+    gardées ; l'intersection des `valid_time` se fait ensuite **par station**. Chaque source a
+    ainsi, à chaque instant, une ligne par station présente : l'ETS additionne des tables de
+    contingence sur les mêmes observations pour toutes les sources.
+    """
+    par_station: dict[tuple[str, str], set[str]] = {}
+    for li in lignes:
+        par_station.setdefault((li.lead_bin, li.station), set()).add(li.source)
+    communes: dict[str, set[str]] = {}
+    for (lbin, _), sources in par_station.items():
+        communes[lbin] = communes[lbin] & sources if lbin in communes else set(sources)
+    gardees = [li for li in lignes if li.source in communes[li.lead_bin]]
+    return [replace(li, station=TOUTES) for li in pr.intersection(gardees)]
 
 
 def _pct(x: float | None) -> str:

@@ -5,12 +5,12 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, insert, select, text
 from test_pipeline_fiabilite import D0, FIN, jeu  # noqa: F401 (fixture)
 
 from wsb import schema as s
 from wsb.pipeline import bootstrap as bs
-from wsb.pipeline import selection
+from wsb.pipeline import selection, selection_hebdo, selection_pluie
 from wsb.pipeline.fiabilite import calculer_fiabilite
 from wsb.pipeline.selection_hebdo import (
     ALGORITHME,
@@ -96,9 +96,20 @@ def test_job_journalise_les_deux_fenetres(conn: Connection, jeu: dict[str, Any])
 
     bilan = executer(conn, FIN, LUNDI, discord, replicats=200)
 
+    # 6 décisions au MAE et 2 pour la pluie (#257) : ETS nul pour A et B, donc ex æquo.
     assert bilan == (
-        "6 décisions (selected 2, tied 0, insufficient_data 4) ; 0 changements de source"
+        "8 décisions (selected 2, tied 2, insufficient_data 4) ; 0 changements de source"
     )
+    pluie = dernieres_decisions(conn, algorithm_version=selection_pluie.ALGORITHME)
+    assert [(d.variable_id, d.lead_bin, d.fenetre, d.status, d.score, d.seuil) for d in pluie] == [
+        (jeu["precipitation"], "0-6", f, "tied", "ets", 0.2) for f in ("90j", "cumul")
+    ]
+    for d in pluie:
+        assert [(c.provider_model_id, c.ets, c.n) for c in d.candidats] == [
+            (jeu["a"], 0.0, 480),
+            (jeu["b"], 0.0, 480),
+        ]
+        assert all(c.mae is None for c in d.candidats)
     assert discord.messages == []  # première décision : rien ne change
     decisions = {
         (d.variable_id, d.lead_bin, d.fenetre): d
@@ -139,9 +150,13 @@ def test_plancher_absent_aucune_selection(conn: Connection, jeu: dict[str, Any])
     calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN, replicats=200)
     bilan = executer(conn, FIN, LUNDI, None, replicats=200)
     assert bilan.endswith("fenêtres sans P(meilleur) : cumul")  # cumul non calculé : signalé
-    decisions = dernieres_decisions(conn)
+    decisions = dernieres_decisions(conn, algorithm_version=ALGORITHME)
     assert {d.status for d in decisions} == {"insufficient_data"}
     assert all(d.motif.endswith("plancher station absent") for d in decisions)
+    # La pluie n'a pas de plancher (score catégoriel) : elle est décidée quand même, sur la
+    # seule fenêtre dont la période est connue.
+    pluie = dernieres_decisions(conn, algorithm_version=selection_pluie.ALGORITHME)
+    assert [(d.fenetre, d.status) for d in pluie] == [("90j", "tied")]
 
 
 @pytest.mark.db
@@ -213,6 +228,78 @@ def test_source_en_place_maintenue_puis_bascule(conn: Connection, jeu: dict[str,
     ]
 
 
+@pytest.mark.db
+def test_pluie_changement_signale_sans_hysteresis(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
+    """B retenue pour la pluie la semaine précédente ; cette semaine A et B sont ex æquo (ETS
+    nul) : pas d'hystérésis, la décision change tout de suite et l'alerte part."""
+    fin0 = FIN - SEMAINE
+
+    def ets(pm: int, d: float | None, p: float) -> Candidat:
+        ic = (d - 0.05, d + 0.05) if d is not None else (None, None)
+        return Candidat(
+            pm, 480, None, None, None, p, ets=0.4 if d is None else 0.1, d_ets=d,
+            d_ets_ci_low=ic[0], d_ets_ci_high=ic[1], p_bh=0.01 if d is not None else None,
+        )  # fmt: skip
+
+    journaliser(
+        conn,
+        Decision(
+            variable_id=jeu["precipitation"],
+            lead_bin="0-6",
+            fenetre="90j",
+            period_start=fin0 - timedelta(days=90),
+            period_end=fin0,
+            status="selected",
+            provider_model_id=jeu["b"],
+            p_meilleur=0.95,
+            candidats=(ets(jeu["a"], 0.3, 0.05), ets(jeu["b"], None, 0.95)),
+            motif="semaine précédente",
+            algorithm_version=selection_pluie.ALGORITHME,
+            decide_le=LUNDI - SEMAINE,
+            valide_jusqu_au=LUNDI - SEMAINE + timedelta(days=8),
+            score="ets",
+            seuil=0.2,
+        ),
+    )
+    _plancher(conn, jeu["temperature"], 0.5)
+    calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN, replicats=200)
+    discord = Discord()
+    executer(conn, FIN, LUNDI, discord, replicats=200)
+    sources = journal_noms(conn)
+    assert discord.messages == [
+        f"🔁 Sélection precipitation_1h 0-6 h (90j, ETS) : {sources[jeu['b']]} → tied"
+    ]
+    (d,) = dernieres_decisions(
+        conn, variable_id=jeu["precipitation"], algorithm_version=selection_pluie.ALGORITHME
+    )
+    assert (d.status, d.period_end, d.challenger_id) == ("tied", FIN, None)
+
+
+@pytest.mark.db
+def test_pluie_en_echec_n_empeche_pas_le_mae(
+    conn: Connection,
+    jeu: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Erreur SQL côté pluie : décisions au MAE journalisées, échec signalé (#257)."""
+
+    def en_panne(conn: Connection, *args: Any, **kwargs: Any) -> list[Decision]:
+        conn.execute(text("SELECT 1 / 0"))  # annule la transaction sans point de sauvegarde
+        return []
+
+    monkeypatch.setattr(selection_hebdo, "decisions_pluie", en_panne)
+    _plancher(conn, jeu["temperature"], 0.5)
+    calculer_fiabilite(lambda: nullcontext(conn), "90j", FIN, replicats=200)
+    discord = Discord()
+    bilan = executer(conn, FIN, LUNDI, discord, replicats=200)
+    assert bilan.startswith("3 décisions (selected 1, tied 0, insufficient_data 2)")
+    assert "pluie en échec : DataError" in bilan
+    assert len(discord.messages) == 1
+    assert discord.messages[0].startswith("⚠️ Sélection de la pluie en échec : DataError")
+    assert _nombre_decisions(conn) == 3
+    assert _nombre_decisions(conn, selection_pluie.ALGORITHME) == 0
+
+
 def _deux_semaines(conn: Connection, jeu: dict[str, Any], envoi: Any) -> str:  # noqa: F811
     """Semaine 1 : A retenue (plancher 0,5). Semaine 2 : plancher relevé à 1,5 > écart 1,0."""
     _plancher(conn, jeu["temperature"], 0.5)
@@ -235,8 +322,9 @@ def _deux_semaines(conn: Connection, jeu: dict[str, Any], envoi: Any) -> str:  #
     return executer(conn, fin2, LUNDI + SEMAINE, envoi, replicats=200)
 
 
-def _nombre_decisions(conn: Connection) -> int:
-    return len(conn.execute(select(s.selections.c.id)).all())
+def _nombre_decisions(conn: Connection, algorithme: str = ALGORITHME) -> int:
+    t = s.selections
+    return len(conn.execute(select(t.c.id).where(t.c.algorithm_version == algorithme)).all())
 
 
 @pytest.mark.db
@@ -259,6 +347,7 @@ def test_envoi_en_echec_rien_journalise(conn: Connection, jeu: dict[str, Any]) -
     with pytest.raises(RuntimeError, match="500"):
         _deux_semaines(conn, jeu, en_panne)
     assert _nombre_decisions(conn) == 3  # semaine 1 seulement : la semaine 2 sera rejouée
+    assert _nombre_decisions(conn, selection_pluie.ALGORITHME) == 1  # pluie de la semaine 1
 
 
 @pytest.mark.db
@@ -266,3 +355,4 @@ def test_webhook_absent_journalise_quand_meme(conn: Connection, jeu: dict[str, A
     bilan = _deux_semaines(conn, jeu, None)
     assert "1 changements de source ; alerte non envoyée (webhook absent)" in bilan
     assert _nombre_decisions(conn) == 6
+    assert _nombre_decisions(conn, selection_pluie.ALGORITHME) == 2  # une par semaine

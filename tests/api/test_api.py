@@ -743,6 +743,8 @@ def test_selections(base: tuple[Engine, TestClient]) -> None:
         "statut": "selected",
         "source": "open-meteo/ecmwf_ifs025",
         "p_meilleur": 0.9,
+        "score": "mae",
+        "seuil": None,
         "candidats": [
             {
                 "source": "open-meteo/ecmwf_ifs025",
