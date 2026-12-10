@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from wsb import alertes
 from wsb.cli import app
 from wsb.restauration import (
+    AJOUT_SEUL,
     PRINCIPALES,
     lire_comptes,
     verifier,
@@ -62,7 +63,7 @@ def test_ecart_au_dela_de_la_tolerance() -> None:
 
 def test_tolerance_symetrique_et_frontiere_exacte() -> None:
     assert verifier(base(95), base(), "a", "a") == []
-    plafonnees = {"public.raw_payloads": 100, "public.selections": 100}
+    plafonnees = dict.fromkeys(AJOUT_SEUL, 100)
     assert verifier(base(105) | plafonnees, base(), "a", "a") == []
     assert verifier(base(94), base(), "a", "a") != []
     assert verifier(base(106) | plafonnees, base(), "a", "a") != []
@@ -77,7 +78,7 @@ def test_vivante_vide_restauree_vide_ok() -> None:
     assert verifier(base(0), base(0), "a", "a") == []
 
 
-@pytest.mark.parametrize("table", ["public.raw_payloads", "public.selections"])
+@pytest.mark.parametrize("table", AJOUT_SEUL)
 def test_ajout_seul_plus_de_lignes_restaurees(table: str) -> None:
     ecarts = verifier(base() | {table: 101}, base(), "a", "a")
     assert len(ecarts) == 1 and "ajout seul" in ecarts[0]

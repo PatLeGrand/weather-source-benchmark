@@ -130,6 +130,15 @@ def _derives(conn: Connection, maintenant: datetime) -> dict[str, str]:
             JOIN variables v ON v.id = e.variable_id
             WHERE e.flag = 'SENSOR_DRIFT' AND e.algorithm_version = :version
               AND e.window_end <= :maintenant
+              -- Épisode clos par un rebasage humain (#237) : plus d'alerte.
+              AND NOT EXISTS (
+                  SELECT FROM rebasages_derive r
+                  WHERE r.station_id = e.station_id AND r.variable_id = e.variable_id
+                    AND (e.details->>'debut_derive')::date <= r.depuis
+                    AND r.depuis <= CAST(
+                        CAST(:maintenant AS timestamptz) AT TIME ZONE 'UTC' AS date
+                    )
+              )
             GROUP BY s.code, v.code, v.unit, e.details->>'debut_derive'
             HAVING max(e.window_end) >= :depuis
         """),

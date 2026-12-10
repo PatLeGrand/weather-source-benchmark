@@ -12,11 +12,12 @@ PRINCIPALES = (
     "public.qc_events",
     "public.pairs",
     "public.selections",
+    "public.rebasages_derive",
     "public.metric_aggregates",
     "public.stations",
     "public.providers",
 )
-AJOUT_SEUL = ("public.raw_payloads", "public.selections")
+AJOUT_SEUL = ("public.raw_payloads", "public.selections", "public.rebasages_derive")
 
 
 def lire_comptes(texte: str) -> dict[str, int]:
@@ -46,8 +47,9 @@ def verifier(
     Bloquent : révision Alembic vide ou différente, table vivante absente de la restauration,
     table principale vide après restauration alors qu'elle ne l'est pas en production, ou écart
     relatif supérieur à `tolerance` (symétrique : la normalisation réécrit observations, forecasts
-    et qc_events). `raw_payloads` et `selections` sont en ajout seul : plus de lignes restaurées
-    qu'en production signale une perte en production. Les autres tables sont ignorées.
+    et qc_events). `raw_payloads`, `selections` et `rebasages_derive` sont en ajout seul : plus
+    de lignes restaurées qu'en production signale une perte en production. Les autres tables
+    sont ignorées.
     """
     ecarts: list[str] = []
     if not revision_restauree.strip():

@@ -86,6 +86,12 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
   - une dérive plus lente qu'environ 0,05 °C/jour est absorbée par la référence glissante ;
   - un changement durable et légitime (capteur remplacé, station déplacée) reste en dérive
     jusqu'à décision humaine (#237) ;
+  - cette décision se prend avec `wsb derive-rebaser --station sta-01 --variable temperature_2m
+    --depuis AAAA-MM-JJ --motif "capteur remplacé"`, journalisée en ajout seul
+    (`rebasages_derive`). L'épisode en cours est clos à ce jour UTC, et ses flags restent
+    dans le journal. Ils n'excluent plus les heures à partir de ce jour, mais celles
+    d'avant restent exclues. La surveillance repart avec une référence prise après cette
+    date, donc après 20 jours valides ;
   - les décalages des voisines sont recalculés sur tout leur historique à chaque passage ;
   - après une dérive, la surveillance reprend une fois 20 jours normaux accumulés ;
   - sans plancher, ou avec moins de 2 voisines, rien n'est flaggé.

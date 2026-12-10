@@ -49,6 +49,7 @@ from wsb.schema import (
     observations,
     observations_external,
     qc_events,
+    rebasages_derive,
     station_neighbours,
     stations,
     uncertainty_floors,
@@ -671,8 +672,13 @@ def detecter_derive(
     planchers: Sequence[tuple[datetime, float]],
     *,
     sigma_min: float,
+    rebasages: Sequence[date] = (),
 ) -> list[PeriodeDerive]:
     """Périodes de dérive par CUSUM bilatéral (Page) sur les écarts journaliers.
+
+    Rebasage (#237, décision humaine) : au premier jour >= une date de `rebasages`, une période
+    ouverte est close comme en fin de série, la surveillance repart de zéro et la référence ne
+    prend plus que des jours >= cette date (il en faut de nouveau `MIN_JOURS_REFERENCE`).
 
     Surveillance : référence `mu` = médiane des écarts des `JOURS_REFERENCE` jours précédant
     l'excursion en cours (hors jours déjà en dérive), au moins `MIN_JOURS_REFERENCE` ;
@@ -697,8 +703,18 @@ def detecter_derive(
     courante: PeriodeDerive | None = None
     r = 0.0
     dernier_zero = date.min
+    bases = sorted(set(rebasages))
+    base: date | None = None  # rebasage en vigueur
 
     for e in tries:
+        en_vigueur = [b for b in bases if b <= e.jour]
+        if en_vigueur and en_vigueur[-1] != base:
+            base = en_vigueur[-1]
+            if courante is not None:
+                periodes.append(replace(courante, fin=dernier_zero + JOUR))
+                courante = None
+            r, s_plus, s_moins = 0.0, 0.0, 0.0
+            debut_plus = debut_moins = None
         plancher = _plancher_du_jour(planchers, e.jour)
         if plancher is None:
             continue
@@ -717,7 +733,10 @@ def detecter_derive(
 
         debuts = [d for d in (debut_plus, debut_moins) if d is not None]
         ancre = (min(debuts) if debuts else e.jour) - JOUR
-        lo = bisect_left(jours, ancre - (JOURS_REFERENCE - 1) * JOUR)
+        debut_ref = ancre - (JOURS_REFERENCE - 1) * JOUR
+        if base is not None:
+            debut_ref = max(debut_ref, base)
+        lo = bisect_left(jours, debut_ref)
         hi = bisect_right(jours, ancre)
         ref = [x.ecart for x in tries[lo:hi] if x.jour not in en_derive]
         if len(ref) < MIN_JOURS_REFERENCE:
@@ -846,6 +865,63 @@ def planchers_station(
     ]
 
 
+def enregistrer_rebasage(
+    conn: Connection,
+    station: str,
+    variable: str,
+    depuis: date,
+    motif: str,
+    maintenant: datetime,
+) -> str:
+    """Journalise une décision de rebasage (#237) ; `ValueError` si elle est invalide."""
+    if maintenant.utcoffset() != timedelta(0):
+        raise ValueError("maintenant doit être en UTC")
+    motif = motif.strip()
+    if not motif:
+        raise ValueError("motif obligatoire (capteur remplacé, station déplacée…)")
+    if variable not in VARIABLES_DERIVE:
+        surveillees = ", ".join(sorted(VARIABLES_DERIVE))
+        raise ValueError(f"variable non surveillée par SENSOR_DRIFT : {variable} ({surveillees})")
+    if depuis > maintenant.astimezone(UTC).date():
+        raise ValueError(f"jour de reprise dans le futur : {depuis} (UTC)")
+    ligne = conn.execute(
+        select(stations.c.id, stations.c.commissioned_on).where(stations.c.code == station)
+    ).first()
+    if ligne is None:
+        raise ValueError(f"station inconnue : {station}")
+    sid, mise_en_service = ligne
+    # Garde-fou contre une faute de frappe : la décision est en ajout seul, donc définitive.
+    if mise_en_service is not None and depuis < mise_en_service:
+        raise ValueError(
+            f"jour de reprise {depuis} antérieur à la mise en service de {station}"
+            f" ({mise_en_service})"
+        )
+    vid = conn.execute(select(variables.c.id).where(variables.c.code == variable)).scalar_one()
+    if depuis in rebasages_station(conn, sid, vid):
+        raise ValueError(f"rebasage déjà enregistré pour {station} {variable} au {depuis}")
+    conn.execute(
+        insert(rebasages_derive).values(station_id=sid, variable_id=vid, depuis=depuis, motif=motif)
+    )
+    return (
+        f"Surveillance de dérive de {station} ({variable}) relancée au {depuis} UTC : "
+        f"nouvelle référence après {MIN_JOURS_REFERENCE} jours valides ; les flags d'un épisode "
+        "antérieur n'excluent plus les heures à partir de ce jour (effet sur les scores au "
+        "prochain appariement)."
+    )
+
+
+def rebasages_station(conn: Connection, station_id: int, variable_id: int) -> list[date]:
+    """Dates UTC de rebasage de la surveillance de dérive (#237), dans l'ordre."""
+    t = rebasages_derive
+    return list(
+        conn.execute(
+            select(t.c.depuis)
+            .where(t.c.station_id == station_id, t.c.variable_id == variable_id)
+            .order_by(t.c.depuis)
+        ).scalars()
+    )
+
+
 def valeurs_derive(
     obs_var: Sequence[ObservationQC], deja: Sequence[EvenementQC]
 ) -> dict[datetime, float]:
@@ -887,7 +963,8 @@ def _evenements_derive(
         if not planchers or len(voisines_obs) < MIN_VOISINES:
             continue
         ecarts = ecarts_journaliers(valeurs_derive(obs_var, deja), voisines_obs)
-        periodes = detecter_derive(ecarts, planchers, sigma_min=sigma_min)
+        rebasages = rebasages_station(conn, station_id, vid)
+        periodes = detecter_derive(ecarts, planchers, sigma_min=sigma_min, rebasages=rebasages)
         evenements += evaluer_derive(obs_var, variable, periodes)
     return evenements
 
@@ -1021,8 +1098,34 @@ def controler_station(
     if not evenements:
         return 0
 
+    # Époque de rebasage dans la clé (#237) : après un rebasage, un nouvel épisode sur une heure
+    # déjà flaggée par l'ancien est un nouvel événement (sinon il serait neutralisé avec
+    # l'ancien). L'époque, et non `debut_derive` brut, reste stable si ce début bouge un peu.
+    bases: dict[int, list[date]] = {}
+    for vid_r, depuis in conn.execute(
+        select(rebasages_derive.c.variable_id, rebasages_derive.c.depuis)
+        .where(rebasages_derive.c.station_id == station_id)
+        .order_by(rebasages_derive.c.depuis)
+    ):
+        bases.setdefault(vid_r, []).append(depuis)
+
+    def epoque(vid: int, debut: str | None) -> date | None:
+        if debut is None:
+            return None
+        jour = date.fromisoformat(debut)
+        # Strict, comme la neutralisation (`debut <= depuis`) : un épisode commencé le jour
+        # même d'un rebasage appartient à l'époque d'avant.
+        return max((b for b in bases.get(vid, []) if b < jour), default=None)
+
     existants = {
-        (r.variable_id, r.observation_id, r.window_start, r.window_end, r.flag)
+        (
+            r.variable_id,
+            r.observation_id,
+            r.window_start,
+            r.window_end,
+            r.flag,
+            epoque(r.variable_id, r.debut),
+        )
         for r in conn.execute(
             select(
                 qc_events.c.variable_id,
@@ -1030,6 +1133,7 @@ def controler_station(
                 qc_events.c.window_start,
                 qc_events.c.window_end,
                 qc_events.c.flag,
+                qc_events.c.details["debut_derive"].astext.label("debut"),
             ).where(
                 qc_events.c.station_id == station_id,
                 qc_events.c.algorithm_version == ALGORITHME,
@@ -1040,7 +1144,8 @@ def controler_station(
     a_inserer = []
     for ev in evenements:
         vid = id_par_code[ev.variable]
-        cle = (vid, ev.observation_id, ev.window_start, ev.window_end, ev.flag)
+        debut = ev.details.get("debut_derive")
+        cle = (vid, ev.observation_id, ev.window_start, ev.window_end, ev.flag, epoque(vid, debut))
         if cle not in existants:
             existants.add(cle)
             a_inserer.append(
