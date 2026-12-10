@@ -3,13 +3,16 @@ import { Status } from "../components/Status";
 import { relative, utc } from "../data";
 import type { Resource } from "../hooks/useResource";
 import type { StatutSource } from "../types";
+import { etatsPipeline, libelleEtat } from "./PipelineSection";
 
 interface HealthSectionProps {
   health: Resource<"sante">;
+  scores: Resource<"scores">;
   now: number;
 }
 
-export function HealthSection({ health, now }: HealthSectionProps) {
+export function HealthSection({ health, scores, now }: HealthSectionProps) {
+  const { station } = etatsPipeline(scores.data);
   const healthStatus: StatutSource =
     health.data?.statut === "ok"
       ? "ok"
@@ -28,8 +31,9 @@ export function HealthSection({ health, now }: HealthSectionProps) {
           Quelle source de prévision colle le mieux à la réalité, ici&nbsp;?
         </h1>
         <p className="hero-description">
-          Observons les prévisions côte à côte. Les observations de notre
-          station locale permettront bientôt de mesurer leur fiabilité.
+          {station
+            ? "Observons les prévisions côte à côte et mesurons leur fiabilité face aux observations de notre station locale."
+            : "Observons les prévisions côte à côte. Les observations de notre station locale permettront de mesurer leur fiabilité."}
         </p>
         <div className="health-line">
           <Status
@@ -64,12 +68,35 @@ export function HealthSection({ health, now }: HealthSectionProps) {
         </span>
         <div>
           <span className="eyebrow">DU CÔTÉ DU TERRAIN</span>
-          <h2>La station se prépare.</h2>
-          <p>
-            Les prévisions arrivent chaque heure. <br />
-            Les observations locales sont à venir.
-          </p>
-          <span className="pending-label">En attente de mise en service</span>
+          {station ? (
+            <>
+              <h2>La station est en service.</h2>
+              <p>
+                Les prévisions arrivent chaque heure. <br />
+                Les observations locales servent de référence.
+              </p>
+              <span className="pending-label live">En service</span>
+            </>
+          ) : station === false ? (
+            <>
+              <h2>La station se prépare.</h2>
+              <p>
+                Les prévisions arrivent chaque heure. <br />
+                Les observations locales sont à venir.
+              </p>
+              <span className="pending-label">
+                En attente de mise en service
+              </span>
+            </>
+          ) : (
+            <>
+              <h2>La station locale.</h2>
+              <p>Les prévisions arrivent chaque heure.</p>
+              <span className="pending-label">
+                {libelleEtat(null, scores.error)}
+              </span>
+            </>
+          )}
         </div>
       </aside>
     </section>
