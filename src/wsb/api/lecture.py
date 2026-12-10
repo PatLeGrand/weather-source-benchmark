@@ -28,6 +28,9 @@ Contrat :
   `source` (code, `null` hors `selected`), `p_meilleur`, `candidats` (`source`, `n`, `mae`,
   `mae_ic_bas/haut`, `p_meilleur`), `motif`, `periode_debut/fin`, `decide_le`,
   `valide_jusqu_au`, `algorithm_version`, `expiree` (`valide_jusqu_au` < maintenant).
+  `score` (`mae` ou `ets`) et `seuil` (mm, ETS seulement) ; pour la pluie (#257, score `ets`),
+  chaque candidat ajoute `ets`, `d_ets` (premier moins la source), `d_ets_ic_bas/haut` et
+  `p_bh`, et `mae*` valent `null`.
 """
 
 import os
@@ -393,23 +396,42 @@ def decision_json(
     sources_codes: Mapping[int, str],
     maintenant: datetime,
 ) -> dict[str, Any]:
-    """Une décision du journal telle quelle ; sans IC du MAE, pas de P(meilleur) exposée."""
-    candidats = [
-        {
+    """Une décision du journal telle quelle ; pas de P(meilleur) exposée sans IC.
+
+    Score `mae` : P(meilleur) seulement avec l'IC du MAE. Score `ets` (#257, pluie) : champs
+    `ets`, `d_ets` (premier moins la source), son IC et `p_bh` ; P(meilleur) seulement si la
+    décision n'est pas `insufficient_data` (chaque différence au premier a alors son IC).
+    """
+    ets = d.score == "ets"
+    candidats = []
+    for c in d.candidats:
+        candidat: dict[str, Any] = {
             "source": sources_codes.get(c.provider_model_id, str(c.provider_model_id)),
             "n": c.n,
             "mae": c.mae,
             "mae_ic_bas": c.mae_ci_low,
             "mae_ic_haut": c.mae_ci_high,
-            "p_meilleur": c.p_meilleur if c.mae_ci_low is not None else None,
         }
-        for c in d.candidats
-    ]
+        if ets:
+            avec_ic = d.status != "insufficient_data" and c.ets is not None
+            candidat |= {
+                "p_meilleur": c.p_meilleur if avec_ic else None,
+                "ets": c.ets,
+                "d_ets": c.d_ets,
+                "d_ets_ic_bas": c.d_ets_ci_low,
+                "d_ets_ic_haut": c.d_ets_ci_high,
+                "p_bh": c.p_bh,
+            }
+        else:
+            candidat["p_meilleur"] = c.p_meilleur if c.mae_ci_low is not None else None
+        candidats.append(candidat)
     retenue = d.provider_model_id
     return {
         "variable": variables_codes.get(d.variable_id, str(d.variable_id)),
         "lead_bin": d.lead_bin,
         "fenetre": d.fenetre,
+        "score": d.score,
+        "seuil": d.seuil,
         "statut": d.status,
         "source": None if retenue is None else sources_codes.get(retenue, str(retenue)),
         "p_meilleur": d.p_meilleur,

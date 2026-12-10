@@ -586,6 +586,9 @@ metric_aggregates = Table(
 # Seules les fenêtres avec IC sont décidables (`jour` n'en a pas).
 FENETRES_DECISION = ("30j", "90j", "cumul")
 STATUTS_SELECTION = ("selected", "tied", "insufficient_data")
+# Score qui départage les candidats (#257) : `mae` (plus petit = meilleur) ou `ets` au seuil
+# `seuil` en mm (plus grand = meilleur, pluie).
+SCORES_SELECTION = ("mae", "ets")
 
 selections = Table(
     "selections",
@@ -607,6 +610,9 @@ selections = Table(
     Column("valide_jusqu_au", DateTime(timezone=True), nullable=False),
     # Hystérésis (#201) : source retenue par la règle sur la période mais pas encore adoptée.
     Column("challenger_id", SmallInteger, ForeignKey("provider_models.id")),
+    # Score de la décision (#257) ; les décisions antérieures sont des MAE.
+    Column("score", Text, nullable=False, server_default=text("'mae'")),
+    Column("seuil", Double),
     CheckConstraint(_dans("lead_bin", LEAD_BINS), name="lead_bin"),
     CheckConstraint(_dans("fenetre", FENETRES_DECISION), name="fenetre"),
     CheckConstraint(_dans("status", STATUTS_SELECTION), name="status"),
@@ -638,6 +644,13 @@ selections = Table(
         " AND candidats @> jsonb_build_array("
         "jsonb_build_object('provider_model_id', challenger_id)))",
         name="challenger",
+    ),
+    CheckConstraint(_dans("score", SCORES_SELECTION), name="score"),
+    # Un seuil (mm, > 0) pour l'ETS et lui seul.
+    CheckConstraint(
+        "(score = 'ets') = (seuil IS NOT NULL)"
+        " AND (seuil IS NULL OR (seuil > 0 AND seuil < 'Infinity'))",
+        name="seuil",
     ),
     # Dernière décision par cellule.
     Index(None, "variable_id", "lead_bin", "fenetre", "decide_le"),

@@ -106,12 +106,21 @@ export interface CandidatSelection {
   mae_ic_bas: number | null;
   mae_ic_haut: number | null;
   p_meilleur: number | null;
+  /** Décisions au score `ets` (pluie, #257) : ETS et différence au premier (premier − source). */
+  ets?: number | null;
+  d_ets?: number | null;
+  d_ets_ic_bas?: number | null;
+  d_ets_ic_haut?: number | null;
+  p_bh?: number | null;
 }
 export interface Decision {
   variable: string;
   lead_bin: string;
   fenetre: "30j" | "90j" | "cumul";
   statut: "selected" | "tied" | "insufficient_data";
+  /** `mae` : plus petit = meilleur ; `ets` (pluie) : plus grand = meilleur, au `seuil` en mm. */
+  score?: "mae" | "ets";
+  seuil?: number | null;
   /** Code de la source retenue ; `null` sauf si `statut` vaut `selected`. */
   source: string | null;
   p_meilleur: number | null;
