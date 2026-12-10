@@ -38,3 +38,10 @@ le QC, l’appariement et les erreurs descriptives. Son critère de sortie reste
 **30 jours consécutifs à > 98 % de complétude d’ingestion**, à démontrer.
 La rigueur statistique et les classements avec IC, puis le dashboard et l’extension
 multi-stations, sont des étapes ultérieures.
+
+La phase 2 sort sur **une conclusion défendable avec IC sur ≥ 3 mois**. `wsb sortie-phase2`
+le vérifie à partir des décisions du job hebdomadaire : il faut une décision `selected`
+encore valide, avec IC, sans source maintenue par l’hystérésis, et au moins 90 jours
+calendaires depuis la mise en service (la plus récente s’il y a plusieurs stations).
+Sinon, la commande dit ce qui manque à chaque cellule : durée, effectif ou IC qui se
+chevauchent. Une conclusion saisonnière demande 12 mois.
