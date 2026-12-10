@@ -16,7 +16,7 @@ rapport l'annonce en `insufficient_data` au lieu de rester muet.
 """
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -30,6 +30,7 @@ from wsb.schema import (
     LEAD_BINS,
     forecast_runs,
     forecasts,
+    models,
     pairs,
     provider_models,
     providers,
@@ -148,6 +149,47 @@ def plancher_applicable(
         if commence_avant_fin and finit_apres_debut:
             retenus.append(float(v.floor))
     return max(retenus) if retenus else None
+
+
+def modeles_sources(conn: Connection) -> dict[str, str | None]:
+    """`fournisseur/modèle` → modèle numérique sous-jacent (`models.code`), None = inconnu."""
+    rows = conn.execute(
+        select(
+            providers.c.code.label("provider"),
+            provider_models.c.code.label("provider_model"),
+            models.c.code.label("modele"),
+        )
+        .select_from(provider_models)
+        .join(providers, providers.c.id == provider_models.c.provider_id)
+        .outerjoin(models, models.c.id == provider_models.c.model_id)
+    ).all()
+    return {f"{r.provider}/{r.provider_model}": r.modele for r in rows}
+
+
+def groupes_modeles(
+    sources: Iterable[str], modeles: Mapping[str, str | None]
+) -> list[tuple[str | None, list[str]]]:
+    """Sources groupées par modèle sous-jacent (modèles connus triés, puis inconnu)."""
+    groupes: dict[str | None, list[str]] = {}
+    for src in sorted(set(sources)):
+        groupes.setdefault(modeles.get(src), []).append(src)
+    connus = sorted((m, s) for m, s in groupes.items() if m is not None)
+    return [*connus, *([(None, groupes[None])] if None in groupes else [])]
+
+
+def formater_modeles(sources: Iterable[str], modeles: Mapping[str, str | None]) -> list[str]:
+    """Lignes « modèles sous-jacents » : partages et sources au modèle inconnu signalés."""
+    sortie = [
+        "Modèles sous-jacents (des sources du même modèle ne sont pas des avis indépendants) :"
+    ]
+    for modele, membres in groupes_modeles(sources, modeles):
+        if modele is None:
+            sortie.append(f"  modèle inconnu : {', '.join(membres)}")
+        elif len(membres) > 1:
+            sortie.append(f"  {modele} (partagé) : {', '.join(membres)}")
+        else:
+            sortie.append(f"  {modele} : {membres[0]}")
+    return sortie
 
 
 def charger_lignes(
@@ -375,8 +417,12 @@ def formater(
     fin: datetime,
     incertitude: Incertitude | None = None,
     sans_mise_en_service: Sequence[str] = (),
+    modeles: Mapping[str, str | None] | None = None,
 ) -> str:
-    """Tableau texte ; sans `incertitude`, précédé du bandeau « aucune conclusion »."""
+    """Tableau texte ; sans `incertitude`, précédé du bandeau « aucune conclusion ».
+
+    Avec `modeles`, une section regroupe les sources par modèle sous-jacent (#210).
+    """
     fmt = "%Y-%m-%d %H:%MZ"
     if incertitude is None:
         premiere = BANDEAU
@@ -412,6 +458,8 @@ def formater(
         for li in lignes
     ]
     sortie = [*tete, "", *_tableau(entetes, corps, {2, 3, 4, 5})]
+    if modeles is not None:
+        sortie += ["", *formater_modeles((li.source for li in lignes), modeles)]
     if incertitude is None:
         return "\n".join(sortie)
 

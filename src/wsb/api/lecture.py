@@ -45,6 +45,7 @@ from wsb.db import create_engine_utc
 from wsb.pipeline.appariement import ALGORITHME, en_service, qc_valide
 from wsb.pipeline.fiabilite import ALGORITHME as ALGORITHME_FIABILITE
 from wsb.pipeline.metriques import ALGORITHME as ALGORITHME_METRIQUES
+from wsb.pipeline.rapport import groupes_modeles
 from wsb.pipeline.selections import DecisionJournalisee, dernieres_decisions
 from wsb.registry import Registre, load_registry
 from wsb.schema import (
@@ -53,6 +54,7 @@ from wsb.schema import (
     job_runs,
     locations,
     metric_aggregates,
+    models,
     observations,
     pairs,
     provider_models,
@@ -269,6 +271,7 @@ def _requete_scores(
             ma.c.period_start,
             ma.c.period_end,
             (providers.c.code + "/" + provider_models.c.code).label("source"),
+            models.c.code.label("modele"),
             ma.c.n,
             ma.c.statut,
             ma.c.me,
@@ -297,6 +300,7 @@ def _requete_scores(
             .join(variables, variables.c.id == ma.c.variable_id)
             .join(provider_models, provider_models.c.id == ma.c.provider_model_id)
             .join(providers, providers.c.id == provider_models.c.provider_id)
+            .outerjoin(models, models.c.id == provider_models.c.model_id)
             .outerjoin(
                 rs,
                 and_(
@@ -327,7 +331,11 @@ def _metrique(valeur: float, bas: float | None, haut: float | None) -> dict[str,
 
 def cellules_scores(lignes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Regroupe les lignes SQL par cellule. Sans IC du MAE, la P(meilleur) n'est pas exposée
-    et la source n'est pas `classee` : aucune valeur de classement sans intervalle."""
+    et la source n'est pas `classee` : aucune valeur de classement sans intervalle.
+
+    Chaque source porte son modèle sous-jacent (`modele`, None = inconnu) et `modele_partage` ;
+    `modeles` regroupe les sources de la cellule par modèle (#210) : des sources du même
+    modèle ne sont pas des avis indépendants."""
     cellules: dict[tuple[str, str, str], dict[str, Any]] = {}
     for r in lignes:
         cle = (r["variable"], r["lead_bin"], r["fenetre"])
@@ -351,6 +359,7 @@ def cellules_scores(lignes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
         cellule["sources"].append(
             {
                 "source": r["source"],
+                "modele": r.get("modele"),
                 "n": int(r["n"]),
                 "statut": r["statut"],
                 "classee": r["statut"] == "ok" and avec_ic and p is not None,
@@ -362,6 +371,12 @@ def cellules_scores(lignes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
         )
     for cellule in cellules.values():
         cellule["sources"].sort(key=lambda s: s["source"])  # ordre alphabétique, pas un rang
+        par_source = {s["source"]: s["modele"] for s in cellule["sources"]}
+        groupes = groupes_modeles(par_source, par_source)
+        partages = {m for m, membres in groupes if m is not None and len(membres) > 1}
+        for src in cellule["sources"]:
+            src["modele_partage"] = src["modele"] in partages
+        cellule["modeles"] = [{"modele": m, "sources": membres} for m, membres in groupes]
     return sorted(
         cellules.values(),
         key=lambda c: (c["variable"], LEAD_BINS.index(c["lead_bin"]), c["fenetre"]),
