@@ -54,6 +54,14 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
     pourra exclure qu'avec une référence indépendante (stations voisines, #169) ;
   - seules les heures normalisées après le déploiement ont un rayonnement, sauf rejeu.
 - **`PLUIE_INCOHERENTE`** (informatif) : écart entre `rainin` et `P(H)` ; n'exclut pas des scores.
+- **`CLOCK_DRIFT`** (informatif, journée UTC, toutes les variables observées, #212) : horloge de
+  la station suspecte. Pour une réponse WU `all/1day` par heure, écart = réception côté VPS −
+  dernier `obsTimeUtc` ; drapeau si la médiane du jour (≥ 12 h mesurées) sort de
+  [−seuil, 5 min + seuil], seuil `WSB_HORLOGE_SEUIL_S` (120 s par défaut). Rien n'est recalé :
+  quelques minutes ne changent pas l'heure appariée. Alerte Discord sur 24 h glissantes. Limites :
+  si WU date les relevés à leur réception, on mesure la latence de WU, pas la station ; une
+  station hors ligne plus de 12 h sur 24 donne un grand écart positif (« en retard ? ») qui
+  signale en fait la panne, déjà couverte par l'alerte « station muette ».
 - **`SENSOR_DRIFT`** (exclu, sur `temperature_2m`, #170) : dérive du capteur face aux stations
   officielles voisines (#169). Chaque voisine est d'abord recentrée sur son décalage habituel
   (médiane de ses écarts par paire avec les autres voisines) : la référence ne saute pas quand
@@ -78,6 +86,12 @@ normalisées sans jamais supprimer ni modifier une valeur. Les tables `observati
   - une dérive plus lente qu'environ 0,05 °C/jour est absorbée par la référence glissante ;
   - un changement durable et légitime (capteur remplacé, station déplacée) reste en dérive
     jusqu'à décision humaine (#237) ;
+  - cette décision se prend avec `wsb derive-rebaser --station sta-01 --variable temperature_2m
+    --depuis AAAA-MM-JJ --motif "capteur remplacé"`, journalisée en ajout seul
+    (`rebasages_derive`). L'épisode en cours est clos à ce jour UTC, et ses flags restent
+    dans le journal. Ils n'excluent plus les heures à partir de ce jour, mais celles
+    d'avant restent exclues. La surveillance repart avec une référence prise après cette
+    date, donc après 20 jours valides ;
   - les décalages des voisines sont recalculés sur tout leur historique à chaque passage ;
   - après une dérive, la surveillance reprend une fois 20 jours normaux accumulés ;
   - sans plancher, ou avec moins de 2 voisines, rien n'est flaggé.

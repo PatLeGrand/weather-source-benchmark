@@ -459,6 +459,45 @@ def report(
     typer.echo(selection_hebdo.formater_decisions(decisions, code, sources))
 
 
+@app.command("derive-rebaser")
+def derive_rebaser(
+    station: Annotated[str, typer.Option(help="Code de la station (ex. sta-01).")],
+    variable: Annotated[str, typer.Option(help="Variable surveillée (ex. temperature_2m).")],
+    depuis: Annotated[str, typer.Option(help="Jour UTC YYYY-MM-DD de reprise de la surveillance.")],
+    motif: Annotated[str, typer.Option(help="Raison : capteur remplacé, station déplacée…")],
+) -> None:
+    """Relance la surveillance SENSOR_DRIFT à partir d'un jour UTC (#237).
+
+    Décision humaine journalisée en ajout seul (`rebasages_derive`) : la référence du CUSUM
+    repart de ce jour, et les flags d'un épisode antérieur n'excluent plus les heures suivantes.
+    """
+    from datetime import UTC, date, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    from wsb.db import create_engine_utc
+    from wsb.pipeline import qc
+
+    try:
+        jour = date.fromisoformat(depuis)
+    except ValueError:
+        raise typer.BadParameter("Jour attendu : YYYY-MM-DD", param_hint="--depuis") from None
+    engine = create_engine_utc()
+    try:
+        with engine.begin() as conn:
+            message = qc.enregistrer_rebasage(
+                conn, station, variable, jour, motif, datetime.now(UTC)
+            )
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from None
+    except IntegrityError:
+        # Même décision enregistrée en parallèle : la contrainte unique tranche.
+        raise typer.BadParameter(f"rebasage déjà enregistré au {jour}") from None
+    finally:
+        engine.dispose()
+    typer.echo(message)
+
+
 @app.command("sortie-phase2")
 def sortie_phase2() -> None:
     """Critère de sortie de la phase 2 (#211) : une conclusion défendable avec IC sur ≥ 3 mois.

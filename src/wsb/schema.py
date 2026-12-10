@@ -188,6 +188,21 @@ uncertainty_floors = Table(
     CheckConstraint("justification <> ''", name="justification"),
 )
 
+# Décisions humaines (#237) : la surveillance SENSOR_DRIFT repart du jour UTC `depuis` ;
+# ajout seul (migration 0022).
+rebasages_derive = Table(
+    "rebasages_derive",
+    metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("station_id", SmallInteger, ForeignKey("stations.id"), nullable=False),
+    Column("variable_id", SmallInteger, ForeignKey("variables.id"), nullable=False),
+    Column("depuis", Date, nullable=False),
+    Column("motif", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("station_id", "variable_id", "depuis"),
+    CheckConstraint("motif <> ''", name="motif"),
+)
+
 providers = Table(
     "providers",
     metadata,

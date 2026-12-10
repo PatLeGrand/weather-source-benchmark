@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import Connection, insert, select, text, update
 
 from wsb.completude import bilan_journalier
-from wsb.pipeline import qc
+from wsb.pipeline import horloge, qc
 from wsb.providers.base import make_client
 from wsb.schema import alerts
 
@@ -130,6 +130,15 @@ def _derives(conn: Connection, maintenant: datetime) -> dict[str, str]:
             JOIN variables v ON v.id = e.variable_id
             WHERE e.flag = 'SENSOR_DRIFT' AND e.algorithm_version = :version
               AND e.window_end <= :maintenant
+              -- Épisode clos par un rebasage humain (#237) : plus d'alerte.
+              AND NOT EXISTS (
+                  SELECT FROM rebasages_derive r
+                  WHERE r.station_id = e.station_id AND r.variable_id = e.variable_id
+                    AND (e.details->>'debut_derive')::date <= r.depuis
+                    AND r.depuis <= CAST(
+                        CAST(:maintenant AS timestamptz) AT TIME ZONE 'UTC' AS date
+                    )
+              )
             GROUP BY s.code, v.code, v.unit, e.details->>'debut_derive'
             HAVING max(e.window_end) >= :depuis
         """),
@@ -146,6 +155,26 @@ def _derives(conn: Connection, maintenant: datetime) -> dict[str, str]:
         )
         for station, variable, unite, debut, ecart in lignes
     }
+
+
+def _horloges(conn: Connection, maintenant: datetime) -> dict[str, str]:
+    """Dérive d'horloge des stations lues par l'API WU, sur les 24 dernières heures (#212)."""
+    codes = conn.execute(
+        text("""
+            SELECT s.code FROM stations s
+            WHERE s.active AND (s.commissioned_on IS NULL OR s.commissioned_on <= :jour)
+            ORDER BY s.code
+        """),
+        {"jour": maintenant.date()},
+    ).scalars()
+    marge = horloge.seuil()
+    alertes = {}
+    for code in codes:
+        mesures = horloge.ecarts(conn, code, maintenant - horloge.FENETRE, maintenant)
+        derive = horloge.evaluer(mesures, marge)
+        if derive is not None:
+            alertes[f"horloge:{code}"] = f"Horloge de la station {code} : {horloge.decrire(derive)}"
+    return alertes
 
 
 def _sauvegarde(temoin: Path, maintenant: datetime) -> dict[str, str]:
@@ -177,6 +206,7 @@ def conditions(conn: Connection, maintenant: datetime, temoin: Path) -> dict[str
         | _jobs_en_echec(conn)
         | _quotas(conn, maintenant)
         | _derives(conn, maintenant)
+        | _horloges(conn, maintenant)
         | _sauvegarde(temoin, maintenant)
     )
 
