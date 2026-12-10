@@ -294,6 +294,12 @@ h1 {
   border: 1px solid currentColor;
   border-radius: 50%;
 }
+.pending-label.live {
+  color: var(--accent);
+}
+.pending-label.live:before {
+  background: currentColor;
+}
 .section-heading {
   display: flex;
   justify-content: space-between;

@@ -36,6 +36,9 @@ export default function App() {
   }).toString();
   const scores = useResource("scores", scoresQuery);
   const selections = useResource("selections", scoresQuery);
+  // État global de la station et des scores : sans filtre de variable ni d'échéance,
+  // pour ne pas dépendre de la vue choisie (fenêtre cumul : réponse plus légère).
+  const etatScores = useResource("scores", "fenetre=cumul");
 
   return (
     <>
@@ -44,7 +47,7 @@ export default function App() {
       </a>
       <Header isMock={isMock} theme={theme} cycle={cycle} />
       <main>
-        <HealthSection health={health} now={now} />
+        <HealthSection health={health} scores={etatScores} now={now} />
 
         <SourcesSection sources={sources} now={now} />
 
@@ -67,7 +70,7 @@ export default function App() {
           names={view.names}
         />
 
-        <PipelineSection sources={sources} />
+        <PipelineSection sources={sources} scores={etatScores} />
       </main>
       <Footer />
     </>
