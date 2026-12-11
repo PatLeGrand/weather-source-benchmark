@@ -7,6 +7,14 @@ Contrat :
   succès ; « inconnu » sans succès ; « ok » si le dernier payload HTTP 200 (hors quarantaine)
   a moins de `cadence_snapshot_h` (registre, recopié en base par le seed) + 1 h ; sinon
   « retard ».
+- `/api/stations` (#264) : stations actives, `source` normalisée (`wu-pws/<id>` ou
+  `station:<code>`), `derniere_collecte` (dernière réponse HTTP 200 hors quarantaine),
+  `derniere_observation` (dernière heure valide : QC et mise en service, comme l'appariement).
+  Heure attendue = dernière heure close (`maintenant - CLOTURE`, tronquée à l'heure) ;
+  `statut` « ok » si la dernière observation date au plus d'une heure avant, sinon « retard » ;
+  « inconnu » avant la mise en service ou sans observation valide. `completude_24h` : heures
+  avec au moins une observation valide sur les 24 heures closes, rapportées aux heures
+  postérieures à la mise en service (`null` s'il n'y en a aucune).
 - `/api/previsions`, `exclues` : sources actives sans valeur comparable pour la variable,
   `[{source, raison}]`, raison « variable non servie » ou « sémantique non tranchée »
   (`semantique: inconnue` dans le registre). Champ additif, trié par `source` ; une source
@@ -48,6 +56,7 @@ from wsb.db import create_engine_utc
 from wsb.pipeline.appariement import ALGORITHME, en_service, qc_valide
 from wsb.pipeline.fiabilite import ALGORITHME as ALGORITHME_FIABILITE
 from wsb.pipeline.metriques import ALGORITHME as ALGORITHME_METRIQUES
+from wsb.pipeline.observations import CLOTURE, source_station
 from wsb.pipeline.rapport import groupes_modeles
 from wsb.pipeline.selections import DecisionJournalisee, dernieres_decisions
 from wsb.registry import Registre, load_registry
@@ -62,6 +71,7 @@ from wsb.schema import (
     pairs,
     provider_models,
     providers,
+    raw_payloads,
     reliability_scores,
     sensors,
     stations,
@@ -84,6 +94,7 @@ SANS_STATION = "aucune station pour ce lieu"
 NON_MESUREE = "variable non mesurée par la station"
 PAS_EN_SERVICE = "station pas encore en service"
 SANS_OBSERVATION = "aucune observation valide sur la période"
+HEURES_COMPLETUDE = 24
 
 
 def iso_utc(dt: datetime | None) -> str | None:
@@ -130,6 +141,36 @@ def raison_observations(
     if mise_en_service is None or datetime.combine(mise_en_service, time(), UTC) > maintenant:
         return PAS_EN_SERVICE
     return SANS_OBSERVATION if valides == 0 else None
+
+
+def heure_attendue(maintenant: datetime) -> datetime:
+    """Dernière heure normalisable : l'heure H n'est close qu'à H + `CLOTURE`."""
+    return (maintenant - CLOTURE).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def en_service_le(mise_en_service: date | None, instant: datetime) -> bool:
+    """Vrai dès 00:00 UTC le jour de la mise en service (date UTC)."""
+    return mise_en_service is not None and datetime.combine(mise_en_service, time(), UTC) <= instant
+
+
+def statut_station(
+    derniere_observation: datetime | None, mise_en_service: date | None, maintenant: datetime
+) -> str:
+    """« ok » si la dernière heure observée valide date au plus d'une heure avant l'attendue.
+
+    « inconnu » avant la mise en service ou sans aucune heure valide.
+    """
+    if not en_service_le(mise_en_service, maintenant) or derniere_observation is None:
+        return "inconnu"
+    return "ok" if derniere_observation >= heure_attendue(maintenant) - MARGE_RETARD else "retard"
+
+
+def heures_attendues(mise_en_service: date | None, fin: datetime) -> int:
+    """Heures de `]fin - 24 h, fin]` postérieures à la mise en service (0 à 24)."""
+    if mise_en_service is None:
+        return 0
+    debut = datetime.combine(mise_en_service, time(), UTC)
+    return max(0, min(HEURES_COMPLETUDE, int((fin - debut) // timedelta(hours=1))))
 
 
 def sources_exclues(registre: Registre, actives: set[str], variable: str) -> list[dict[str, str]]:
@@ -545,6 +586,66 @@ def creer_app(
                     "appels_24h": int(ligne["appels"]),
                     "incidents_24h": int(ligne["incidents"]),
                     "completude_24h": completude,
+                }
+            )
+        return resultat
+
+    @api.get("/stations")
+    def liste_stations(conn: Conn) -> list[dict[str, Any]]:
+        instant = maintenant()
+        fin = heure_attendue(instant)
+        valide = and_(qc_valide(), en_service())
+        jointure = observations.join(stations, stations.c.id == observations.c.station_id)
+        resultat = []
+        for st in conn.execute(
+            select(stations.c.id, stations.c.code, stations.c.commissioned_on, locations.c.name)
+            .join(locations, locations.c.id == stations.c.location_id)
+            .where(stations.c.active)
+            .order_by(stations.c.code)
+        ):
+            source = source_station(conn, st.code)
+            derniere_collecte = conn.execute(
+                select(func.max(raw_payloads.c.fetched_at)).where(
+                    raw_payloads.c.source == source,
+                    raw_payloads.c.http_status == 200,
+                    raw_payloads.c.quarantine_reason.is_(None),
+                    raw_payloads.c.fetched_at <= instant,
+                )
+            ).scalar_one()
+            de_la_station = (observations.c.station_id == st.id, valide)
+            derniere_observation = conn.execute(
+                select(func.max(observations.c.valid_time))
+                .select_from(jointure)
+                .where(*de_la_station, observations.c.valid_time <= instant)
+            ).scalar_one()
+            # Une heure compte si au moins une variable y a une observation valide. La fenêtre
+            # porte sur l'heure tronquée (en UTC, indépendamment du fuseau de session) : une
+            # mesure à H:30 compte pour H, jamais pour une heure hors des 24 attendues.
+            heure = func.date_trunc("hour", observations.c.valid_time, "UTC")
+            heures = conn.execute(
+                select(func.count(func.distinct(heure)))
+                .select_from(jointure)
+                .where(
+                    *de_la_station,
+                    heure > fin - timedelta(hours=HEURES_COMPLETUDE),
+                    heure <= fin,
+                )
+            ).scalar_one()
+            attendues = heures_attendues(st.commissioned_on, fin)
+            resultat.append(
+                {
+                    "code": st.code,
+                    "nom": st.name,
+                    "source": source,
+                    "mise_en_service": (
+                        st.commissioned_on.isoformat() if st.commissioned_on else None
+                    ),
+                    "statut": statut_station(derniere_observation, st.commissioned_on, instant),
+                    "derniere_collecte": iso_utc(derniere_collecte),
+                    "derniere_observation": iso_utc(derniere_observation),
+                    "completude_24h": (
+                        round(min(100.0, 100 * heures / attendues), 1) if attendues else None
+                    ),
                 }
             )
         return resultat
