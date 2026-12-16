@@ -20,10 +20,13 @@ from wsb.api.lecture import (
     SANS_STATION,
     cellules_scores,
     creer_app,
+    heure_attendue,
+    heures_attendues,
     iso_utc,
     raison_observations,
     sources_exclues,
     statut_source,
+    statut_station,
 )
 from wsb.db import create_engine_utc
 from wsb.pipeline.fiabilite import ALGORITHME as ALGORITHME_FIABILITE
@@ -87,6 +90,37 @@ def test_statut_source(
     succes: datetime | None, incident: datetime | None, cadence: int, attendu: str
 ) -> None:
     assert statut_source(succes, incident, MAINTENANT, cadence) == attendu
+
+
+def test_heure_attendue() -> None:
+    """Heure H close à H + 45 min : à 12:00, la dernière heure normalisable est 11:00."""
+    assert heure_attendue(MAINTENANT) == MAINTENANT - H
+    assert heure_attendue(MAINTENANT + timedelta(minutes=45)) == MAINTENANT
+    assert heure_attendue(MAINTENANT + timedelta(minutes=44, seconds=59)) == MAINTENANT - H
+
+
+@pytest.mark.parametrize(
+    ("derniere", "service", "attendu"),
+    [
+        (MAINTENANT - 2 * H, date(2026, 11, 1), "ok"),  # attendue 11:00, une heure de marge
+        (MAINTENANT - 2 * H - timedelta(seconds=1), date(2026, 11, 1), "retard"),
+        (MAINTENANT, date(2026, 11, 1), "ok"),
+        (None, date(2026, 11, 1), "inconnu"),
+        (MAINTENANT, None, "inconnu"),
+        (MAINTENANT, date(2026, 11, 19), "inconnu"),  # pas encore en service
+        (MAINTENANT, date(2026, 11, 18), "ok"),  # en service dès 00:00 UTC
+    ],
+)
+def test_statut_station(derniere: datetime | None, service: date | None, attendu: str) -> None:
+    assert statut_station(derniere, service, MAINTENANT) == attendu
+
+
+def test_heures_attendues() -> None:
+    fin = MAINTENANT - H  # 2026-11-18 11:00 UTC
+    assert heures_attendues(date(2026, 11, 1), fin) == 24
+    assert heures_attendues(date(2026, 11, 18), fin) == 11  # 01:00 à 11:00
+    assert heures_attendues(date(2026, 11, 19), fin) == 0
+    assert heures_attendues(None, fin) == 0
 
 
 def test_cadences_du_registre() -> None:
@@ -924,6 +958,79 @@ def test_observations(base: tuple[Engine, TestClient]) -> None:
 
 
 @pytest.mark.db
+def test_stations(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    vide = client.get("/api/stations").json()
+    assert vide == [
+        {
+            "code": "sta-test",
+            "nom": "Station de test",
+            "source": "station:sta-test",
+            "mise_en_service": "2026-10-21",
+            "statut": "inconnu",
+            "derniere_collecte": None,
+            "derniere_observation": None,
+            "completude_24h": 0.0,
+        }
+    ]
+    _observations(engine)
+    # Heure attendue 11:00 ; fenêtre ]10:00 la veille, 11:00]. Heures valides : 23:00 la
+    # veille, 00:00 (pluie finie à 00:30) et 09:00 ; 11:00 est exclue par le QC, 12:00 est
+    # hors fenêtre mais reste la dernière observation valide. 3 / 24 = 12,5 %.
+    assert client.get("/api/stations").json() == [
+        vide[0]
+        | {
+            "statut": "ok",
+            "derniere_collecte": "2026-11-18T12:00:00Z",
+            "derniere_observation": "2026-11-18T12:00:00Z",
+            "completude_24h": 12.5,
+        }
+    ]
+    # Réponses écartées de `derniere_collecte` : erreur HTTP, quarantaine, futur. Une mesure
+    # valide à 11:30 la veille (tronquée à 11:00, borne basse exclue) est hors fenêtre : la
+    # complétude ne bouge pas.
+    with engine.begin() as conn:
+        _payload(conn, 60, "station:sta-test", MAINTENANT + 4 * H)
+        _payload(conn, 61, "station:sta-test", MAINTENANT + H, http_status=500)
+        recent = _payload(conn, 62, "station:sta-test", MAINTENANT + 2 * H, quarantine_reason="x")
+        sta = conn.execute(select(stations.c.id).where(stations.c.code == "sta-test")).scalar_one()
+        temp = conn.execute(
+            select(variables.c.id).where(variables.c.code == "temperature_2m")
+        ).scalar_one()
+        conn.execute(
+            insert(observations).values(
+                station_id=sta,
+                variable_id=temp,
+                valid_time=MAINTENANT - 24 * H - 30 * timedelta(minutes=1),
+                value=1.0,
+                payload_id=recent,
+            )
+        )
+    bornes = client.get("/api/stations").json()[0]
+    assert (bornes["derniere_collecte"], bornes["completude_24h"]) == ("2026-11-18T12:00:00Z", 12.5)
+
+    # À 15:45 : 15:00 attendue, dernière heure valide 13:00 → retard. Les réponses de 13:00
+    # (HTTP 500) et 14:00 (quarantaine) ne comptent pas, celle de 16:00 est future.
+    tard = creer_app(engine=engine, horloge=lambda: MAINTENANT + 3 * H + timedelta(minutes=45))
+    plus_tard = TestClient(tard).get("/api/stations").json()[0]
+    assert (plus_tard["statut"], plus_tard["derniere_collecte"]) == (
+        "retard",
+        "2026-11-18T12:00:00Z",
+    )
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(stations)
+            .where(stations.c.code == "sta-test")
+            .values(commissioned_on=date(2026, 11, 18))
+        )
+    # En service depuis 00:00 : 11 heures attendues, 00:00 (fenêtre commencée la veille) et
+    # 23:00 la veille ne comptent plus ; reste 09:00. 1 / 11 = 9,1 %.
+    jour = client.get("/api/stations").json()[0]
+    assert (jour["statut"], jour["completude_24h"]) == ("ok", 9.1)
+
+
+@pytest.mark.db
 def test_observations_mise_en_service(base: tuple[Engine, TestClient]) -> None:
     engine, client = base
     _observations(engine)
@@ -994,3 +1101,82 @@ def test_observations_capteurs(base: tuple[Engine, TestClient]) -> None:
 )
 def test_observations_erreurs(client: TestClient, params: dict[str, Any], code: int) -> None:
     assert client.get("/api/observations", params=params).status_code == code
+
+
+@pytest.mark.db
+def test_meteo(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    assert client.get("/api/meteo", params={"lieu": "inconnu"}).status_code == 404
+    sans = client.get("/api/meteo", params={"lieu": "sta-test"}).json()
+    assert sans["lieu"] == "sta-test" and sans["fenetre"] == "90j"
+    assert sans["genere_le"] == "2026-11-18T12:00:00Z"
+    codes = [v["variable"] for v in sans["variables"]]
+    assert "pressure_msl" not in codes and "wind_direction_10m" not in codes
+    temp = next(v for v in sans["variables"] if v["variable"] == "temperature_2m")
+    # ECMWF émise à 06 h : échéances 6 h et 7 h (6-24), 54 h (48-72) ; sans décision, médiane
+    # d'une seule source comparable. WeatherAPI (sans heure de run) reste à part.
+    assert [(p["t"], p["v"], p["lead_bin"], p["mode"], p["statut"]) for p in temp["points"]] == [
+        ("2026-11-18T12:00:00Z", 2.0, "6-24", "mediane_toutes", None),
+        ("2026-11-18T13:00:00Z", 3.5, "6-24", "mediane_toutes", None),
+        ("2026-11-20T12:00:00Z", 4.0, "48-72", "mediane_toutes", None),
+    ]
+    assert temp["decisions"] == {}
+    assert temp["a_part"] == [
+        {
+            "source": "weatherapi/forecast",
+            "modele": None,
+            "collecte_le": "2026-11-18T10:00:00Z",
+            "points": [{"t": "2026-11-18T14:00:00Z", "v": -1.25}],
+        }
+    ]
+    with engine.begin() as conn:
+        i = _ids(conn)
+        ecmwf, gfs = i["ecmwf_ifs025"], i["gfs_global"]
+        candidats = (
+            Candidat(ecmwf, 250, 1.0, 0.9, 1.1, 0.6),
+            Candidat(gfs, 250, 1.05, 0.9, 1.2, 0.4),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=i["temperature_2m"],
+                fenetre="90j",
+                status="selected",
+                provider_model_id=ecmwf,
+                p_meilleur=0.6,
+                candidats=candidats,
+                motif="ecmwf retenue",
+            ),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=i["temperature_2m"],
+                lead_bin="48-72",
+                fenetre="90j",
+                status="tied",
+                candidats=candidats,
+                motif="2 sources indiscernables de open-meteo/ecmwf_ifs025 — "
+                "open-meteo/gfs_global : écart 0.05 ≤ plancher 0.2",
+            ),
+        )
+    temp = next(
+        v
+        for v in client.get("/api/meteo", params={"lieu": "sta-test"}).json()["variables"]
+        if v["variable"] == "temperature_2m"
+    )
+    assert temp["points"][0] == {
+        "t": "2026-11-18T12:00:00Z",
+        "v": 2.0,
+        "lead_bin": "6-24",
+        "statut": "selected",
+        "expiree": False,
+        "mode": "source_retenue",
+        "sources": ["open-meteo/ecmwf_ifs025"],
+        "repli": None,
+    }
+    assert temp["points"][2]["mode"] == "mediane_indiscernables"
+    assert temp["points"][2]["sources"] == ["open-meteo/ecmwf_ifs025"]
+    assert set(temp["decisions"]) == {"6-24", "48-72"}
+    assert temp["decisions"]["6-24"]["source"] == "open-meteo/ecmwf_ifs025"
+    assert temp["decisions"]["6-24"]["candidats"][0]["mae_ic_bas"] == 0.9

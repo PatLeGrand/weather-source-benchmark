@@ -26,6 +26,7 @@ export default function App() {
   }, []);
   const health = useResource("sante");
   const sources = useResource("sources");
+  const stations = useResource("stations");
   const places = useResource("lieux");
   const variables = useResource("variables");
   const view = useForecastView(places.data, variables.data, sources.data);
@@ -49,7 +50,7 @@ export default function App() {
       <main>
         <HealthSection health={health} scores={etatScores} now={now} />
 
-        <SourcesSection sources={sources} now={now} />
+        <SourcesSection sources={sources} stations={stations} now={now} />
 
         <ForecastSection
           view={view}
