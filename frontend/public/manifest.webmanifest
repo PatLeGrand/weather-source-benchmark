@@ -1,0 +1,25 @@
+{
+  "name": "Météo Sorel-Tracy",
+  "short_name": "Météo sta-01",
+  "description": "Prévisions météo 48 h à la station du Cégep de Sorel-Tracy selon les meilleures sources évaluées.",
+  "start_url": "/meteo.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f9",
+  "theme_color": "#0d766b",
+  "lang": "fr-CA",
+  "icons": [
+    {
+      "src": "/icons/meteo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/meteo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

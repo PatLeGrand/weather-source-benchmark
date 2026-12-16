@@ -42,3 +42,11 @@ Le build est généré dans `frontend/dist/`, avec `base: '/'`. Pour un build mo
 Le serveur de production doit servir `/api` séparément (le proxy est réservé au dev).
 Les scores restent en attente des observations de la station ; les écarts affichés
 entre prévisions sont uniquement descriptifs.
+
+## Page météo PWA (`meteo.html`)
+
+Une seconde entrée Vite (`/meteo.html`) affiche les prévisions 48 h de `sta-01` à partir de
+`GET /api/meteo`, en heure de `America/Toronto`, avec le détail de fiabilité au clic sur chaque
+heure et une section séparée pour les sources non comparées. La page est installable sur Android
+(`manifest.webmanifest`, icônes locales et `sw-meteo.js` en production, sans mise en cache de
+`/api/`). En mode mock (`dev:mock`), elle est accessible sur `http://localhost:5173/meteo.html`.

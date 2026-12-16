@@ -138,6 +138,40 @@ export interface Selections {
   raison: string | null;
   decisions: Decision[];
 }
+export type ModeMeteo =
+  | "source_retenue"
+  | "mediane_indiscernables"
+  | "mediane_toutes";
+export interface PointMeteo {
+  t: ISODate;
+  v: number;
+  lead_bin: string;
+  statut: "selected" | "tied" | "insufficient_data" | null;
+  expiree: boolean;
+  mode: ModeMeteo;
+  sources: string[];
+  repli: string | null;
+}
+export interface SerieAPartMeteo {
+  source: string;
+  modele: string | null;
+  collecte_le: ISODate;
+  points: { t: ISODate; v: number }[];
+}
+export interface VariableMeteo {
+  variable: string;
+  unite: string;
+  points: PointMeteo[];
+  decisions: Record<string, Decision>;
+  a_part: SerieAPartMeteo[];
+  exclues: { source: string; raison: string }[];
+}
+export interface Meteo {
+  lieu: string;
+  fenetre: "30j" | "90j" | "cumul";
+  genere_le: ISODate;
+  variables: VariableMeteo[];
+}
 export interface Endpoints {
   sante: Sante;
   sources: Source[];
@@ -147,4 +181,5 @@ export interface Endpoints {
   observations: Observations;
   scores: Scores;
   selections: Selections;
+  meteo: Meteo;
 }
