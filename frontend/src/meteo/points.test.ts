@@ -169,4 +169,36 @@ describe("écrans", () => {
     expect(matrice(vide).every((n) => n === 0)).toBe(true);
     expect(matrice({ ...l, statut: "tied", egalite: ["a", "b", "c"] }).filter((n) => n === 3)).toHaveLength(34);
   });
+  it("Qui croire ? : pluie (ETS) retenue seulement avec l'IC de ΔETS", () => {
+    const ets = (bas: number | null, haut: number | null): Meteo => ({
+      ...meteo,
+      variables: [
+        {
+          variable: "precipitation_1h",
+          unite: "mm",
+          points: [],
+          decisions: {
+            "0-6": decision({
+              variable: "precipitation_1h",
+              score: "ets",
+              seuil: 0.2,
+              source: "a/x",
+              p_meilleur: 0.78,
+              candidats: [
+                { source: "a/x", n: 9, mae: null, mae_ic_bas: null, mae_ic_haut: null, p_meilleur: 0.78, ets: 0.41, d_ets: 0, d_ets_ic_bas: bas, d_ets_ic_haut: haut },
+              ],
+            }),
+          },
+          a_part: [],
+          exclues: [],
+        },
+      ],
+    });
+    expect(ligneSource("precipitation_1h", "Pluie", ets(-0.04, 0.04), undefined)).toMatchObject({ statut: "selected", p: 0.78 });
+    expect(ligneSource("precipitation_1h", "Pluie", ets(null, null), undefined).statut).toBe("insufficient_data");
+  });
+  it("semaine vide sans série de température", () => {
+    expect(semaine({ ...meteo, variables: [] }, now)).toEqual([]);
+    expect(creneaux({ ...meteo, variables: [] }, now)).toHaveLength(1);
+  });
 });

@@ -296,7 +296,9 @@ export function semaine(meteo: Meteo | undefined, maintenant: Date): Jour[] {
     .map((k) => {
       const pts = temps.get(k)!;
       const vs = pts.map((p) => p.v);
-      const sources = pts.flatMap((p) => (p.valeurs ?? []).map((x) => x.v));
+      const sources = pts
+        .flatMap((p) => (p.valeurs ?? []).map((x) => x.v))
+        .filter((v) => Number.isFinite(v));
       const min = Math.min(...vs);
       const max = Math.max(...vs);
       const pr = precs.get(k);

@@ -165,7 +165,7 @@ function Pastille({ f }: { f: Fiabilite }) {
 }
 
 function signe(v: number | null | undefined): string {
-  return v == null ? TIRET : `${fmtEntier(v)}°`;
+  return v == null || !Number.isFinite(v) ? TIRET : `${fmtEntier(v)}°`;
 }
 
 /* ---------- Écran Ici ---------- */
@@ -543,6 +543,12 @@ function EcranVent({ meteo, selections, now }: { meteo: Meteo; selections?: Sele
 
 function EcranSemaine({ meteo, now }: { meteo: Meteo; now: Date }) {
   const jours = useMemo(() => semaine(meteo, now), [meteo, now]);
+  if (!jours.length)
+    return (
+      <div className="pt-page pt-etat" role="status">
+        Aucune prévision de température pour les prochains jours.
+      </div>
+    );
   const lo = Math.floor(Math.min(...jours.map((j) => j.minSources)));
   const hi = Math.ceil(Math.max(...jours.map((j) => j.maxSources)));
   const N = 23;
