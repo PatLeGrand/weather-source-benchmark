@@ -642,7 +642,7 @@ def creer_app(
         heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
     ) -> dict[str, Any]:
         lieu_id, var = lieu_et_variable(conn, lieu, variable)
-        lignes, exclues = lignes_previsions(conn, lieu_id, var.id, variable, heures)
+        lignes, exclues = lignes_previsions(conn, lieu_id, var.id, variable, maintenant(), heures)
         series: dict[str, dict[str, Any]] = {}
         for ligne in lignes:
             serie = series.setdefault(
@@ -664,11 +664,15 @@ def creer_app(
         }
 
     def lignes_previsions(
-        conn: Connection, lieu_id: int, variable_id: int, variable: str, heures: int
+        conn: Connection,
+        lieu_id: int,
+        variable_id: int,
+        variable: str,
+        instant: datetime,
+        heures: int,
     ) -> tuple[list[RowMapping], list[dict[str, str]]]:
-        """Points du dernier run de chaque source sur `[maintenant, maintenant + heures]`, et
+        """Points du dernier run de chaque source sur `[instant, instant + heures]`, et
         sources exclues par le registre."""
-        instant = maintenant()
         params = {
             "lieu": lieu_id,
             "variable": variable_id,
@@ -721,7 +725,7 @@ def creer_app(
             var = vars_actives.get(code)
             if var is None:
                 continue
-            lignes, exclues = lignes_previsions(conn, int(lieu_id), var.id, code, heures)
+            lignes, exclues = lignes_previsions(conn, int(lieu_id), var.id, code, instant, heures)
             decisions = dernieres_decisions(conn, variable_id=var.id, fenetre=FENETRE_METEO)
             cellules = {d.lead_bin: cellule_meteo(d, codes_sources, instant) for d in decisions}
             series: dict[str, dict[str, Any]] = {}
