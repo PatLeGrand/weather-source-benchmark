@@ -327,6 +327,18 @@ export function mock<K extends keyof Endpoints>(
       incidents_24h: i === 3 ? 1 : 0,
       completude_24h: [100, 97.9, 100, 91.7][i],
     })),
+    stations: [
+      {
+        code: "sta-01",
+        nom: "Station locale (démo)",
+        source: "wu-pws/DEMO01",
+        mise_en_service: "2026-11-26",
+        statut: "ok",
+        derniere_collecte: iso(0),
+        derniere_observation: iso(-1),
+        completude_24h: 95.8,
+      },
+    ],
     lieux,
     variables,
     scores: (() => {

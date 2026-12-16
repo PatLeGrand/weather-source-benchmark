@@ -17,6 +17,18 @@ export interface Source {
   /** Pourcentage 0–100. */
   completude_24h: number | null;
 }
+export interface Station {
+  code: string;
+  nom: string;
+  /** Source normalisée : `wu-pws/<id>` ou `station:<code>`. */
+  source: string;
+  mise_en_service: string | null;
+  statut: Exclude<StatutSource, "erreur">;
+  derniere_collecte: ISODate | null;
+  derniere_observation: ISODate | null;
+  /** Heures observées valides sur les 24 dernières heures closes, 0–100. */
+  completude_24h: number | null;
+}
 export interface Lieu {
   code: string;
   nom: string;
@@ -141,6 +153,7 @@ export interface Selections {
 export interface Endpoints {
   sante: Sante;
   sources: Source[];
+  stations: Station[];
   lieux: Lieu[];
   variables: Variable[];
   previsions: Previsions;
