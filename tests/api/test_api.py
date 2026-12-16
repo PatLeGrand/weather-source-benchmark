@@ -994,3 +994,82 @@ def test_observations_capteurs(base: tuple[Engine, TestClient]) -> None:
 )
 def test_observations_erreurs(client: TestClient, params: dict[str, Any], code: int) -> None:
     assert client.get("/api/observations", params=params).status_code == code
+
+
+@pytest.mark.db
+def test_meteo(base: tuple[Engine, TestClient]) -> None:
+    engine, client = base
+    assert client.get("/api/meteo", params={"lieu": "inconnu"}).status_code == 404
+    sans = client.get("/api/meteo", params={"lieu": "sta-test"}).json()
+    assert sans["lieu"] == "sta-test" and sans["fenetre"] == "90j"
+    assert sans["genere_le"] == "2026-11-18T12:00:00Z"
+    codes = [v["variable"] for v in sans["variables"]]
+    assert "pressure_msl" not in codes and "wind_direction_10m" not in codes
+    temp = next(v for v in sans["variables"] if v["variable"] == "temperature_2m")
+    # ECMWF émise à 06 h : échéances 6 h et 7 h (6-24), 54 h (48-72) ; sans décision, médiane
+    # d'une seule source comparable. WeatherAPI (sans heure de run) reste à part.
+    assert [(p["t"], p["v"], p["lead_bin"], p["mode"], p["statut"]) for p in temp["points"]] == [
+        ("2026-11-18T12:00:00Z", 2.0, "6-24", "mediane_toutes", None),
+        ("2026-11-18T13:00:00Z", 3.5, "6-24", "mediane_toutes", None),
+        ("2026-11-20T12:00:00Z", 4.0, "48-72", "mediane_toutes", None),
+    ]
+    assert temp["decisions"] == {}
+    assert temp["a_part"] == [
+        {
+            "source": "weatherapi/forecast",
+            "modele": None,
+            "collecte_le": "2026-11-18T10:00:00Z",
+            "points": [{"t": "2026-11-18T14:00:00Z", "v": -1.25}],
+        }
+    ]
+    with engine.begin() as conn:
+        i = _ids(conn)
+        ecmwf, gfs = i["ecmwf_ifs025"], i["gfs_global"]
+        candidats = (
+            Candidat(ecmwf, 250, 1.0, 0.9, 1.1, 0.6),
+            Candidat(gfs, 250, 1.05, 0.9, 1.2, 0.4),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=i["temperature_2m"],
+                fenetre="90j",
+                status="selected",
+                provider_model_id=ecmwf,
+                p_meilleur=0.6,
+                candidats=candidats,
+                motif="ecmwf retenue",
+            ),
+        )
+        journaliser(
+            conn,
+            _decision(
+                variable_id=i["temperature_2m"],
+                lead_bin="48-72",
+                fenetre="90j",
+                status="tied",
+                candidats=candidats,
+                motif="2 sources indiscernables de open-meteo/ecmwf_ifs025 — "
+                "open-meteo/gfs_global : écart 0.05 ≤ plancher 0.2",
+            ),
+        )
+    temp = next(
+        v
+        for v in client.get("/api/meteo", params={"lieu": "sta-test"}).json()["variables"]
+        if v["variable"] == "temperature_2m"
+    )
+    assert temp["points"][0] == {
+        "t": "2026-11-18T12:00:00Z",
+        "v": 2.0,
+        "lead_bin": "6-24",
+        "statut": "selected",
+        "expiree": False,
+        "mode": "source_retenue",
+        "sources": ["open-meteo/ecmwf_ifs025"],
+        "repli": None,
+    }
+    assert temp["points"][2]["mode"] == "mediane_indiscernables"
+    assert temp["points"][2]["sources"] == ["open-meteo/ecmwf_ifs025"]
+    assert set(temp["decisions"]) == {"6-24", "48-72"}
+    assert temp["decisions"]["6-24"]["source"] == "open-meteo/ecmwf_ifs025"
+    assert temp["decisions"]["6-24"]["candidats"][0]["mae_ic_bas"] == 0.9
