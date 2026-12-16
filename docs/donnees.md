@@ -143,6 +143,9 @@ P(meilleur), `classee: false`. `GET /api/selections` : dernière décision par c
 `insufficient_data`, avec `expiree` si `valide_jusqu_au` est passé. Filtres : `variable`,
 `lead_bin`, `fenetre` ; `paires` compte les paires de la variable et de la tranche filtrées.
 Contrat détaillé : docstring de `src/wsb/api/lecture.py`.
+`GET /api/meteo?lieu=…&heures=…` (#266) compose la prévision de l'appli : source retenue si
+`selected`, médiane des sources indiscernables si `tied`, médiane de toutes sinon (règle dans
+`src/wsb/api/meteo.py`) ; OpenWeatherMap et WeatherAPI, sans heure d'émission, restent à part.
 
 ## Plancher d'incertitude (#168)
 `uncertainty_floors` (migration `0014`, ajout seul) : un plancher par station et variable,

@@ -4,9 +4,13 @@ import type {
   Decision,
   Endpoints,
   Lieu,
+  Meteo,
   Observations,
+  PointMeteo,
   ScoreSource,
+  SerieAPartMeteo,
   Variable,
+  VariableMeteo,
 } from "./types";
 
 const HOUR = 3_600_000;
@@ -61,6 +65,7 @@ const metrique = (valeur: number, marge: number) => ({
 });
 const sansIc = (valeur: number) => ({ valeur, ic_bas: null, ic_haut: null });
 const GEM = "open-meteo/gem_regional";
+const ECMWF = "open-meteo/ecmwf_ifs025";
 const RDPS = "environnement-canada/rdps";
 const OWM = "openweathermap/forecast5";
 const WAPI = "weatherapi/forecast";
@@ -220,6 +225,365 @@ function filtrerDemo<T extends { variable: string; lead_bin: string }>(
       (!variable || item.variable === variable) &&
       (!leadBin || item.lead_bin === leadBin),
   );
+}
+
+/** Données déterministes pour `/api/meteo` : trois modes, décision expirée, repli, ETS et `a_part`. */
+function demoMeteo(
+  lieuCode: string,
+  heures: number,
+  now: number,
+  iso: (offset: number) => string,
+): Meteo {
+  const leadBin = (h: number) => (h < 6 ? "0-6" : h < 24 ? "6-24" : "24-48");
+  const baseDecision = (
+    variable: string,
+    lead_bin: string,
+    expiree = false,
+  ) => ({
+    variable,
+    lead_bin,
+    fenetre: "90j" as const,
+    ...PERIODE,
+    decide_le: "2026-12-10T06:00:00Z",
+    valide_jusqu_au: expiree
+      ? "2026-12-12T06:00:00Z"
+      : "2026-12-20T06:00:00Z",
+    algorithm_version: "v1",
+    expiree,
+  });
+  const candMae = (
+    source: string,
+    n: number,
+    mae: number,
+    p: number | null,
+    avecIc = true,
+  ): CandidatSelection => ({
+    source,
+    n,
+    mae,
+    mae_ic_bas: avecIc ? Math.round((mae - 0.08) * 100) / 100 : null,
+    mae_ic_haut: avecIc ? Math.round((mae + 0.08) * 100) / 100 : null,
+    p_meilleur: avecIc ? p : null,
+  });
+  const candEts = (
+    source: string,
+    n: number,
+    ets: number,
+    d_ets: number,
+    p: number | null,
+    avecIc = true,
+  ): CandidatSelection => ({
+    source,
+    n,
+    mae: null,
+    mae_ic_bas: null,
+    mae_ic_haut: null,
+    p_meilleur: avecIc ? p : null,
+    ets,
+    d_ets,
+    d_ets_ic_bas: avecIc ? Math.round((d_ets - 0.04) * 100) / 100 : null,
+    d_ets_ic_haut: avecIc ? Math.round((d_ets + 0.04) * 100) / 100 : null,
+    p_bh: avecIc ? 0.01 : null,
+  });
+
+  const meteoValue = (code: string, h: number, t: string, bias = 0): number => {
+    const localHour = (new Date(t).getUTCHours() + 19) % 24;
+    const cycle = Math.cos(((localHour - 14) * Math.PI) / 12);
+    const n = noise(`${lieuCode}:meteo:${code}:${t}:${bias}`);
+    const episode =
+      Math.max(0, Math.sin((h - 5) / 3)) * (h > 6 && h < 18 ? 1.6 : 0) +
+      (h > 30 && h < 36 ? 0.8 : 0);
+    const raw: Record<string, number> = {
+      temperature_2m: -1.5 + 3.4 * cycle + bias + n * 0.4,
+      dew_point_2m: -5.2 + 2.1 * cycle + bias + n * 0.4,
+      relative_humidity_2m: Math.min(
+        100,
+        Math.max(0, 76 - 10 * cycle + bias * 2 + n * 2),
+      ),
+      wind_speed_10m: Math.max(0, 3.8 + 1.5 * Math.sin(h / 6) + bias + n * 0.4),
+      wind_gusts_10m: Math.max(0, 6.4 + 2.2 * Math.sin(h / 6) + bias + n * 0.6),
+      precipitation_1h: Math.max(0, episode * (1 + bias * 0.15)),
+    };
+    return Math.round((raw[code] ?? 0) * 10) / 10;
+  };
+
+  const aPartSerie = (
+    source: string,
+    code: string,
+    bias: number,
+  ): SerieAPartMeteo => ({
+    source,
+    modele: null,
+    collecte_le: iso(0),
+    points: Array.from({ length: heures + 1 }, (_, h) => {
+      const t = iso(h);
+      return { t, v: meteoValue(code, h, t, bias) };
+    }),
+  });
+
+  const makePoints = (
+    code: string,
+    metaForBin: (bin: string) => Omit<PointMeteo, "t" | "v" | "lead_bin">,
+  ): PointMeteo[] =>
+    Array.from({ length: heures + 1 }, (_, h) => {
+      const t = iso(h);
+      const bin = leadBin(h);
+      return {
+        t,
+        v: meteoValue(code, h, t),
+        lead_bin: bin,
+        ...metaForBin(bin),
+      };
+    });
+
+  const tempSelected = (bin: string): Decision => ({
+    ...baseDecision("temperature_2m", bin),
+    score: "mae",
+    seuil: null,
+    statut: "selected",
+    source: ECMWF,
+    p_meilleur: 0.84,
+    candidats: [
+      candMae(ECMWF, 1840, 0.88, 0.84),
+      candMae(GEM, 1835, 1.18, 0.12),
+      candMae(RDPS, 1810, 1.32, null, false),
+    ],
+    motif: "P(meilleur) au-dessus du seuil et IC du MAE disjoint des autres",
+  });
+  const tempTied: Decision = {
+    ...baseDecision("temperature_2m", "24-48"),
+    score: "mae",
+    seuil: null,
+    statut: "tied",
+    source: null,
+    p_meilleur: null,
+    candidats: [
+      candMae(GEM, 1790, 1.24, 0.46),
+      candMae(RDPS, 1785, 1.28, 0.42),
+      candMae(ECMWF, 1780, 1.55, 0.12),
+    ],
+    motif:
+      "2 sources indiscernables de open-meteo/gem_regional — environnement-canada/rdps : IC qui se chevauchent",
+  };
+  const dewInsuff = (bin: string): Decision => ({
+    ...baseDecision("dew_point_2m", bin),
+    score: "mae",
+    seuil: null,
+    statut: "insufficient_data",
+    source: null,
+    p_meilleur: null,
+    candidats: [candMae(ECMWF, 42, 1.4, null, false)],
+    motif: "moins de 200 paires sur 90 jours",
+  });
+  const rhExpired = (bin: string): Decision => ({
+    ...baseDecision("relative_humidity_2m", bin, true),
+    score: "mae",
+    seuil: null,
+    statut: "selected",
+    source: ECMWF,
+    p_meilleur: 0.79,
+    candidats: [
+      candMae(ECMWF, 1420, 4.1, 0.79),
+      candMae(RDPS, 1410, 5.4, 0.21),
+    ],
+    motif: "décision expirée en attente de recalcul",
+  });
+  const rhRepli: Decision = {
+    ...baseDecision("relative_humidity_2m", "24-48"),
+    score: "mae",
+    seuil: null,
+    statut: "selected",
+    source: ECMWF,
+    p_meilleur: 0.77,
+    candidats: [
+      candMae(ECMWF, 1390, 4.5, 0.77),
+      candMae(GEM, 1385, 5.7, 0.23),
+    ],
+    motif: "P(meilleur) au-dessus du seuil",
+  };
+  const windTied = (bin: string): Decision => ({
+    ...baseDecision("wind_speed_10m", bin),
+    score: "mae",
+    seuil: null,
+    statut: "tied",
+    source: null,
+    p_meilleur: null,
+    candidats: [
+      candMae(GEM, 1600, 1.65, 0.51),
+      candMae(RDPS, 1595, 1.71, 0.49),
+    ],
+    motif:
+      "2 sources indiscernables de open-meteo/gem_regional — environnement-canada/rdps : IC qui se chevauchent",
+  });
+  const rainEts = (bin: string): Decision => ({
+    ...baseDecision("precipitation_1h", bin),
+    score: "ets",
+    seuil: 0.2,
+    statut: "selected",
+    source: GEM,
+    p_meilleur: 0.78,
+    candidats: [
+      candEts(GEM, 1520, 0.41, 0, 0.78),
+      candEts(ECMWF, 1515, 0.29, 0.12, 0.17),
+      candEts(RDPS, 1500, 0.24, 0.17, null, false),
+    ],
+    motif: "ETS significativement supérieur au seuil 0,2 mm",
+  });
+
+  const meteoVars: VariableMeteo[] = [
+    {
+      variable: "temperature_2m",
+      unite: "degC",
+      points: makePoints("temperature_2m", (bin) =>
+        bin === "24-48"
+          ? {
+              statut: "tied",
+              expiree: false,
+              mode: "mediane_indiscernables",
+              sources: [RDPS, GEM],
+              repli: null,
+            }
+          : {
+              statut: "selected",
+              expiree: false,
+              mode: "source_retenue",
+              sources: [ECMWF],
+              repli: null,
+            },
+      ),
+      decisions: {
+        "0-6": tempSelected("0-6"),
+        "6-24": tempSelected("6-24"),
+        "24-48": tempTied,
+      },
+      a_part: [
+        aPartSerie(WAPI, "temperature_2m", -0.6),
+        aPartSerie(OWM, "temperature_2m", 0.5),
+      ],
+      exclues: [],
+    },
+    {
+      variable: "dew_point_2m",
+      unite: "degC",
+      points: makePoints("dew_point_2m", () => ({
+        statut: "insufficient_data",
+        expiree: false,
+        mode: "mediane_toutes",
+        sources: [RDPS, ECMWF, GEM],
+        repli: null,
+      })),
+      decisions: {
+        "0-6": dewInsuff("0-6"),
+        "6-24": dewInsuff("6-24"),
+        "24-48": dewInsuff("24-48"),
+      },
+      a_part: [aPartSerie(WAPI, "dew_point_2m", -0.3)],
+      exclues: [],
+    },
+    {
+      variable: "relative_humidity_2m",
+      unite: "percent",
+      points: makePoints("relative_humidity_2m", (bin) =>
+        bin === "24-48"
+          ? {
+              statut: "selected",
+              expiree: false,
+              mode: "mediane_toutes",
+              sources: [RDPS, GEM],
+              repli: "source retenue sans prévision à cette échéance",
+            }
+          : {
+              statut: "selected",
+              expiree: true,
+              mode: "mediane_toutes",
+              sources: [RDPS, ECMWF],
+              repli: null,
+            },
+      ),
+      decisions: {
+        "0-6": rhExpired("0-6"),
+        "6-24": rhExpired("6-24"),
+        "24-48": rhRepli,
+      },
+      a_part: [aPartSerie(OWM, "relative_humidity_2m", 1.5)],
+      exclues: [],
+    },
+    {
+      variable: "wind_speed_10m",
+      unite: "m/s",
+      points: makePoints("wind_speed_10m", (bin) =>
+        bin === "24-48"
+          ? {
+              statut: "insufficient_data",
+              expiree: false,
+              mode: "mediane_toutes",
+              sources: [RDPS, ECMWF, GEM],
+              repli: null,
+            }
+          : {
+              statut: "tied",
+              expiree: false,
+              mode: "mediane_indiscernables",
+              sources: [RDPS, GEM],
+              repli: null,
+            },
+      ),
+      decisions: {
+        "0-6": windTied("0-6"),
+        "6-24": windTied("6-24"),
+      },
+      a_part: [aPartSerie(WAPI, "wind_speed_10m", 0.4)],
+      exclues: [],
+    },
+    {
+      variable: "wind_gusts_10m",
+      unite: "m/s",
+      points: makePoints("wind_gusts_10m", () => ({
+        statut: null,
+        expiree: false,
+        mode: "mediane_toutes",
+        sources: [ECMWF, GEM],
+        repli: null,
+      })),
+      decisions: {},
+      a_part: [],
+      exclues: [],
+    },
+    {
+      variable: "precipitation_1h",
+      unite: "mm",
+      points: makePoints("precipitation_1h", (bin) =>
+        bin === "24-48"
+          ? {
+              statut: "insufficient_data",
+              expiree: false,
+              mode: "mediane_toutes",
+              sources: [RDPS, ECMWF, GEM],
+              repli: null,
+            }
+          : {
+              statut: "selected",
+              expiree: false,
+              mode: "source_retenue",
+              sources: [GEM],
+              repli: null,
+            },
+      ),
+      decisions: {
+        "0-6": rainEts("0-6"),
+        "6-24": rainEts("6-24"),
+      },
+      a_part: [aPartSerie(OWM, "precipitation_1h", 0.2)],
+      exclues: [{ source: WAPI, raison: "sémantique non tranchée" }],
+    },
+  ];
+
+  return {
+    lieu: lieuCode,
+    fenetre: "90j",
+    genere_le: new Date(now).toISOString(),
+    variables: meteoVars,
+  };
 }
 
 export function mock<K extends keyof Endpoints>(
@@ -388,6 +752,7 @@ export function mock<K extends keyof Endpoints>(
           }),
         })),
     },
+    meteo: demoMeteo(params.get("lieu") || "sta-01", heures, now, iso),
   };
   return data[endpoint];
 }

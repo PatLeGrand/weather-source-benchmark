@@ -39,6 +39,14 @@ Contrat :
   `score` (`mae` ou `ets`) et `seuil` (mm, ETS seulement) ; pour la pluie (#257, score `ets`),
   chaque candidat ajoute `ets`, `d_ets` (premier moins la source), `d_ets_ic_bas/haut` et
   `p_bh`, et `mae*` valent `null`.
+- `/api/meteo` (#266) : `lieu`, `heures` (défaut 48). Prévision composée selon la règle de
+  `wsb.api.meteo` (fenêtre `90j`) pour les variables `VARIABLES_METEO` (pas de pression ni de
+  direction du vent). Par variable : `points` (`t`, `v`, `lead_bin`, `statut` de la cellule ou
+  `null` sans décision, `expiree`, `mode` `source_retenue` | `mediane_indiscernables` |
+  `mediane_toutes`, `sources` utilisées, `repli` = pourquoi la règle n'a pas pu s'appliquer),
+  `decisions` (tranche → décision au format de `/api/selections`, pour le « pourquoi » : MAE,
+  IC 95 %, P(meilleur)), `a_part` (sources sans heure d'émission, jamais classées ni dans une
+  médiane, `collecte_le`) et `exclues` (comme `/api/previsions`).
 """
 
 import os
@@ -49,9 +57,18 @@ from typing import Annotated, Any, Literal, get_args
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import Connection, Engine, Select, and_, func, select, text
+from sqlalchemy import Connection, Engine, RowMapping, Select, and_, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from wsb.api.meteo import (
+    FENETRE_METEO,
+    VARIABLES_METEO,
+    Cellule,
+    Point,
+    Serie,
+    composer,
+    indiscernables_du_motif,
+)
 from wsb.db import create_engine_utc
 from wsb.pipeline.appariement import ALGORITHME, en_service, qc_valide
 from wsb.pipeline.fiabilite import ALGORITHME as ALGORITHME_FIABILITE
@@ -232,7 +249,8 @@ _SOURCES = text("""
 _PREVISIONS = text("""
     WITH runs AS (
         SELECT DISTINCT ON (r.provider_model_id)
-               r.id, r.provider_model_id, coalesce(r.issued_at, r.fetched_at) AS emis_le
+               r.id, r.provider_model_id, coalesce(r.issued_at, r.fetched_at) AS emis_le,
+               r.issued_at IS NOT NULL AS emission_connue
         FROM forecast_runs r
         WHERE r.location_id = :lieu AND r.fetched_at <= :maintenant
           AND EXISTS (SELECT 1 FROM forecasts f WHERE f.run_id = r.id
@@ -241,7 +259,7 @@ _PREVISIONS = text("""
                  r.fetched_at DESC, r.id DESC
     )
     SELECT p.code || '/' || m.code AS source, mo.code AS modele, runs.emis_le,
-           f.valid_time, f.value
+           runs.emission_connue, f.valid_time, f.value
     FROM runs
     JOIN provider_models m ON m.id = runs.provider_model_id AND m.active
     JOIN providers p ON p.id = m.provider_id AND p.active
@@ -487,6 +505,36 @@ def decision_json(
     }
 
 
+def cellule_meteo(
+    d: DecisionJournalisee, sources_codes: Mapping[int, str], maintenant: datetime
+) -> Cellule:
+    """Décision du journal → cellule de `wsb.api.meteo` (codes sources, indiscernables)."""
+    retenue = d.provider_model_id
+    indiscernables = None
+    if d.status == "tied":
+        candidats = [sources_codes.get(c.provider_model_id, "") for c in d.candidats]
+        indiscernables = indiscernables_du_motif(d.motif, candidats)
+    return Cellule(
+        d.status,
+        None if retenue is None else sources_codes.get(retenue, str(retenue)),
+        expiree(d.valide_jusqu_au, maintenant),
+        indiscernables,
+    )
+
+
+def point_json(p: Point) -> dict[str, Any]:
+    return {
+        "t": iso_utc(p.t),
+        "v": p.valeur,
+        "lead_bin": p.lead_bin,
+        "statut": p.statut,
+        "expiree": p.expiree,
+        "mode": p.mode,
+        "sources": list(p.sources),
+        "repli": p.repli,
+    }
+
+
 def _derniere_fin(conn: Connection, job: str) -> datetime | None:
     requete = select(func.max(job_runs.c.finished_at)).where(
         job_runs.c.job == job, job_runs.c.status == "succes"
@@ -695,22 +743,9 @@ def creer_app(
         heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
     ) -> dict[str, Any]:
         lieu_id, var = lieu_et_variable(conn, lieu, variable)
-        instant = maintenant()
-        params = {
-            "lieu": lieu_id,
-            "variable": var.id,
-            "maintenant": instant,
-            "fin": instant + timedelta(hours=heures),
-        }
-        actives = set(conn.execute(_ACTIVES).scalars())
-        exclues = sources_exclues(le_registre(), actives, variable)
-        # Le registre fait foi : une source exclue ne figure jamais dans `series`, même si
-        # des prévisions plus anciennes existent en base.
-        ecartees = {e["source"] for e in exclues}
+        lignes, exclues = lignes_previsions(conn, lieu_id, var.id, variable, maintenant(), heures)
         series: dict[str, dict[str, Any]] = {}
-        for ligne in conn.execute(_PREVISIONS, params).mappings():
-            if ligne["source"] in ecartees:
-                continue
+        for ligne in lignes:
             serie = series.setdefault(
                 ligne["source"],
                 {
@@ -727,6 +762,123 @@ def creer_app(
             "unite": var.unit,
             "series": list(series.values()),
             "exclues": exclues,
+        }
+
+    def lignes_previsions(
+        conn: Connection,
+        lieu_id: int,
+        variable_id: int,
+        variable: str,
+        instant: datetime,
+        heures: int,
+    ) -> tuple[list[RowMapping], list[dict[str, str]]]:
+        """Points du dernier run de chaque source sur `[instant, instant + heures]`, et
+        sources exclues par le registre."""
+        params = {
+            "lieu": lieu_id,
+            "variable": variable_id,
+            "maintenant": instant,
+            "fin": instant + timedelta(hours=heures),
+        }
+        actives = set(conn.execute(_ACTIVES).scalars())
+        exclues = sources_exclues(le_registre(), actives, variable)
+        # Le registre fait foi : une source exclue ne figure jamais dans les séries, même si
+        # des prévisions plus anciennes existent en base.
+        ecartees = {e["source"] for e in exclues}
+        lignes = [
+            ligne
+            for ligne in conn.execute(_PREVISIONS, params).mappings()
+            if ligne["source"] not in ecartees
+        ]
+        return lignes, exclues
+
+    @api.get("/meteo")
+    def meteo(
+        conn: Conn,
+        lieu: Annotated[str, Query(min_length=1)],
+        heures: Annotated[int, Query(ge=1, le=HEURES_MAX)] = 48,
+    ) -> dict[str, Any]:
+        lieu_id = conn.execute(
+            select(locations.c.id).where(locations.c.code == lieu, locations.c.active)
+        ).scalar_one_or_none()
+        if lieu_id is None:
+            raise HTTPException(404, f"lieu inconnu : {lieu}")
+        instant = maintenant()
+        codes_sources = {
+            int(r.id): str(r.source)
+            for r in conn.execute(
+                select(
+                    provider_models.c.id,
+                    (providers.c.code + "/" + provider_models.c.code).label("source"),
+                ).select_from(provider_models.join(providers))
+            )
+        }
+        vars_actives = {
+            str(r.code): r
+            for r in conn.execute(
+                select(variables.c.id, variables.c.code, variables.c.unit).where(
+                    variables.c.code.in_(VARIABLES_METEO), variables.c.active
+                )
+            )
+        }
+        corps = []
+        for code in VARIABLES_METEO:
+            var = vars_actives.get(code)
+            if var is None:
+                continue
+            lignes, exclues = lignes_previsions(conn, int(lieu_id), var.id, code, instant, heures)
+            decisions = dernieres_decisions(conn, variable_id=var.id, fenetre=FENETRE_METEO)
+            cellules = {d.lead_bin: cellule_meteo(d, codes_sources, instant) for d in decisions}
+            series: dict[str, dict[str, Any]] = {}
+            for ligne in lignes:
+                serie = series.setdefault(
+                    ligne["source"],
+                    {
+                        "source": ligne["source"],
+                        "modele": ligne["modele"],
+                        "emis_le": ligne["emis_le"].astimezone(UTC),
+                        "emission_connue": bool(ligne["emission_connue"]),
+                        "points": {},
+                    },
+                )
+                serie["points"][ligne["valid_time"].astimezone(UTC)] = float(ligne["value"])
+            points = composer(
+                [
+                    Serie(s["source"], s["emis_le"], s["emission_connue"], s["points"])
+                    for s in series.values()
+                ],
+                cellules,
+            )
+            codes_variables = {int(var.id): code}
+            corps.append(
+                {
+                    "variable": code,
+                    "unite": var.unit,
+                    "points": [point_json(p) for p in points],
+                    "decisions": {
+                        d.lead_bin: decision_json(d, codes_variables, codes_sources, instant)
+                        for d in decisions
+                    },
+                    "a_part": [
+                        {
+                            "source": s["source"],
+                            "modele": s["modele"],
+                            "collecte_le": iso_utc(s["emis_le"]),
+                            "points": [
+                                {"t": iso_utc(t), "v": v} for t, v in sorted(s["points"].items())
+                            ],
+                        }
+                        for s in series.values()
+                        if not s["emission_connue"]
+                    ],
+                    "exclues": exclues,
+                }
+            )
+        return {
+            "lieu": lieu,
+            "fenetre": FENETRE_METEO,
+            "genere_le": iso_utc(instant),
+            "variables": corps,
         }
 
     @api.get("/observations")
