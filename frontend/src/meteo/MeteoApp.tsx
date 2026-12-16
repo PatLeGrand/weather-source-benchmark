@@ -11,7 +11,6 @@ import {
 } from "recharts";
 import { mockStore } from "../api";
 import { useResource } from "../hooks/useResource";
-import { useTheme } from "../hooks/useTheme";
 import type { Decision, PointMeteo, VariableMeteo } from "../types";
 import {
   BANDEAU_VENT,
@@ -278,16 +277,6 @@ function VariableCard({ variable }: { variable: VariableMeteo }) {
           )}
         </>
       )}
-
-      {variable.exclues.length > 0 && (
-        <p className="muted">
-          Sources exclues :{" "}
-          {variable.exclues
-            .map((e) => `${e.source} (${e.raison})`)
-            .join(", ")}
-          .
-        </p>
-      )}
     </section>
   );
 }
@@ -308,8 +297,7 @@ function AutresSourcesSection({
     >
       <h2 id="autres-sources-title">Autres sources (non classées)</h2>
       <p className="muted" role="note">
-        {MENTION_A_PART} Elles ne sont jamais mêlées aux prévisions composées ni
-        à la médiane.
+        {MENTION_A_PART}
       </p>
       {avecAPart.map((v) => (
         <div key={v.variable} className="meteo-apart-group">
@@ -345,7 +333,6 @@ function AutresSourcesSection({
 }
 
 export default function MeteoApp() {
-  const { theme, cycle } = useTheme();
   const usingMock = useSyncExternalStore(
     mockStore.subscribe,
     mockStore.getSnapshot,
@@ -375,31 +362,11 @@ export default function MeteoApp() {
                 : "sta-01 · Prochaines 48 h · Heure de Montréal (America/Toronto)"}
             </p>
           </div>
-          <div className="meteo-actions">
-            {usingMock && (
+          {usingMock && (
+            <div className="meteo-actions">
               <span className="demo-badge">Données de démonstration</span>
-            )}
-            <button
-              type="button"
-              className="meteo-btn"
-              onClick={meteo.retry}
-              aria-label="Actualiser les prévisions météo"
-            >
-              Actualiser
-            </button>
-            <button
-              type="button"
-              className="meteo-btn"
-              onClick={cycle}
-              aria-label={
-                theme === "dark"
-                  ? "Passer en thème clair"
-                  : "Passer en thème sombre"
-              }
-            >
-              {theme === "dark" ? "Clair" : "Sombre"}
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -450,7 +417,7 @@ export default function MeteoApp() {
         <div className="meteo-footer-inner">
           <p>
             Heures affichées dans le fuseau America/Toronto (données API en
-            UTC). <a href="/">Tableau de bord complet</a>
+            UTC).
           </p>
           <ul className="meteo-attributions" aria-label="Attributions des sources météo">
             <li>
@@ -472,17 +439,14 @@ export default function MeteoApp() {
               </a>
             </li>
             <li>
-              Données complémentaires :{" "}
               <a
                 href="https://openweathermap.org/"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 OpenWeatherMap
-              </a>{" "}
-              (ODbL)
+              </a>
             </li>
-            <li>Data Source: Environment and Climate Change Canada</li>
           </ul>
         </div>
       </footer>
