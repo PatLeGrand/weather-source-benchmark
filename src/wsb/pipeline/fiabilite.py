@@ -15,9 +15,11 @@ La pluie (`precipitation_1h`) est exclue : le MAE seul récompense la prévision
 score composite ni normalisé n'est calculé : la confiance publiée est P(meilleur) seule.
 Calcul déterministe (graine fixe), sans LLM, tout en UTC.
 
-Limite assumée : une source présente sur une petite partie de la fenêtre (nouvelle ou arrêtée)
-réduit l'intersection de toute la cellule, jusqu'à `insufficient_data` : c'est le prix de la
-comparaison sur les mêmes instants. Plusieurs runs d'une source peuvent valoir pour un même
+Une source **arrêtée** dans la tranche (dernière paire plus de `rapport.RETARD_ARRET` avant
+celle de la source la plus récente) en est exclue avant l'intersection : sinon elle la réduit
+à sa période d'activité. Limite assumée : une source **nouvelle** réduit encore l'intersection
+de toute la cellule, jusqu'à `insufficient_data` : c'est le prix de la comparaison sur les
+mêmes instants. Plusieurs runs d'une source peuvent valoir pour un même
 instant d'une tranche : les sources partagent alors les instants et les poids, pas
 forcément le nombre de paires par instant (chaque MAE pondère ses propres paires).
 """
@@ -32,7 +34,7 @@ import numpy as np
 from numpy.typing import NDArray
 from sqlalchemy import ColumnElement, Connection, Select, delete, func, insert, select
 
-from wsb.pipeline import appariement
+from wsb.pipeline import appariement, rapport
 from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.metriques import VARIABLE_PRECIPITATION, bornes_fenetre
 from wsb.schema import (
@@ -127,6 +129,14 @@ def series_cellule(
         )
     if not brutes:
         return {}
+    # Sources arrêtées dans la tranche : exclues avant l'intersection, même règle que la
+    # sélection (`rapport.exclure_arretees`) pour que les candidats concordent.
+    dernieres = {
+        pmid: _EPOQUE + timedelta(microseconds=max(us for _, us, _ in v))
+        for pmid, v in brutes.items()
+    }
+    for pmid in rapport.sources_arretees(dernieres):
+        del brutes[pmid]
     couverts = [{(loc, us) for loc, us, _ in v} for v in brutes.values()]
     communs = set.intersection(*couverts)
     series: Series = {}

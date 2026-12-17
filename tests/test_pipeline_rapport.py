@@ -11,16 +11,20 @@ from wsb.cli import app
 from wsb.pipeline.appariement import apparier
 from wsb.pipeline.rapport import (
     BANDEAU,
+    RETARD_ARRET,
     Ligne,
     charger_lignes,
     construire_rapport,
+    exclure_arretees,
     formater,
     formater_modeles,
     intersection,
     modeles_sources,
+    note_arretees,
     parser_duree,
     plancher_applicable,
     resoudre_variable,
+    sources_arretees,
     stations_sans_mise_en_service,
 )
 
@@ -45,6 +49,39 @@ LIGNES = [
 def test_intersection_par_tranche() -> None:
     gardees = intersection(LIGNES)
     assert [li.error for li in gardees] == [1.0, 3.0, -2.0, 2.0, 2.0, 4.0]
+
+
+def test_sources_arretees_par_rapport_a_la_plus_recente() -> None:
+    dernieres = {"A": T, "B": T - RETARD_ARRET, "C": T - RETARD_ARRET - H}
+    assert sources_arretees(dernieres) == {"C"}  # B pile à la limite : gardée
+    assert sources_arretees({}) == set()
+    # Toutes anciennes mais au même rythme : aucune n'est arrêtée par rapport aux autres.
+    assert sources_arretees({"A": T - 30 * RETARD_ARRET, "B": T - 30 * RETARD_ARRET}) == set()
+
+
+def test_exclure_arretees_par_tranche_avant_intersection() -> None:
+    vieux = T - RETARD_ARRET - H
+    lignes = [
+        Ligne("A", "0-6", 1, T, 1.0),
+        Ligne("B", "0-6", 1, T, 2.0),
+        Ligne("C", "0-6", 1, vieux, 0.0),
+        # Dans 6-24, C est la seule source : jamais arrêtée par rapport à elle-même.
+        Ligne("C", "6-24", 1, vieux, 5.0),
+    ]
+    gardees, exclues = exclure_arretees(lignes)
+    assert [(li.source, li.lead_bin) for li in gardees] == [
+        ("A", "0-6"),
+        ("B", "0-6"),
+        ("C", "6-24"),
+    ]
+    assert exclues == {"0-6": {"C": vieux}}
+    # Sans exclusion, C (sans instant commun) viderait l'intersection de la tranche 0-6.
+    assert [li.source for li in intersection(lignes) if li.lead_bin == "0-6"] == []
+    assert [li.source for li in intersection(gardees) if li.lead_bin == "0-6"] == ["A", "B"]
+    assert note_arretees(exclues["0-6"]) == (
+        f"sources arrêtées exclues : C (dernière paire {vieux:%Y-%m-%d})"
+    )
+    assert note_arretees({}) is None
 
 
 def test_valeurs_reference() -> None:

@@ -116,6 +116,9 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
   du bootstrap par blocs, les mêmes poids. `p_meilleur` = part des réplicats où la source a le
   plus petit MAE ; ex æquo partagés, somme 1 par cellule.
 - Sous 50 paires communes : `insufficient_data` ; une seule source : `source_unique`.
+- Source **arrêtée** dans une tranche (dernière paire plus de 7 jours avant celle de la source la
+  plus récente) : exclue de la tranche avant l'intersection, ici comme dans les sélections (MAE
+  et pluie), et nommée dans le motif. Sinon elle réduit la comparaison à sa période d'activité.
 - Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
   probabilité.
 

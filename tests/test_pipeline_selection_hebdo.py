@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Connection, insert, select, text
-from test_pipeline_fiabilite import D0, FIN, jeu  # noqa: F401 (fixture)
+from test_pipeline_fiabilite import D0, FIN, ajouter_source_arretee, jeu  # noqa: F401 (fixture)
 
 from wsb import schema as s
 from wsb.pipeline import bootstrap as bs
@@ -85,6 +85,27 @@ class Discord:
 
     def __call__(self, lignes: list[str]) -> None:
         self.messages.extend(lignes)
+
+
+@pytest.mark.db
+def test_source_arretee_exclue_et_signalee(conn: Connection, jeu: dict[str, Any]) -> None:  # noqa: F811
+    c = ajouter_source_arretee(conn)
+    _plancher(conn, jeu["temperature"], 0.5)
+    for fenetre in s.FENETRES_FIABILITE:
+        calculer_fiabilite(lambda: nullcontext(conn), fenetre, FIN, replicats=200)
+    executer(conn, FIN, LUNDI, None, replicats=200)
+    decisions = {
+        (d.variable_id, d.lead_bin, d.fenetre): d
+        for d in dernieres_decisions(conn, algorithm_version=ALGORITHME)
+    }
+    for fenetre in s.FENETRES_FIABILITE:
+        t = decisions[(jeu["temperature"], "0-6", fenetre)]
+        # C, parfaite mais arrêtée, ne bloque ni ne gagne : A reste départagée de B.
+        assert (t.status, t.provider_model_id) == ("selected", jeu["a"])
+        assert {x.provider_model_id for x in t.candidats} == {jeu["a"], jeu["b"]}
+        assert c not in {x.provider_model_id for x in t.candidats}
+        assert "sources arrêtées exclues : " in t.motif
+        assert "(dernière paire 2026-11-03)" in t.motif
 
 
 @pytest.mark.db

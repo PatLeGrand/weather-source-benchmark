@@ -19,6 +19,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Protocol
 
 from sqlalchemy import Connection, or_, select
 
@@ -230,6 +231,63 @@ def charger_lignes(
             e = erreur_circulaire(e, 0.0)
         lignes.append(Ligne(source, str(r.lead_bin), int(r.location_id), r.valid_time, e))
     return lignes
+
+
+# Source arrêtée dans une tranche : sa dernière paire précède de plus de `RETARD_ARRET` la
+# dernière paire de la source la plus récente de la tranche. Sans cette exclusion, une source
+# arrêtée réduit l'intersection de toute la tranche à sa période d'activité (§12.4).
+RETARD_ARRET = timedelta(days=7)
+
+
+class PaireDatee(Protocol):
+    """Ce que l'exclusion des sources arrêtées lit d'une paire (MAE ou pluie)."""
+
+    @property
+    def source(self) -> str: ...
+    @property
+    def lead_bin(self) -> str: ...
+    @property
+    def valid_time(self) -> datetime: ...
+
+
+def sources_arretees[K](
+    dernieres: Mapping[K, datetime], retard: timedelta = RETARD_ARRET
+) -> set[K]:
+    """Clés dont la dernière paire précède de plus de `retard` la plus récente de toutes."""
+    if not dernieres:
+        return set()
+    recente = max(dernieres.values())
+    return {k for k, t in dernieres.items() if t < recente - retard}
+
+
+def exclure_arretees[L: PaireDatee](
+    lignes: Sequence[L], retard: timedelta = RETARD_ARRET
+) -> tuple[list[L], dict[str, dict[str, datetime]]]:
+    """Retire, par tranche, les paires des sources arrêtées (avant l'intersection).
+
+    Renvoie les lignes gardées et, par tranche, la dernière paire de chaque source exclue.
+    """
+    dernieres: dict[str, dict[str, datetime]] = {}
+    for li in lignes:
+        par_source = dernieres.setdefault(li.lead_bin, {})
+        if li.source not in par_source or li.valid_time > par_source[li.source]:
+            par_source[li.source] = li.valid_time
+    exclues: dict[str, dict[str, datetime]] = {}
+    for lead_bin, par_source in dernieres.items():
+        arretees = sources_arretees(par_source, retard)
+        if arretees:
+            exclues[lead_bin] = {s: par_source[s] for s in sorted(arretees)}
+    gardees = [li for li in lignes if li.source not in exclues.get(li.lead_bin, {})]
+    return gardees, exclues
+
+
+def note_arretees(exclues: Mapping[str, datetime]) -> str | None:
+    """Mention des sources exclues d'une tranche, pour le motif journalisé ; `None` sans."""
+    if not exclues:
+        return None
+    return "sources arrêtées exclues : " + ", ".join(
+        f"{s} (dernière paire {t:%Y-%m-%d})" for s, t in sorted(exclues.items())
+    )
 
 
 def intersection(lignes: Sequence[Ligne]) -> list[Ligne]:
