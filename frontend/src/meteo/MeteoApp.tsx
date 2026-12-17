@@ -1,7 +1,14 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { mockStore } from "../api";
 import { useResource } from "../hooks/useResource";
 import { useTheme } from "../hooks/useTheme";
+import {
+  etatStation,
+  fmtNombre,
+  texteFraicheur,
+  type EtatStation,
+} from "./points";
+import { VueQuiCroire, VueSemaine } from "./vues";
 import type { Decision, PointMeteo, VariableMeteo } from "../types";
 import {
   BANDEAU_VENT,
@@ -263,7 +270,15 @@ const HALOS: Record<string, string> = {
   soleil: "#E0315A",
 };
 
-function Maintenant({ variables }: { variables: VariableMeteo[] }) {
+function Maintenant({
+  variables,
+  station,
+  nomStation,
+}: {
+  variables: VariableMeteo[];
+  station: EtatStation;
+  nomStation: string | null;
+}) {
   const premier = (v: string) =>
     variables.find((x) => x.variable === v)?.points[0];
   const t = premier("temperature_2m");
@@ -310,9 +325,24 @@ function Maintenant({ variables }: { variables: VariableMeteo[] }) {
           {formatJourToronto(t.t)} · {formatHeureToronto(t.t)}
         </span>
       </div>
+      <p className="meteo-station" role="status">
+        <span
+          className={station.enLigne ? "meteo-station-point" : "meteo-station-point meteo-station-hors"}
+          aria-hidden="true"
+        />
+        {texteFraicheur(station)}
+        {nomStation ? ` · ${nomStation}` : ""}
+      </p>
       <div className="meteo-grande-temp">{fmtEntier(t.v)}°</div>
       <div className="meteo-maintenant-mot">
         <span>{libelle}</span>
+        <span className="meteo-maintenant-mesure">
+          {station.enLigne && station.mesure != null
+            ? `mesuré ${fmtNombre(station.mesure)}°`
+            : "prévu"}
+        </span>
+      </div>
+      <div className="meteo-maintenant-mot">
         <span className="meteo-maintenant-mode">
           <span className={`meteo-hour-dot mode-${t.mode}`} aria-hidden="true" />
           {t.mode === "source_retenue"
@@ -514,17 +544,21 @@ function AutresSourcesSection({
   );
 }
 
-type Vue = "maintenant" | "previsions" | "sources";
+type Vue = "maintenant" | "previsions" | "semaine" | "qui-croire";
 const VUES: { id: Vue; label: string }[] = [
   { id: "maintenant", label: "Maintenant" },
-  { id: "previsions", label: "Prévisions" },
-  { id: "sources", label: "Sources" },
+  { id: "previsions", label: "48 h" },
+  { id: "semaine", label: "7 jours" },
+  { id: "qui-croire", label: "Qui croire ?" },
 ];
+/** Anciens liens : `#sources` mène à « Qui croire ? ». */
+const ALIAS: Record<string, Vue> = { sources: "qui-croire" };
 
 /** Lit `#vue` ou `#previsions:variable` ; un autre ancrage ne change pas la vue. */
 function lireHash(): { vue: Vue; variable: string | null } | null {
-  const [vue, variable] = window.location.hash.replace(/^#/, "").split(":");
-  if (vue === "" || vue === undefined) return { vue: "maintenant", variable: null };
+  const [brut, variable] = window.location.hash.replace(/^#/, "").split(":");
+  if (brut === "" || brut === undefined) return { vue: "maintenant", variable: null };
+  const vue = ALIAS[brut] ?? brut;
   if (!VUES.some((v) => v.id === vue)) return null;
   return { vue: vue as Vue, variable: variable ?? null };
 }
@@ -547,24 +581,46 @@ function useVue() {
   return etat;
 }
 
+function useMaintenant(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  return now;
+}
+
 const LIBELLES_THEME = { auto: "Auto", light: "Clair", dark: "Sombre" } as const;
+const HEURES_PREVISIONS = 49;
 
 export default function MeteoApp() {
   const { theme, cycle } = useTheme();
   const { vue, variable } = useVue();
+  const now = useMaintenant();
   const usingMock = useSyncExternalStore(
     mockStore.subscribe,
     mockStore.getSnapshot,
   );
-  const meteo = useResource("meteo", "lieu=sta-01&heures=48");
+  // 168 h pour la vue 7 jours ; les vues horaires n'en montrent que 48.
+  const meteo = useResource("meteo", "lieu=sta-01&heures=168");
+  const obs = useResource(
+    "observations",
+    "lieu=sta-01&variable=temperature_2m&heures=6",
+  );
+  const selections = useResource("selections", "fenetre=90j");
+  const station = useMemo(() => etatStation(obs.data, now), [obs.data, now]);
 
   const visibleVariables = (meteo.data?.variables ?? []).filter((v) =>
     VARIABLES_AUTORISEES.has(v.variable),
   );
+  const variables48 = visibleVariables.map((v) => ({
+    ...v,
+    points: v.points.slice(0, HEURES_PREVISIONS),
+  }));
   const hasAnyData = visibleVariables.some(
     (v) => v.points.length > 0 || v.a_part.length > 0,
   );
-  const avecPoints = visibleVariables.filter((v) => v.points.length > 0);
+  const avecPoints = variables48.filter((v) => v.points.length > 0);
   const choisie =
     avecPoints.find((v) => v.variable === variable) ?? avecPoints[0];
 
@@ -617,15 +673,16 @@ export default function MeteoApp() {
         </p>
       </>
     );
-  else if (vue === "sources")
+  else if (vue === "semaine") contenu = <VueSemaine meteo={meteo.data} now={now} />;
+  else if (vue === "qui-croire")
     contenu = (
       <>
-        <h2 className="meteo-vue-titre">Sources</h2>
+        <VueQuiCroire meteo={meteo.data} selections={selections.data} />
         <p className="meteo-notice" role="note">
-          {MENTION_MEDIANE} Les sources classées sont comparées à la station
-          sur 90 jours ; les autres sont montrées à part.
+          {MENTION_MEDIANE} Un pourcentage n'est affiché que pour une source
+          retenue avec son intervalle de confiance à 95 %.
         </p>
-        <AutresSourcesSection variables={visibleVariables} />
+        <AutresSourcesSection variables={variables48} />
         {visibleVariables.some((v) => v.exclues.length > 0) && (
           <section className="meteo-card" aria-label="Sources exclues">
             <h2 className="meteo-card-titre">Sources exclues</h2>
@@ -644,7 +701,11 @@ export default function MeteoApp() {
   else
     contenu = (
       <>
-        <Maintenant variables={visibleVariables} />
+        <Maintenant
+          variables={variables48}
+          station={station}
+          nomStation={obs.data?.station ?? null}
+        />
         <a className="meteo-lien-vue" href="#previsions">
           Voir les prochaines 48 heures →
         </a>

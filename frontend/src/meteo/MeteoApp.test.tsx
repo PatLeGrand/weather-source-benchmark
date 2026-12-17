@@ -50,7 +50,11 @@ describe("MeteoApp", () => {
 
     const vues = screen.getByRole("navigation", { name: "Vues" });
     expect(within(vues).getByRole("link", { name: "Maintenant" })).toHaveAttribute("aria-current", "page");
-    expect(within(vues).getByRole("link", { name: "Prévisions" })).toHaveAttribute("href", "#previsions");
+    expect(within(vues).getByRole("link", { name: "48 h" })).toHaveAttribute("href", "#previsions");
+    expect(within(vues).getByRole("link", { name: "7 jours" })).toHaveAttribute("href", "#semaine");
+
+    // Station en direct (observations)
+    expect(await screen.findByText(/^Station (il y a|à l'instant|hors ligne)/)).toBeInTheDocument();
 
     // Bascule de thème : auto → clair
     fireEvent.click(screen.getByRole("button", { name: /Thème : Auto/ }));
@@ -107,6 +111,24 @@ describe("MeteoApp", () => {
     expect(
       within(sectionApart).getAllByText("openweathermap/forecast5").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("vue 7 jours : journées locales", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderMeteo("production", "1", "#semaine");
+    const vue = await screen.findByRole("region", { name: "7 jours" });
+    expect(within(vue).getByText("Auj.")).toBeInTheDocument();
+    expect(within(vue).getAllByRole("img", { name: /^De .* à .*, les sources disent/ }).length).toBeGreaterThan(1);
+  });
+
+  it("vue Qui croire ? : % seulement si retenue avec IC, sinon égalité ou pas encore évaluée", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderMeteo("production", "1", "#qui-croire");
+    const vue = await screen.findByRole("region", { name: "Qui croire ?" });
+    expect(within(vue).getByText(/84 % · erreur 0,9 °C \(IC 95 % 0,8 à 1\)/)).toBeInTheDocument();
+    expect(within(vue).getByText("Égalité entre 2 sources")).toBeInTheDocument();
+    expect(within(vue).getAllByText("Pas encore évaluée").length).toBeGreaterThan(0);
+    expect(within(vue).queryByText(/pression/i)).not.toBeInTheDocument();
   });
 
   it("affiche un état d'erreur réseau en production si fetch échoue", async () => {
