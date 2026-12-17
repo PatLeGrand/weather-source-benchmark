@@ -123,7 +123,7 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
   probabilité.
 
 ## Sélection de la pluie (#220)
-`wsb precip --since 90d --selection` (`selection-pluie-ets-1`) : par station et tranche, sur
+`wsb precip --since 90d --selection` (`selection-pluie-ets-2`) : par station et tranche, sur
 les `valid_time` communs à toutes les sources, au seuil de 0,2 mm/h (« il pleut »).
 - Critère : **ETS** (plus grand = meilleur). Ni le MAE ni le Brier d'une prévision oui/non
   (taux d'erreur) ne conviennent, car ils récompensent une source qui ne prévoit jamais de pluie.
