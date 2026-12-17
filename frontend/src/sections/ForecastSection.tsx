@@ -1,8 +1,9 @@
 import { ForecastChart } from "../components/ForecastChart";
 import { State } from "../ui/State";
-import { isAccumulation, local, number, sourceColor, unitLabel, utc } from "../data";
+import { isAccumulation, local, number, sourceColor, utc } from "../data";
 import type { ForecastView } from "../hooks/useForecastView";
 import type { Resource } from "../hooks/useResource";
+import { Selecteurs } from "./Selecteurs";
 
 interface ForecastSectionProps {
   view: ForecastView;
@@ -18,12 +19,8 @@ export function ForecastSection({
   now,
 }: ForecastSectionProps) {
   const {
-    place,
     variable,
     heures,
-    setSelectedPlace,
-    setSelectedVariable,
-    setHeures,
     forecasts,
     rows,
     heuresPassees,
@@ -40,64 +37,20 @@ export function ForecastSection({
     zeroMessage,
   } = view;
   return (
-    <section
-      className="panel forecast-panel"
-      id="previsions"
-      aria-labelledby="forecast-title"
-    >
+    <section className="panel forecast-panel" aria-labelledby="forecast-title">
       <div className="chart-heading">
         <div>
           <p className="eyebrow">REGARDS CROISÉS</p>
-          <h2 id="forecast-title">
+          <h1 id="forecast-title">
             {hasObservations
               ? `${heuresPassees} dernières heures et ${heures} prochaines heures`
               : `Les prochaines ${heures} heures`}
-          </h2>
+          </h1>
           <p className="muted">
             Des prévisions différentes, une même fenêtre d’observation.
           </p>
         </div>
-        <div className="selectors">
-          <label>
-            Lieu
-            <select
-              value={place}
-              onChange={(event) => setSelectedPlace(event.target.value)}
-              disabled={!places.data?.length}
-            >
-              {places.data?.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.nom}
-                </option>
-              )) ?? <option value={place}>Chargement…</option>}
-            </select>
-          </label>
-          <label>
-            Variable
-            <select
-              value={variable}
-              onChange={(event) => setSelectedVariable(event.target.value)}
-              disabled={!variables.data?.length}
-            >
-              {variables.data?.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.nom} ({unitLabel(item.unite)})
-                </option>
-              )) ?? <option value={variable}>Chargement…</option>}
-            </select>
-          </label>
-          <label>
-            Horizon
-            <select
-              value={heures}
-              onChange={(event) => setHeures(Number(event.target.value))}
-            >
-              <option value={48}>48 h</option>
-              <option value={72}>72 h</option>
-              <option value={120}>5 jours (120 h)</option>
-            </select>
-          </label>
-        </div>
+        <Selecteurs view={view} variables={variables} places={places} />
       </div>
       {places.error && <State error={places.error} retry={places.retry} />}
       {variables.error && (

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Endpoints } from "./types";
 
@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  window.location.hash = "";
 });
 
 describe("badge de données de démonstration", () => {
@@ -70,6 +71,8 @@ describe("badge de données de démonstration", () => {
       return new Response(JSON.stringify(body), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
+    // Le choix du lieu (Montréal) est dans l'onglet Prévisions.
+    window.location.hash = "#previsions";
     await renderApp("production");
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(5));
     // Laisse les réponses se résoudre et le rendu se stabiliser.
@@ -91,5 +94,41 @@ describe("badge de données de démonstration", () => {
       ),
     );
     expect(screen.queryByText(BADGE)).not.toBeInTheDocument();
+  });
+});
+
+describe("onglets", () => {
+  const aller = async (id: string) => {
+    await act(async () => {
+      window.location.hash = id;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+  };
+
+  it("une section à la fois, onglet actif annoncé, scores avec leurs sélecteurs", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderApp("production", "1");
+    const nav = screen.getByRole("navigation", { name: "Sections du tableau de bord" });
+    expect(within(nav).getByRole("link", { name: "Qui croire ?" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("heading", { name: /Qui croire, ici/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Coulisses" })).toBeNull();
+
+    await aller("#scores");
+    expect(within(nav).getByRole("link", { name: "Scores" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.queryByRole("heading", { name: /Qui croire, ici/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Scores de fiabilité" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Variable")).toBeInTheDocument();
+    expect(screen.getByLabelText("Horizon")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Lieu")).toBeNull();
+
+    await aller("#coulisses");
+    expect(screen.getByRole("heading", { name: "Coulisses" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Scores de fiabilité" })).toBeNull();
   });
 });

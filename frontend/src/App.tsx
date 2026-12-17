@@ -2,21 +2,26 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { mockStore } from "./api";
 import { leadBinForHorizon } from "./data";
 import { useForecastView } from "./hooks/useForecastView";
+import { useOnglet } from "./hooks/useOnglet";
 import { useResource } from "./hooks/useResource";
+import { State } from "./ui/State";
 import { useTheme } from "./ui/useTheme";
 import { DisagreementSection } from "./sections/DisagreementSection";
 import { ForecastSection } from "./sections/ForecastSection";
 import { Footer } from "./sections/Footer";
 import { Header } from "./sections/Header";
 import { StationNote } from "./sections/HealthSection";
+import { Onglets } from "./sections/Onglets";
 import { PipelineSection } from "./sections/PipelineSection";
 import { ScoresSection } from "./sections/ScoresSection";
+import { Selecteurs } from "./sections/Selecteurs";
 import { SourcesSection } from "./sections/SourcesSection";
 import { VerdictSection } from "./sections/VerdictSection";
 import { FENETRE_VERDICT } from "./verdict";
 
 export default function App() {
   const { theme, cycle } = useTheme();
+  const onglet = useOnglet();
   const isMock = useSyncExternalStore(
     mockStore.subscribe,
     mockStore.getSnapshot,
@@ -26,6 +31,7 @@ export default function App() {
     const interval = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(interval);
   }, []);
+  // Toutes les ressources restent chargées : changer d'onglet est immédiat.
   const health = useResource("sante");
   const sources = useResource("sources");
   const stations = useResource("stations");
@@ -47,49 +53,63 @@ export default function App() {
 
   return (
     <>
-      <a className="skip-link" href="#verdict-title">
-        Aller au verdict
+      <a className="skip-link" href="#contenu">
+        Aller au contenu
       </a>
       <Header isMock={isMock} theme={theme} cycle={cycle} />
-      <main>
-        <VerdictSection
-          selections={verdict}
-          variables={variables}
-          health={health}
-          now={now}
-          names={view.names}
-        />
+      <Onglets actif={onglet} />
+      <main id="contenu" tabIndex={-1}>
+        {onglet === "verdict" && (
+          <VerdictSection
+            selections={verdict}
+            variables={variables}
+            health={health}
+            now={now}
+            names={view.names}
+          />
+        )}
 
-        <ForecastSection
-          view={view}
-          places={places}
-          variables={variables}
-          now={now}
-        />
+        {onglet === "previsions" && (
+          <>
+            <ForecastSection
+              view={view}
+              places={places}
+              variables={variables}
+              now={now}
+            />
+            <div className="insights-grid insights-grid-single">
+              <DisagreementSection view={view} now={now} />
+            </div>
+          </>
+        )}
 
-        <div className="insights-grid insights-grid-single">
-          <DisagreementSection view={view} now={now} />
-        </div>
-
-        <ScoresSection
-          scores={scores}
-          selections={selections}
-          variable={view.variable}
-          heures={view.heures}
-          names={view.names}
-        />
-
-        <section className="coulisses" aria-labelledby="coulisses-title">
-          <div className="coulisses-intro">
-            <h2 id="coulisses-title">Coulisses</h2>
-            <p className="muted">
-              Collecte des sources, station de référence et chaîne de traitement.
-            </p>
+        {onglet === "scores" && (
+          <div className="onglet-scores">
+            <Selecteurs view={view} variables={variables} />
+            {variables.error && <State error={variables.error} retry={variables.retry} />}
+            <ScoresSection
+              scores={scores}
+              selections={selections}
+              variable={view.variable}
+              heures={view.heures}
+              names={view.names}
+            />
           </div>
-          <StationNote scores={etatScores} />
-          <SourcesSection sources={sources} stations={stations} now={now} />
-          <PipelineSection sources={sources} scores={etatScores} />
-        </section>
+        )}
+
+        {onglet === "coulisses" && (
+          <section className="coulisses" aria-labelledby="coulisses-title">
+            <div className="coulisses-intro">
+              <h1 id="coulisses-title">Coulisses</h1>
+              <p className="muted">
+                Collecte des sources, station de référence et chaîne de traitement.
+              </p>
+            </div>
+            <StationNote scores={etatScores} />
+            <SourcesSection sources={sources} stations={stations} now={now} />
+            <PipelineSection sources={sources} scores={etatScores} />
+          </section>
+        )}
       </main>
       <Footer />
     </>

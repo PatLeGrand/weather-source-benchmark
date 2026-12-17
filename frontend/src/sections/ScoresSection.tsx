@@ -267,7 +267,7 @@ export function ScoresSection({
   return (
     <section className="panel scores-panel" aria-labelledby="scores-title">
       <div className="section-heading">
-        <h2 id="scores-title">Scores de fiabilité</h2>
+        <h1 id="scores-title">Scores de fiabilité</h1>
         <span className="mini-label">IC 95 %</span>
       </div>
       <p className="muted">
