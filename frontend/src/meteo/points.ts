@@ -14,6 +14,10 @@ import type {
   Selections,
   VariableMeteo,
 } from "../types";
+import { avecIc, avecIcMae, plancherDuMotif, teteEgalite } from "../selection";
+
+// Règles de lecture des décisions partagées avec le tableau de bord (src/selection.ts).
+export { P_TETE_MIN, nomLisible, plancherDuMotif, teteEgalite } from "../selection";
 
 export const ZONE = "America/Toronto";
 export const TRANCHE = "0-6";
@@ -23,20 +27,6 @@ export const TIRET = "–";
  * normalement jusqu'à ~1 h 45 de retard. Au-delà de 2 h, la station est jugée hors ligne.
  */
 const SEUIL_STATION_EN_LIGNE_MIN = 120;
-
-const NOMS: Record<string, string> = {
-  ecmwf_ifs025: "ECMWF IFS",
-  gem_hrdps_continental: "GEM HRDPS",
-  gfs_global: "GFS",
-  icon_global: "ICON",
-  gem_regional: "GEM RDPS",
-  gem_global: "GEM GDPS",
-};
-
-export function nomLisible(source: string): string {
-  const segment = source.split("/").pop() ?? source;
-  return NOMS[segment] ?? source;
-}
 
 /** Disque SVG en un seul sous-chemin (motif des maquettes). */
 export function dot(x: number, y: number, r: number): string {
@@ -154,14 +144,6 @@ export interface Explication {
   icHaut?: number;
   egalite: string[];
   jours: number;
-}
-
-function avecIcMae(c: CandidatSelection | undefined): c is CandidatSelection & {
-  mae: number;
-  mae_ic_bas: number;
-  mae_ic_haut: number;
-} {
-  return c != null && c.mae != null && c.mae_ic_bas != null && c.mae_ic_haut != null;
 }
 
 /** Explication de la fiche « Pourquoi ? » (portage de `construireExplication`). */
@@ -362,37 +344,6 @@ export interface LigneSource {
   plancher?: number;
 }
 
-/** P(meilleur) minimale pour nommer la source en tête d'un ex æquo (plus probable que non). */
-export const P_TETE_MIN = 0.5;
-
-/** Plancher de la station tel que journalisé dans le motif (« plancher station 1.6 »). */
-export function plancherDuMotif(motif: string | null | undefined): number | undefined {
-  // Écrit en `{:.2g}` côté serveur : « 1.6 », « 22 », mais aussi « 1.2e+02 ».
-  const m = /plancher station (\d+(?:\.\d+)?(?:e[+-]?\d+)?)/.exec(motif ?? "");
-  return m ? Number.parseFloat(m[1]) : undefined;
-}
-
-function avecIc(c: CandidatSelection, score: "mae" | "ets"): boolean {
-  return score === "ets"
-    ? c.ets != null && c.d_ets_ic_bas != null && c.d_ets_ic_haut != null // comme `selected`
-    : avecIcMae(c);
-}
-
-/** Source en tête d'un ex æquo : plus grande P(meilleur), unique, ≥ `P_TETE_MIN`, avec IC. */
-export function teteEgalite(
-  d: Decision,
-  score: "mae" | "ets",
-): { source: string; p: number } | undefined {
-  const notees = d.candidats.filter(
-    (c) => c.p_meilleur != null && Number.isFinite(c.p_meilleur),
-  ) as (CandidatSelection & { p_meilleur: number })[];
-  if (!notees.length) return undefined;
-  const pMax = Math.max(...notees.map((c) => c.p_meilleur));
-  const tetes = notees.filter((c) => c.p_meilleur === pMax);
-  if (tetes.length !== 1 || pMax < P_TETE_MIN || !avecIc(tetes[0], score)) return undefined;
-  return { source: tetes[0].source, p: pMax };
-}
-
 /** Décision `0-6` : celle de /api/selections, à défaut celle portée par /api/meteo. */
 export function decisionTranche(
   meteo: Meteo | undefined,
@@ -419,11 +370,7 @@ export function ligneSource(
   if (d.statut === "selected") {
     const source = d.source || undefined;
     const retenu = d.candidats.find((c) => c.source === source);
-    const ic =
-      score === "ets"
-        ? retenu?.ets != null && retenu.d_ets_ic_bas != null && retenu.d_ets_ic_haut != null
-        : avecIcMae(retenu);
-    if (source && d.p_meilleur != null && Number.isFinite(d.p_meilleur) && ic)
+    if (source && d.p_meilleur != null && Number.isFinite(d.p_meilleur) && avecIc(d, retenu, score))
       return { ...base, statut: "selected", source, p: d.p_meilleur, retenu, egalite: [] };
     return { ...base, statut: "insufficient_data", egalite: [] };
   }

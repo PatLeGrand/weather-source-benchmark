@@ -1,4 +1,4 @@
-# weather-source-benchmark
+# Truthcast (dépôt weather-source-benchmark)
 
 Plateforme qui détermine, par zone et par variable, quelle source de prévision météo est la
 plus fiable face à des observations de stations locales.

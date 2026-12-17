@@ -8,10 +8,12 @@ import { DisagreementSection } from "./sections/DisagreementSection";
 import { ForecastSection } from "./sections/ForecastSection";
 import { Footer } from "./sections/Footer";
 import { Header } from "./sections/Header";
-import { HealthSection } from "./sections/HealthSection";
+import { StationNote } from "./sections/HealthSection";
 import { PipelineSection } from "./sections/PipelineSection";
 import { ScoresSection } from "./sections/ScoresSection";
 import { SourcesSection } from "./sections/SourcesSection";
+import { VerdictSection } from "./sections/VerdictSection";
+import { FENETRE_VERDICT } from "./verdict";
 
 export default function App() {
   const { theme, cycle } = useTheme();
@@ -30,6 +32,8 @@ export default function App() {
   const places = useResource("lieux");
   const variables = useResource("variables");
   const view = useForecastView(places.data, variables.data, sources.data);
+  // Verdict : dernières décisions sur 90 jours, toutes variables et tranches.
+  const verdict = useResource("selections", `fenetre=${FENETRE_VERDICT}`);
   // Scores et décisions : variable et tranche d'échéance de l'horizon choisi.
   const scoresQuery = new URLSearchParams({
     variable: view.variable,
@@ -43,14 +47,18 @@ export default function App() {
 
   return (
     <>
-      <a className="skip-link" href="#previsions">
-        Aller aux prévisions
+      <a className="skip-link" href="#verdict-title">
+        Aller au verdict
       </a>
       <Header isMock={isMock} theme={theme} cycle={cycle} />
       <main>
-        <HealthSection health={health} scores={etatScores} now={now} />
-
-        <SourcesSection sources={sources} stations={stations} now={now} />
+        <VerdictSection
+          selections={verdict}
+          variables={variables}
+          health={health}
+          now={now}
+          names={view.names}
+        />
 
         <ForecastSection
           view={view}
@@ -71,7 +79,17 @@ export default function App() {
           names={view.names}
         />
 
-        <PipelineSection sources={sources} scores={etatScores} />
+        <section className="coulisses" aria-labelledby="coulisses-title">
+          <div className="coulisses-intro">
+            <h2 id="coulisses-title">Coulisses</h2>
+            <p className="muted">
+              Collecte des sources, station de référence et chaîne de traitement.
+            </p>
+          </div>
+          <StationNote scores={etatScores} />
+          <SourcesSection sources={sources} stations={stations} now={now} />
+          <PipelineSection sources={sources} scores={etatScores} />
+        </section>
       </main>
       <Footer />
     </>

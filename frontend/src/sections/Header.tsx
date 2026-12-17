@@ -17,7 +17,7 @@ export function Header({ isMock, theme, cycle }: HeaderProps) {
             ⌁
           </span>
           <span>
-            weather-source-benchmark<small>OBSERVATOIRE MÉTÉO LOCAL</small>
+            Truthcast<small>OBSERVATOIRE MÉTÉO LOCAL</small>
           </span>
         </a>
         <div className="header-actions">
