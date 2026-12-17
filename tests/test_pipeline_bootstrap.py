@@ -120,7 +120,13 @@ def test_poids_bootstrap_blocs_circulaires() -> None:
 
 
 def test_trop_peu_de_paires_insufficient_data() -> None:
-    r = bs.intervalles(horaires(199), np.ones(199))
+    # Pas de 3 h : assez de blocs de 24 h, seul l'effectif manque.
+    n = bs.N_MIN - 1
+    r = bs.intervalles(horaires(n, 3 * H), np.ones(n))
+    assert r.n_instants == n  # 6 jours : les blocs suffisent, seul l'effectif bloque
+    # Témoin : exactement N_MIN paires, même pas de 3 h → IC produit.
+    bruit = np.random.default_rng(1).normal(size=bs.N_MIN)
+    assert bs.intervalles(horaires(bs.N_MIN, 3 * H), bruit).statut == "ok"
     assert r.statut == "insufficient_data"
     assert (r.me, r.mae, r.rmse) == (None, None, None)
 
@@ -219,7 +225,9 @@ def test_difference_plancher_incertitude_et_donnees_insuffisantes() -> None:
     e = ar1(800, 0.7, 1.0, np.random.default_rng(12))
     d = bs.difference_appariee(horaires(800), e, horaires(800), 1.05 * e, plancher_incertitude=10.0)
     assert d.statut == "tied"  # écart réel mais inférieur au plancher de la station
-    court = bs.difference_appariee(horaires(800), e, horaires(150, H), e[:150])
+    # N_MIN - 1 instants communs espacés de 3 h (6 jours) : seul l'effectif manque.
+    n = bs.N_MIN - 1
+    court = bs.difference_appariee(horaires(800), e, horaires(n, 3 * H), e[: 3 * n : 3])
     assert court.statut == "insufficient_data" and court.ic_mae is None
 
 

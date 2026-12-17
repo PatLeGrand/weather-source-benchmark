@@ -41,7 +41,9 @@ from numpy.typing import NDArray
 
 ALGORITHME = "bootstrap-cbb-1"
 NIVEAU = 0.95
-N_MIN = 200
+# Abaissé de 200 à 50 (décision du 2026-12-17, ~3 semaines de données) : des décisions dès les
+# premières semaines, au prix d'IC plus larges. L'IC 95 % et la P(meilleur) restent exigés.
+N_MIN = 50
 BLOCS_MIN = 3
 PLANCHER_BLOC = timedelta(hours=24)
 REPLICATS = 1000

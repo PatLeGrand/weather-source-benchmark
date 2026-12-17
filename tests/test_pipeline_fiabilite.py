@@ -35,8 +35,9 @@ def ar1(n: int, phi: float, sigma: float, rng: np.random.Generator) -> bs.Tablea
     return e
 
 
-def instants(n: int, debut: int = 0) -> np.ndarray:
-    return T0_US + (debut + np.arange(n, dtype=np.int64)) * H_US
+def instants(n: int, debut: int = 0, pas: int = 1) -> np.ndarray:
+    """`n` instants à `pas` heures d'écart, à partir de l'heure `debut`."""
+    return T0_US + (debut + pas * np.arange(n, dtype=np.int64)) * H_US
 
 
 def test_source_meilleure_a_chaque_instant_vaut_exactement_un() -> None:
@@ -137,28 +138,38 @@ def test_intersection_des_valid_time() -> None:
     assert large.n == {"a": t.size, "b": t.size}
 
 
-def test_insufficient_data_sous_200_paires() -> None:
+def test_insufficient_data_sous_n_min_paires() -> None:
     rng = np.random.default_rng(10)
-    t = instants(199)
+    # Pas de 3 h (6 jours) : les blocs suffisent, seul l'effectif manque.
+    n = bs.N_MIN - 1
+    t = instants(n, pas=3)
     r = bs.probabilites_meilleur(
-        {"a": (t, rng.normal(size=199)), "b": (t, rng.normal(size=199))}, replicats=200
+        {"a": (t, rng.normal(size=n)), "b": (t, rng.normal(size=n))}, replicats=200
     )
     assert r.statut == "insufficient_data" and r.p is None
-    assert r.n == {"a": 199, "b": 199}
+    assert r.n == {"a": n, "b": n}
+    # Témoin : exactement N_MIN paires, même pas → P(meilleur) calculée.
+    t = instants(bs.N_MIN, pas=3)
+    r = bs.probabilites_meilleur(
+        {"a": (t, rng.normal(size=bs.N_MIN)), "b": (t, rng.normal(size=bs.N_MIN))},
+        replicats=200,
+    )
+    assert r.statut == "ok" and r.p is not None
 
 
 def test_insufficient_data_si_intersection_trop_petite() -> None:
-    # 300 paires chacune, mais 100 instants seulement en commun.
+    # 300 paires chacune (pas de 3 h), mais N_MIN - 1 instants seulement en commun.
     rng = np.random.default_rng(11)
+    commun = bs.N_MIN - 1
     r = bs.probabilites_meilleur(
         {
-            "a": (instants(300), rng.normal(size=300)),
-            "b": (instants(300, debut=200), rng.normal(size=300)),
+            "a": (instants(300, pas=3), rng.normal(size=300)),
+            "b": (instants(300, debut=3 * (300 - commun), pas=3), rng.normal(size=300)),
         },
         replicats=200,
     )
     assert r.statut == "insufficient_data" and r.p is None
-    assert r.n_instants == 100
+    assert r.n_instants == commun
 
 
 def test_source_unique() -> None:
@@ -181,11 +192,16 @@ JOURS = 20
 FIN = D0 + timedelta(days=JOURS) - timedelta(microseconds=1)
 
 
+# Paires de la tranche 6-24 h : une toutes les trois heures, sur 6 jours (assez de blocs),
+# soit une paire sous le minimum.
+PEU = bs.N_MIN - 1
+
+
 @pytest.fixture
 def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
     """20 jours horaires de température, deux sources : erreur +1 (A) et -2 (B) à l'échéance 3 h.
 
-    À l'échéance 12 h, 100 paires seulement (sous le minimum) ; pluie appariée, jamais classée.
+    À l'échéance 12 h, `PEU` paires seulement (sous le minimum) ; pluie appariée, jamais classée.
     """
     seed(conn, load_referentiel(config_dir))
     loc = conn.execute(select(s.locations.c.id)).scalar_one()
@@ -273,7 +289,7 @@ def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
             r = run(pm, vt - 3 * H)
             prev(r, "temperature_2m", vt, 10.0 + ecart)
             prev(r, "precipitation_1h", vt, abs(ecart), fenetre=True)
-            if i < 100:
+            if i < 3 * PEU and i % 3 == 0:
                 prev(run(pm, vt - 12 * H), "temperature_2m", vt, 10.0 + ecart)
         if i < 300:  # vent prévu par A seule : `source_unique`
             conn.execute(
@@ -327,7 +343,7 @@ def test_stockage_cumul_et_insufficient_data(conn: Connection, jeu: dict[str, An
     assert (a.replicats, a.graine) == (200, bs.GRAINE)
 
     peu = lignes[("6-24", jeu["a"])]
-    assert (peu.statut, peu.p_meilleur, peu.n, peu.mae) == ("insufficient_data", None, 100, 1.0)
+    assert (peu.statut, peu.p_meilleur, peu.n, peu.mae) == ("insufficient_data", None, PEU, 1.0)
 
     # Recalcul identique : les lignes de la fenêtre sont remplacées, pas dupliquées.
     bilan = calculer_fiabilite(lambda: nullcontext(conn), "cumul", FIN, replicats=200)

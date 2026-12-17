@@ -155,7 +155,7 @@ describe("ScoresSection", () => {
     expect(
       screen.getByText("Données insuffisantes", { selector: "strong" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/moins de 200 paires/)).toBeInTheDocument();
+    expect(screen.getByText(/moins de 50 paires/)).toBeInTheDocument();
     expect(screen.getAllByText("Données insuffisantes").length).toBeGreaterThan(
       1,
     );

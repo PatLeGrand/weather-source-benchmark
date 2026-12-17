@@ -136,9 +136,15 @@ def test_dm_moyenne_par_instant_et_intersection() -> None:
 
 
 def test_dm_donnees_insuffisantes() -> None:
-    e = np.zeros(150)
-    r = dm.diebold_mariano(horaires(150), e, horaires(150), e, horizon=24 * H)
+    # Sous le minimum d'effectif seul : 150 instants suffisent pour la troncature (M = 24),
+    # le minimum est fixé juste au-dessus ; le défaut est bien le seuil du bootstrap.
+    assert dm.N_MIN == bs.N_MIN
+    rng = np.random.default_rng(5)
+    a, b = rng.normal(size=150), rng.normal(size=150) + 1
+    r = dm.diebold_mariano(horaires(150), a, horaires(150), b, horizon=24 * H, n_min=151)
     assert r.statut == "insufficient_data" and r.p_valeur is None
+    r = dm.diebold_mariano(horaires(150), a, horaires(150), b, horizon=24 * H, n_min=150)
+    assert r.statut == "ok" and r.p_valeur is not None
     # 210 instants < 3 x (M + 1) avec M = 167 (tranche 72+)
     e = np.random.default_rng(6).normal(size=210)
     r = dm.diebold_mariano(horaires(210), e, horaires(210), e + 1, horizon=timedelta(days=7))

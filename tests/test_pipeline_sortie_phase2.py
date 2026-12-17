@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import Connection, select
 
 from wsb import schema as s
+from wsb.pipeline import bootstrap as bs
 from wsb.pipeline import selection_hebdo
 from wsb.pipeline import sortie_phase2 as sp2
 from wsb.pipeline.selections import Candidat, Decision, DecisionJournalisee, journaliser
@@ -206,11 +207,11 @@ def test_formater_sans_decision_ni_ic() -> None:
         status="insufficient_data",
         provider_model_id=None,
         p_meilleur=None,
-        candidats=(Candidat(1, 150, 0.9, None, None, None),),
+        candidats=(Candidat(1, bs.N_MIN - 1, 0.9, None, None, None),),
     )
     texte = sp2.formater(_evaluer(sans, maintenant=fin + J), NOMS)
     # Sans IC, aucun MAE n'est cité.
-    assert "données insuffisantes (N max 150, minimum 200)" in texte
+    assert f"données insuffisantes (N max {bs.N_MIN - 1}, minimum {bs.N_MIN})" in texte
     assert "0.90" not in texte
     vide = sp2.formater(_evaluer(maintenant=fin + J), NOMS)
     assert "Aucune décision journalisée" in vide

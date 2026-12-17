@@ -147,7 +147,7 @@ def test_selection_ex_aequo_sans_modele_et_regle_des_jumelles() -> None:
 
 def test_selection_insuffisante_et_source_unique() -> None:
     tout = _lignes("sta", "0-6", {"a/a": PARFAITE, "b/b": JAMAIS})
-    lignes = [li for li in tout if li.valid_time < T0 + 150 * H]
+    lignes = [li for li in tout if li.valid_time < T0 + (bs.N_MIN - 1) * H]
     (d,) = sp.selectionner(lignes, replicats=REP)
     assert d.statut == "insufficient_data"
     assert f"moins de {bs.N_MIN} paires" in d.motif

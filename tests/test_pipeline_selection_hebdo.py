@@ -123,7 +123,7 @@ def test_job_journalise_les_deux_fenetres(conn: Connection, jeu: dict[str, Any])
             (jeu["b"], 2.0, 480),
         ]
         peu = decisions[(jeu["temperature"], "6-24", fenetre)]
-        assert peu.status == "insufficient_data" and "moins de 200 paires" in peu.motif
+        assert peu.status == "insufficient_data" and f"moins de {bs.N_MIN} paires" in peu.motif
         vent = decisions[(jeu["vent"], "0-6", fenetre)]
         assert vent.status == "insufficient_data" and "moins de deux sources" in vent.motif
 

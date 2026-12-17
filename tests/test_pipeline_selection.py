@@ -81,12 +81,12 @@ def test_trois_sources_indiscernables() -> None:
 
 def test_n_insuffisant() -> None:
     d = decider(
-        [c("A", 1.0, 0.9, 1.1, n=199), c("B", 2.0, 1.9, 2.1, n=199)],
+        [c("A", 1.0, 0.9, 1.1, n=bs.N_MIN - 1), c("B", 2.0, 1.9, 2.1, n=bs.N_MIN - 1)],
         {("A", "B"): "a_meilleur"},
         plancher=0.1,
     )
     assert d.statut == "insufficient_data" and d.retenue is None
-    assert d.motif == "moins de 200 paires : A, B"
+    assert d.motif == f"moins de {bs.N_MIN} paires : A, B"
 
 
 def test_n_differents_acceptes() -> None:

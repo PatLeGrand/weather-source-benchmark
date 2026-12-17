@@ -645,8 +645,10 @@ effort. À 100 stations → ~400 M lignes/an → passage au partitionnement / Ti
 
 1. **Filtrer** : ne garder que les paires dont l'observation est QC-valide et dont la période
    n'est pas marquée `SENSOR_DRIFT`.
-2. **Exiger un N minimum** : pas de score publié sous ~200 paires par cellule
+2. **Exiger un N minimum** : pas de score publié sous `bootstrap.N_MIN` paires par cellule
    (zone × variable × lead_bin), et pas de conclusion saisonnière sous 1 an de données.
+   `N_MIN` est passé de 200 à 50 le 2026-12-17 (décision de l'utilisateur, ~3 semaines de
+   données) : décisions plus tôt, IC plus larges ; IC 95 % et P(meilleur) toujours exigés.
 3. **Calculer** les métriques primaires par cellule.
 4. **Comparer aux baselines** (persistance, climatologie) → skill score.
 5. **Bootstrap par blocs** (1000 rééchantillonnages, blocs de 3–7 jours) → IC à 95 %.
