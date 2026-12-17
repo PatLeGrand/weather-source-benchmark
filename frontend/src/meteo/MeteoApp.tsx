@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { mockStore } from "../api";
 import { useResource } from "../hooks/useResource";
-import { useTheme } from "../hooks/useTheme";
+import { DemoBadge } from "../ui/DemoBadge";
+import { State } from "../ui/State";
+import { ThemeButton } from "../ui/ThemeButton";
+import { useTheme } from "../ui/useTheme";
 import {
   etatStation,
   fmtNombre,
@@ -590,7 +593,6 @@ function useMaintenant(): Date {
   return now;
 }
 
-const LIBELLES_THEME = { auto: "Auto", light: "Clair", dark: "Sombre" } as const;
 const HEURES_PREVISIONS = 49;
 
 export default function MeteoApp() {
@@ -627,24 +629,18 @@ export default function MeteoApp() {
   let contenu;
   if (meteo.error)
     contenu = (
-      <div className="meteo-state" role="alert">
-        <p>{meteo.error}</p>
-        <button type="button" className="meteo-btn" onClick={meteo.retry}>
-          Réessayer
-        </button>
-      </div>
+      <State variant="points" error={meteo.error} retry={meteo.retry} />
     );
   else if (!meteo.data)
     contenu = (
-      <div className="meteo-state" role="status">
-        <p>Chargement des prévisions météo…</p>
-      </div>
+      <State variant="points" loading="Chargement des prévisions météo…" />
     );
   else if (!hasAnyData)
     contenu = (
-      <div className="meteo-state" role="status">
-        <p>Aucune donnée météo disponible pour le moment.</p>
-      </div>
+      <State
+        variant="points"
+        empty="Aucune donnée météo disponible pour le moment."
+      />
     );
   else if (vue === "previsions")
     contenu = (
@@ -663,9 +659,7 @@ export default function MeteoApp() {
         {choisie ? (
           <VariableCard key={choisie.variable} variable={choisie} />
         ) : (
-          <div className="meteo-state" role="status">
-            <p>Aucune prévision disponible.</p>
-          </div>
+          <State variant="points" empty="Aucune prévision disponible." />
         )}
         <p className="meteo-notice" role="note">
           {MENTION_MEDIANE} Appuyez sur une heure pour consulter les scores et
@@ -730,9 +724,7 @@ export default function MeteoApp() {
             </p>
           </div>
           <div className="meteo-actions">
-            {usingMock && (
-              <span className="demo-badge">Données de démonstration</span>
-            )}
+            <DemoBadge visible={usingMock} />
             <button
               type="button"
               className="meteo-btn"
@@ -741,14 +733,12 @@ export default function MeteoApp() {
             >
               Actualiser
             </button>
-            <button
-              type="button"
+            <ThemeButton
+              theme={theme}
+              cycle={cycle}
               className="meteo-btn"
-              onClick={cycle}
-              aria-label={`Thème : ${LIBELLES_THEME[theme]}. Changer le thème.`}
-            >
-              {LIBELLES_THEME[theme]}
-            </button>
+              icone={false}
+            />
           </div>
         </div>
       </header>

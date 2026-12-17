@@ -1,0 +1,5 @@
+/* Socle commun, à importer en premier par chaque entrée (main.tsx, meteo/main.tsx). */
+@import "./fonts.css";
+@import "./tokens.css";
+@import "./base.css";
+@import "./ui.css";

@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "../style.css";
+import "../ui/index.css";
 import "./meteo.css";
 import MeteoApp from "./MeteoApp";
 

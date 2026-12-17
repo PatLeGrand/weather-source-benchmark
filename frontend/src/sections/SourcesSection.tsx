@@ -1,5 +1,5 @@
 import { SourceCard } from "../components/SourceCard";
-import { State } from "../components/State";
+import { State } from "../ui/State";
 import { StationCard } from "../components/StationCard";
 import type { Resource } from "../hooks/useResource";
 

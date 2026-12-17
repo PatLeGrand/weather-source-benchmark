@@ -1,6 +1,7 @@
 /** Vues « 7 jours » et « Qui croire ? » de l'appli météo (style Points). */
 import { useMemo } from "react";
 import type { Meteo, Selections } from "../types";
+import { State } from "../ui/State";
 import { formatUnit } from "./labels";
 import {
   TIRET,
@@ -28,9 +29,10 @@ export function VueSemaine({ meteo, now }: { meteo: Meteo; now: Date }) {
   const jours = useMemo(() => semaine(meteo, now), [meteo, now]);
   if (!jours.length)
     return (
-      <div className="meteo-state" role="status">
-        <p>Aucune prévision de température pour les prochains jours.</p>
-      </div>
+      <State
+        variant="points"
+        empty="Aucune prévision de température pour les prochains jours."
+      />
     );
   const lo = Math.floor(Math.min(...jours.map((j) => j.minSources)));
   const hi = Math.ceil(Math.max(...jours.map((j) => j.maxSources)));

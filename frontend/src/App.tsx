@@ -3,7 +3,7 @@ import { mockStore } from "./api";
 import { leadBinForHorizon } from "./data";
 import { useForecastView } from "./hooks/useForecastView";
 import { useResource } from "./hooks/useResource";
-import { useTheme } from "./hooks/useTheme";
+import { useTheme } from "./ui/useTheme";
 import { DisagreementSection } from "./sections/DisagreementSection";
 import { ForecastSection } from "./sections/ForecastSection";
 import { Footer } from "./sections/Footer";

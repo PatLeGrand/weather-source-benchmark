@@ -1,0 +1,63 @@
+/* Jetons communs aux deux interfaces, palette « Points » : monochrome, orange
+   réservé à la station, Doto pour les grands chiffres, Inter ailleurs.
+   Sombre par défaut ; `data-theme` (posé par useTheme) choisit clair ou sombre. */
+:root {
+  --font-sans:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  --font-pixel: Doto, ui-monospace, monospace;
+
+  --radius-sm: 7px;
+  --radius-md: 14px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+}
+
+:root,
+:root[data-theme="dark"] {
+  --bg: #0a0c0f;
+  --surface: #13171c;
+  --text: #eef1f4;
+  --muted: #b7bec6;
+  --faint: #8a929c;
+  --border: #1e242b;
+  --accent: #eef1f4;
+  --accent-soft: #1e242b;
+  --grid: #1e242b;
+  --band: #8a929c;
+  --amber: #ff8a3d;
+  --amber-soft: #2a1d12;
+  --red: #ff8998;
+  --shadow: none;
+  --dot-eteint: #1e242b;
+  --dot-colonne: #2a3038;
+  --dot-median: #8a929c;
+  --dot-allume: #eef1f4;
+  --dot-surligne: #2a3038;
+  --halo-opacite: 0.3;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --text: #0a0c0f;
+  --muted: #4a525c;
+  --faint: #6b737d;
+  --border: #e2e5e9;
+  --accent: #0a0c0f;
+  --accent-soft: #e9ecef;
+  --grid: #e2e5e9;
+  --band: #6b737d;
+  --amber: #c2570f;
+  --amber-soft: #fde9da;
+  --red: #b63748;
+  --shadow: none;
+  --dot-eteint: #dde1e6;
+  --dot-colonne: #c6ccd3;
+  --dot-median: #8a929c;
+  --dot-allume: #0a0c0f;
+  --dot-surligne: #e2e5e9;
+  --halo-opacite: 0.22;
+  color-scheme: light;
+}

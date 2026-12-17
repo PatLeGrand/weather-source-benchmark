@@ -1,6 +1,6 @@
 import { completeness, local, number, relative, utc } from "../data";
 import type { Station } from "../types";
-import { Status } from "./Status";
+import { Status } from "../ui/Status";
 
 interface StationCardProps {
   station: Station;

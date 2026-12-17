@@ -1,4 +1,4 @@
-import { State } from "../components/State";
+import { State } from "../ui/State";
 import {
   intervalle,
   leadBinForHorizon,
