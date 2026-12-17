@@ -16,7 +16,11 @@ import type {
 export const ZONE = "America/Toronto";
 export const TRANCHE = "0-6";
 export const TIRET = "–";
-const SEUIL_STATION_EN_LIGNE_MIN = 60;
+/**
+ * Les observations sont des valeurs horaires normalisées à hh:40 UTC : le dernier point a
+ * normalement jusqu'à ~1 h 45 de retard. Au-delà de 2 h, la station est jugée hors ligne.
+ */
+const SEUIL_STATION_EN_LIGNE_MIN = 120;
 
 const NOMS: Record<string, string> = {
   ecmwf_ifs025: "ECMWF IFS",
