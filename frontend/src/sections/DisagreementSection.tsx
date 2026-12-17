@@ -1,5 +1,5 @@
 import { ForecastChart } from "../components/ForecastChart";
-import { State } from "../components/State";
+import { State } from "../ui/State";
 import { number } from "../data";
 import type { ForecastView } from "../hooks/useForecastView";
 

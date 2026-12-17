@@ -11,6 +11,8 @@ const statusLabels: Record<StatutSource, string> = {
   erreur: "Incident",
   inconnu: "Inconnu",
 };
+
+/** Pastille de statut d'une source : couleur et libellé. */
 export function Status({ status, label }: StatusProps) {
   return (
     <span className={`status ${status}`}>

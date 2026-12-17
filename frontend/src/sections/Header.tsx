@@ -1,4 +1,6 @@
-import type { Theme } from "../hooks/useTheme";
+import { DemoBadge } from "../ui/DemoBadge";
+import { ThemeButton } from "../ui/ThemeButton";
+import type { Theme } from "../ui/useTheme";
 
 interface HeaderProps {
   isMock: boolean;
@@ -19,25 +21,8 @@ export function Header({ isMock, theme, cycle }: HeaderProps) {
           </span>
         </a>
         <div className="header-actions">
-          {isMock && (
-            <span className="demo-badge">Données de démonstration</span>
-          )}
-          <button
-            className="theme-button"
-            onClick={cycle}
-            aria-label={`Thème ${theme === "auto" ? "automatique" : theme === "light" ? "clair" : "sombre"}. Changer le thème.`}
-          >
-            <span aria-hidden="true">
-              {theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐"}
-            </span>
-            <span>
-              {theme === "auto"
-                ? "Auto"
-                : theme === "light"
-                  ? "Clair"
-                  : "Sombre"}
-            </span>
-          </button>
+          <DemoBadge visible={isMock} />
+          <ThemeButton theme={theme} cycle={cycle} />
         </div>
       </div>
     </header>

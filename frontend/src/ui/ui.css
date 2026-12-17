@@ -1,0 +1,81 @@
+/* Composants communs (src/ui/*.tsx) et utilitaires partagés. */
+
+/* DemoBadge */
+.demo-badge {
+  font-size: 11px;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 22%, transparent);
+  border-radius: 5px;
+  padding: 6px 9px;
+  white-space: nowrap;
+}
+
+/* ThemeButton (variante tableau de bord) */
+.theme-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.theme-button span:first-child {
+  font-size: 17px;
+  line-height: 1;
+}
+
+/* Status */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.status.ok {
+  color: var(--accent);
+}
+.status.retard {
+  color: var(--amber);
+}
+.status.erreur {
+  color: var(--red);
+}
+
+/* State (variante tableau de bord ; la variante « points » est dans meteo.css) */
+.state {
+  min-height: 70px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  flex-wrap: wrap;
+  text-align: center;
+}
+.state-error {
+  color: var(--red);
+}
+.text-button {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 5px 10px;
+  color: inherit;
+  font-size: 11px;
+}

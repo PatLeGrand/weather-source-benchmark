@@ -1,50 +1,4 @@
-/* Thème « Points » (app Android) : monochrome, orange réservé à la station,
-   Doto pour les grands chiffres, Inter ailleurs. Sombre par défaut, clair via
-   `data-theme="light"` (posé par useTheme, « Auto » suit le système). */
-:root,
-:root[data-theme="dark"] {
-  --bg: #0a0c0f;
-  --surface: #13171c;
-  --text: #eef1f4;
-  --muted: #b7bec6;
-  --faint: #8a929c;
-  --border: #1e242b;
-  --accent: #eef1f4;
-  --accent-soft: #1e242b;
-  --grid: #1e242b;
-  --band: #8a929c;
-  --amber: #ff8a3d;
-  --amber-soft: #2a1d12;
-  --shadow: none;
-  --dot-eteint: #1e242b;
-  --dot-colonne: #2a3038;
-  --dot-median: #8a929c;
-  --dot-allume: #eef1f4;
-  --dot-surligne: #2a3038;
-  --halo-opacite: 0.3;
-  color-scheme: dark;
-}
-:root[data-theme="light"] {
-  --bg: #f3f4f6;
-  --surface: #ffffff;
-  --text: #0a0c0f;
-  --muted: #4a525c;
-  --faint: #6b737d;
-  --border: #e2e5e9;
-  --accent: #0a0c0f;
-  --accent-soft: #e9ecef;
-  --grid: #e2e5e9;
-  --band: #6b737d;
-  --amber: #c2570f;
-  --amber-soft: #fde9da;
-  --dot-eteint: #dde1e6;
-  --dot-colonne: #c6ccd3;
-  --dot-median: #8a929c;
-  --dot-allume: #0a0c0f;
-  --dot-surligne: #e2e5e9;
-  --halo-opacite: 0.22;
-  color-scheme: light;
-}
+/* Appli météo « Points ». Palette, polices et base : src/ui/ (socle commun). */
 html,
 body {
   background: var(--bg);
@@ -59,7 +13,7 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
-  font-family: Inter, system-ui, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -219,7 +173,7 @@ body {
 }
 
 .meteo-current-val {
-  font-family: Doto, monospace;
+  font-family: var(--font-pixel);
   font-size: 36px;
   font-weight: 800;
   line-height: 1;
@@ -227,7 +181,7 @@ body {
 }
 
 .meteo-current-unit {
-  font-family: Inter, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 400;
   color: var(--muted);
@@ -277,7 +231,7 @@ body {
 }
 .meteo-grande-temp {
   position: relative;
-  font-family: Doto, monospace;
+  font-family: var(--font-pixel);
   font-weight: 800;
   font-size: clamp(112px, 34vw, 160px);
   line-height: 0.95;
@@ -334,7 +288,7 @@ body {
   color: var(--muted);
 }
 .meteo-doto {
-  font-family: Doto, monospace;
+  font-family: var(--font-pixel);
   font-weight: 800;
   font-size: 30px;
   line-height: 1;
@@ -602,9 +556,44 @@ body {
   color: var(--muted);
 }
 
+/* Reprises explicites des règles du tableau de bord (`footer`, `h1`, badge mobile)
+   que l'appli héritait en important tout style.css. À revoir dans #285. */
+.meteo-title-block h1 {
+  max-width: 700px;
+}
 .meteo-footer {
   background: var(--bg);
-  margin-top: 24px;
+  max-width: 1200px;
+  margin: 24px auto 0;
+  padding: 22px 0 28px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  color: var(--muted);
+}
+@media (max-width: 1050px) {
+  .meteo-footer {
+    margin: 24px 24px 0;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 700px) {
+  .meteo-footer {
+    margin: 24px 16px 0;
+    padding: 20px 0;
+    gap: 10px;
+    display: block;
+  }
+  .meteo-footer p {
+    margin: 8px 0;
+  }
+  .meteo-page .demo-badge {
+    font-size: 9px;
+    padding: 5px 6px;
+  }
 }
 
 .meteo-footer-inner {
@@ -666,7 +655,7 @@ body {
 
 .meteo-vue-titre {
   margin: 8px 4px 0;
-  font-family: Doto, monospace;
+  font-family: var(--font-pixel);
   font-weight: 800;
   font-size: 44px;
   line-height: 1;
@@ -837,7 +826,7 @@ body {
   color: var(--muted);
 }
 .meteo-ligne-pct {
-  font-family: Doto, monospace;
+  font-family: var(--font-pixel);
   font-weight: 800;
   font-size: 26px;
 }

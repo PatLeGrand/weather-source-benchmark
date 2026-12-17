@@ -1,5 +1,5 @@
-import { State } from "../components/State";
-import { Status } from "../components/Status";
+import { State } from "../ui/State";
+import { Status } from "../ui/Status";
 import { relative, utc } from "../data";
 import type { Resource } from "../hooks/useResource";
 import type { StatutSource } from "../types";

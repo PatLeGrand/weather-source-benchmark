@@ -1,6 +1,11 @@
 # Démo météo
 
-React 18, TypeScript strict, Vite et Recharts. Aucune police ou ressource externe.
+React 18, TypeScript strict, Vite et Recharts. Aucune ressource externe : Inter et Doto
+sont embarquées (`@fontsource`, OFL-1.1).
+
+Socle commun aux deux pages dans `src/ui/` : polices, jetons de style « Points » (clair et
+sombre), base CSS, thème partagé (`useTheme`, clé `wsb-theme`) et composants (`ThemeButton`,
+`DemoBadge`, `State`, `Status`). Chaque entrée importe `src/ui/index.css` en premier.
 
 ```sh
 bun x npm@10.9.2 --prefix frontend ci

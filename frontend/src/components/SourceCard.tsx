@@ -8,7 +8,7 @@ import {
   utc,
 } from "../data";
 import type { Source } from "../types";
-import { Status } from "./Status";
+import { Status } from "../ui/Status";
 
 interface SourceCardProps {
   source: Source;
