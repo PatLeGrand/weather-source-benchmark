@@ -82,7 +82,7 @@ fenetre, period_start, period_end, strate_type, strate)` : `n`, `me`, `mae`, `rm
   `sec`), `vent` (`fort` si le vent moyen mesuré ≥ 5,5 m/s, Beaufort 4, sinon `faible`). Le
   régime vient de l'observation QC-valide de la même station et heure ; sans elle, la paire
   n'entre dans aucune strate de ce régime.
-- `statut = ok` seulement avec IC. Sous 200 paires ou 3 blocs : `insufficient_data`, sans IC.
+- `statut = ok` seulement avec IC. Sous 50 paires ou 3 blocs : `insufficient_data`, sans IC.
   La vue `grafana.metriques` n'expose les scores que pour `ok`. Pas de conclusion saisonnière
   sous un an de données.
 - Chaque score porte sur les paires de sa source, pas sur l'intersection des `valid_time` :
@@ -95,7 +95,8 @@ cellule, et la différence **appariée** entre deux sources sur leurs `valid_tim
 - Bootstrap circulaire par blocs ; l'unité tirée est le `valid_time` (tous runs et stations).
 - Bloc : règle de Politis–White, jamais moins de 24 h, sur une grille horaire réelle (les trous
   restent vides). IC percentile, B = 1000 (200 au minimum), graine 141.
-- Moins de 200 paires ou de 3 blocs : `insufficient_data`, aucun IC.
+- Moins de 50 paires (`N_MIN`, 200 avant le 2026-12-17) ou de 3 blocs : `insufficient_data`,
+  aucun IC.
 - Différence : `tied` si l'IC contient 0 ou si l'écart est sous le plancher de la station.
 
 `wsb report` affiche ces IC (`--replicats`, `--graine` ; `--replicats 0` = sans IC). Il lit le
@@ -114,7 +115,7 @@ ligne par source avec `n`, `mae`, `p_meilleur`, bloc, B et graine.
 - Toutes les sources sur les mêmes `(lieu, valid_time)` (intersection) et, à chaque réplicat
   du bootstrap par blocs, les mêmes poids. `p_meilleur` = part des réplicats où la source a le
   plus petit MAE ; ex æquo partagés, somme 1 par cellule.
-- Sous 200 paires communes : `insufficient_data` ; une seule source : `source_unique`.
+- Sous 50 paires communes : `insufficient_data` ; une seule source : `source_unique`.
 - Pluie exclue (MAE inadapté). Aucun score composite ni 0–100 : la confiance est cette
   probabilité.
 
@@ -127,7 +128,7 @@ les `valid_time` communs à toutes les sources, au seuil de 0,2 mm/h (« il pleu
   différence appariée (bootstrap par blocs, mêmes poids). Les p-valeurs sont ajustées par
   Benjamini-Hochberg sur toutes les comparaisons.
 - `selected` si l'IC du ΔETS exclut 0 et que la p BH est < 5 % contre chaque source, et la
-  règle des jumelles (#210) s'applique. Sinon `tied`, ou `insufficient_data` sous 200 paires.
+  règle des jumelles (#210) s'applique. Sinon `tied`, ou `insufficient_data` sous 50 paires.
 - Journalisé chaque semaine (#257) par le job des sélections, sur les mêmes périodes (90 j,
   cumul), stations regroupées et sans hystérésis. Le journal porte `score` (`mae` ou `ets`) et
   `seuil` (migration 0023) ; `wsb report --variable precipitation_1h` et `/api/selections`

@@ -185,7 +185,7 @@ function demoSelections(): Endpoints["selections"] {
       source: null,
       p_meilleur: null,
       candidats: [],
-      motif: "moins de 200 paires : environnement-canada/rdps, open-meteo/gem_regional",
+      motif: "moins de 50 paires : environnement-canada/rdps, open-meteo/gem_regional",
     },
     {
       ...base,
@@ -384,7 +384,7 @@ function demoMeteo(
     source: null,
     p_meilleur: null,
     candidats: [candMae(ECMWF, 42, 1.4, null, false)],
-    motif: "moins de 200 paires sur 90 jours",
+    motif: "moins de 50 paires sur 90 jours",
   });
   const rhExpired = (bin: string): Decision => ({
     ...baseDecision("relative_humidity_2m", bin, true),
