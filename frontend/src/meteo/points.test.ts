@@ -92,7 +92,26 @@ describe("règles d'affichage", () => {
       explication(pt("t", 1, { mode: "mediane_indiscernables", sources: ["a/x", "b/y"] }), decision()),
     ).toMatchObject({ statut: "tied", egalite: ["a/x", "b/y"] });
   });
-  it("station : fraîcheur et seuil de 60 min", () => {
+  it("station : point horaire normalisé à hh:40, encore en ligne 1 h 47 après", () => {
+    const now = new Date("2026-12-17T00:47:00Z");
+    const s = etatStation(
+      {
+        lieu: "sta-01",
+        variable: "temperature_2m",
+        unite: "degC",
+        station: "sta-01",
+        mise_en_service: null,
+        debut: "",
+        fin: "",
+        points: [{ t: "2026-12-16T23:00:00Z", v: -2.1, valide: true }],
+        raison: null,
+      },
+      now,
+    );
+    expect(s).toMatchObject({ enLigne: true, minutes: 107 });
+  });
+
+  it("station : fraîcheur et seuil de 2 h", () => {
     const now = new Date("2026-12-16T19:30:00Z");
     const obs = (t: string) => ({
       lieu: "sta-01",
@@ -108,8 +127,8 @@ describe("règles d'affichage", () => {
     const enLigne = etatStation(obs("2026-12-16T19:26:00Z"), now);
     expect(enLigne).toMatchObject({ enLigne: true, minutes: 4, mesure: -5.8 });
     expect(texteFraicheur(enLigne)).toBe("Station il y a 4 min");
-    const horsLigne = etatStation(obs("2026-12-16T17:30:00Z"), now);
-    expect(texteFraicheur(horsLigne)).toBe("Station hors ligne depuis 2 h, prévision seule");
+    const horsLigne = etatStation(obs("2026-12-16T16:30:00Z"), now);
+    expect(texteFraicheur(horsLigne)).toBe("Station hors ligne depuis 3 h, prévision seule");
     expect(texteFraicheur(etatStation(undefined, now))).toBe("Station hors ligne, prévision seule");
   });
 });

@@ -338,7 +338,7 @@ function Maintenant({
         <span>{libelle}</span>
         <span className="meteo-maintenant-mesure">
           {station.enLigne && station.mesure != null
-            ? `mesuré ${fmtNombre(station.mesure)}°`
+            ? `mesuré ${fmtNombre(station.mesure)}°${station.mesureLe ? ` à ${formatHeureToronto(station.mesureLe)}` : ""}`
             : "prévu"}
         </span>
       </div>
