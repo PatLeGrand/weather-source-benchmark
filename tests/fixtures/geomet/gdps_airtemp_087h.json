@@ -1,0 +1,27 @@
+{
+
+  "type": "FeatureCollection",
+  "layer": "GDPS_15km_AirTemp_2m",
+  "features": [
+    
+    {
+      "type": "Feature",
+      "id": "GDPS_15km_AirTemp_2m(-73.5,45.45)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+            -73.5000,45.4500
+        ]
+      },
+      "properties": {
+        "value": -7.4332948,
+        "class": "-10 -5",
+        "title_en": "GDPS - Air temperature at 2m above ground [°C]",
+        "title_fr": "SGPD - Température de l'air à 2m au dessus de la surface [°C]",
+        "time": "2026-12-20T03:00:00Z",
+        "dim_reference_time": "2026-12-16T12:00:00Z"
+      }
+    }
+  ]
+
+}

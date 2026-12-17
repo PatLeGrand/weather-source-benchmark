@@ -1,0 +1,27 @@
+{
+
+  "type": "FeatureCollection",
+  "layer": "GDPS_15km_WindDir_10m",
+  "features": [
+    
+    {
+      "type": "Feature",
+      "id": "GDPS_15km_WindDir_10m(-73.5,45.45)",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+            -73.5000,45.4500
+        ]
+      },
+      "properties": {
+        "value": 294,
+        "class": "270 - 300 (degree)",
+        "title_en": "GDPS - Wind direction at 10m above surface [deg true]",
+        "title_fr": "SGPD - Direction du vent [deg true]",
+        "time": "2026-12-17T00:00:00Z",
+        "dim_reference_time": "2026-12-16T12:00:00Z"
+      }
+    }
+  ]
+
+}

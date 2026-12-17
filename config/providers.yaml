@@ -246,6 +246,8 @@ fournisseurs:
         nom: GDPS 15 km
         modele_sous_jacent: cmc-gem-gdps
         runs_utc: [0, 12]
+        # Depuis le 2026-12-01, le WMS ne sert le run que ~6 h 30 après son heure (NoMatch avant).
+        delai_publication_h: 7
         pas: [{jusqu_a_h: 84, pas_h: 1}, {jusqu_a_h: 240, pas_h: 3}]
         cadence_snapshot_h: 12
         variables:
