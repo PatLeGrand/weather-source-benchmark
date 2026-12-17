@@ -1,63 +1,105 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BANDEAU_VENT, MENTION_MEDIANE } from "./labels";
 
-async function renderMeteo(hash: string) {
+async function renderMeteo(
+  mode: "production" | "development",
+  viteMock = "",
+) {
   vi.resetModules();
-  vi.stubEnv("MODE", "production");
-  vi.stubEnv("DEV", false);
-  vi.stubEnv("PROD", true);
-  vi.stubEnv("VITE_MOCK", "1");
-  window.location.hash = hash;
+  vi.stubEnv("MODE", mode);
+  vi.stubEnv("DEV", mode === "development");
+  vi.stubEnv("PROD", mode === "production");
+  vi.stubEnv("VITE_MOCK", viteMock);
   const { default: MeteoApp } = await import("./MeteoApp");
   return render(<MeteoApp />);
 }
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn());
+  vi.stubGlobal("localStorage", {
+    getItem: () => null,
+    setItem: () => {},
+  });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
-describe("MeteoApp (Points)", () => {
-  it("Ici : lieu, fraîcheur, arc des heures, tuiles et mention des données d'exemple", async () => {
-    await renderMeteo("#ici");
-    expect(await screen.findByRole("heading", { level: 1, name: "Sorel-Tracy" })).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent("Données d'exemple");
-    expect(screen.getByText(/^Station /)).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Choisir une heure" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Maint\./ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("link", { name: /^Vent / })).toHaveAttribute("href", "#vent");
-    expect(screen.getByRole("group", { name: /^Humidité / })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/pression|direction/i);
-    expect(screen.getByRole("navigation", { name: "Navigation principale" })).toBeInTheDocument();
+describe("MeteoApp", () => {
+  it("affiche les prévisions mock, le bandeau vent, a_part séparé et aucune pression", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await renderMeteo("production", "1");
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: /Météo à la station du Cégep de Sorel-Tracy/,
+      }),
+    ).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Mention permanente sur la médiane
+    expect(screen.getByText(new RegExp(MENTION_MEDIANE))).toBeInTheDocument();
+
+    // Bandeau vent présent (vitesse du vent et rafales)
+    const bandeauxVent = screen.getAllByText(BANDEAU_VENT);
+    expect(bandeauxVent.length).toBeGreaterThanOrEqual(2);
+
+    // Section séparée « Autres sources (non classées) » pour a_part
+    const sectionApart = screen.getByRole("region", {
+      name: /Autres sources \(non classées\)/,
+    });
+    expect(
+      within(sectionApart).getByText(
+        /Sans heure d'émission, ces sources ne sont pas comparées/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(sectionApart).getAllByText("weatherapi/forecast").length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(sectionApart).getAllByText("openweathermap/forecast5").length,
+    ).toBeGreaterThan(0);
+
+    // Pas de pression ni de direction du vent
+    expect(screen.queryByText(/pression/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pressure_msl/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/direction du vent/i)).not.toBeInTheDocument();
+
+    // Attributions obligatoires en pied de page
+    expect(
+      screen.getByRole("link", { name: "Weather data by Open-Meteo.com" }),
+    ).toHaveAttribute("href", "https://open-meteo.com/");
+    expect(
+      screen.getByRole("link", { name: "Powered by WeatherAPI.com" }),
+    ).toHaveAttribute("href", "https://www.weatherapi.com/");
+    expect(
+      screen.getByRole("link", { name: "OpenWeatherMap" }),
+    ).toHaveAttribute("href", "https://openweathermap.org/");
+
+    // Clic sur un point de température -> panneau « pourquoi » avec candidats et IC indisponible
+    const tempSection = screen.getByRole("region", { name: "Température" });
+    const hourButtons = within(tempSection).getAllByRole("listitem");
+    fireEvent.click(hourButtons[0]);
+
+    const whyPanel = within(tempSection).getByRole("region", {
+      name: /Détail de fiabilité/,
+    });
+    expect(within(whyPanel).getByText(/P\(meilleur\) 84 %/)).toBeInTheDocument();
+    expect(within(whyPanel).getByText("IC indisponible")).toBeInTheDocument();
   });
 
-  it("Qui croire ? : pourcentage seulement avec selected + IC, égalité et pas encore évaluée", async () => {
-    await renderMeteo("#sources");
-    expect(await screen.findByRole("heading", { level: 1, name: "Qui croire ?" })).toBeInTheDocument();
-    // Température : retenue à 84 % (mock) avec son IC.
-    expect(screen.getByText(/84 % · erreur 0,9 °C \(0,8 à 1\)/)).toBeInTheDocument();
-    // Vent : égalité, jamais de pourcentage.
-    expect(screen.getByText("Égalité entre 2 sources")).toBeInTheDocument();
-    // Point de rosée : insufficient_data.
-    expect(screen.getAllByText("Pas encore évaluée").length).toBeGreaterThan(0);
-    expect(document.body.textContent).not.toMatch(/pression/i);
-  });
-
-  it("Vent : barres MAE + IC, égalité annoncée sans pourcentage", async () => {
-    await renderMeteo("#vent");
-    expect(await screen.findByText(/Erreur moyenne · 90 jours/)).toBeInTheDocument();
-    expect(screen.getAllByRole("img", { name: /erreur moyenne .* de .* à / }).length).toBe(2);
-    expect(screen.getByText(/^Égalité entre/)).toBeInTheDocument();
-    expect(screen.queryByText(/chances d'être la meilleure/)).not.toBeInTheDocument();
-  });
-
-  it("Semaine : 7 jours locaux", async () => {
-    await renderMeteo("#semaine");
-    expect(await screen.findByRole("heading", { level: 1, name: "7 jours" })).toBeInTheDocument();
-    expect(screen.getByText("Auj.")).toBeInTheDocument();
+  it("affiche un état d'erreur réseau en production si fetch échoue", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("network")),
+    );
+    await renderMeteo("production");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Connexion impossible/,
+    );
   });
 });
