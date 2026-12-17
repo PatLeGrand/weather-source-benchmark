@@ -223,11 +223,12 @@ def decisions_brutes(
 
     decisions = []
     for (variable_id, debut), cellules in sorted(par_periode.items()):
-        lignes = rapport.intersection(
+        en_service, exclues = rapport.exclure_arretees(
             rapport.charger_lignes(
                 conn, variable_id, debut, fin, circulaire=bool(variables[variable_id])
             )
         )
+        lignes = rapport.intersection(en_service)
         plancher = rapport.plancher_applicable(
             conn, variable_id, {li.location_id for li in lignes}, debut, fin
         )
@@ -246,6 +247,9 @@ def decisions_brutes(
                 if plancher is not None
                 else "plancher station absent"
             )
+            arretees = rapport.note_arretees(exclues.get(cellule.lead_bin, {}))
+            if arretees is not None:
+                note += f" · {arretees}"
             regle = replace(regle, motif=f"{regle.motif} · {note}")
             decisions.append(convertir(regle, candidats, cellule, ids, maintenant))
     return decisions
@@ -332,8 +336,14 @@ def decisions_pluie(
         if fenetre not in debuts:
             continue
         debut = debuts[fenetre]
-        lignes = selection_pluie.regrouper_stations(precipitations.charger_lignes(conn, debut, fin))
+        en_service, exclues = rapport.exclure_arretees(
+            precipitations.charger_lignes(conn, debut, fin)
+        )
+        lignes = selection_pluie.regrouper_stations(en_service)
         for d in selection_pluie.selectionner(lignes, modeles, replicats=replicats, graine=graine):
+            arretees = rapport.note_arretees(exclues.get(d.lead_bin, {}))
+            if arretees is not None:
+                d = replace(d, motif=f"{d.motif} · {arretees}")
             decisions.append(
                 convertir_pluie(d, int(variable_id), fenetre, debut, fin, ids, maintenant)
             )

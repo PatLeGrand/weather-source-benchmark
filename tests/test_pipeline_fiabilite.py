@@ -13,8 +13,9 @@ from sqlalchemy import Connection, insert, select
 
 from wsb import schema as s
 from wsb.pipeline import bootstrap as bs
+from wsb.pipeline import rapport
 from wsb.pipeline.appariement import apparier
-from wsb.pipeline.fiabilite import ALGORITHME, calculer_fiabilite
+from wsb.pipeline.fiabilite import ALGORITHME, calculer_fiabilite, series_cellule
 from wsb.referentiel import load_referentiel
 from wsb.seed import seed
 
@@ -313,6 +314,60 @@ def jeu(conn: Connection, config_dir: Path) -> dict[str, Any]:
         "vent": var["wind_speed_10m"],
         "precipitation": var["precipitation_1h"],
     }
+
+
+def ajouter_source_arretee(conn: Connection, jours: int = 2) -> int:
+    """Troisième source, parfaite, sur les `jours` premiers jours seulement (échéance 3 h,
+    température) : elle s'est arrêtée bien avant les deux autres. Renvoie son id."""
+    loc = conn.execute(select(s.locations.c.id)).scalar_one()
+    payload = conn.execute(select(s.raw_payloads.c.id)).scalar_one()
+    temperature = conn.execute(
+        select(s.variables.c.id).where(s.variables.c.code == "temperature_2m")
+    ).scalar_one()
+    c = conn.execute(
+        select(s.provider_models.c.id).order_by(s.provider_models.c.id).offset(2).limit(1)
+    ).scalar_one()
+    for i in range(jours * 24):
+        vt = D0 + i * H
+        run_id = conn.execute(
+            insert(s.forecast_runs)
+            .values(
+                provider_model_id=c,
+                location_id=loc,
+                issued_at=vt - 3 * H,
+                fetched_at=vt - 3 * H,
+                payload_id=payload,
+            )
+            .returning(s.forecast_runs.c.id)
+        ).scalar_one()
+        conn.execute(
+            insert(s.forecasts).values(
+                run_id=run_id,
+                variable_id=temperature,
+                valid_time=vt,
+                value=10.0,
+                payload_id=payload,
+            )
+        )
+    analyser(conn)
+    apparier(conn)
+    analyser(conn)
+    return int(c)
+
+
+@pytest.mark.db
+def test_source_arretee_exclue_de_la_tranche(conn: Connection, jeu: dict[str, Any]) -> None:
+    c = ajouter_source_arretee(conn)
+    series = series_cellule(conn, jeu["temperature"], "0-6", D0, FIN, circulaire=False)
+    # Sans exclusion, l'intersection se réduirait aux 48 instants de C.
+    assert set(series) == {jeu["a"], jeu["b"]}
+    assert all(t.size == JOURS * 24 for t, _ in series.values())
+    # Fin de période moins de `RETARD_ARRET` après la dernière paire de C (D0 + 47 h) : C est
+    # gardée et l'intersection se réduit à ses instants.
+    proche = D0 + 46 * H + rapport.RETARD_ARRET
+    series = series_cellule(conn, jeu["temperature"], "0-6", D0, proche, circulaire=False)
+    assert set(series) == {jeu["a"], jeu["b"], c}
+    assert all(t.size == 48 for t, _ in series.values())
 
 
 @pytest.mark.db
