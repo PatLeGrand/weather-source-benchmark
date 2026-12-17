@@ -126,7 +126,11 @@ describe("MeteoApp", () => {
     await renderMeteo("production", "1", "#qui-croire");
     const vue = await screen.findByRole("region", { name: "Qui croire ?" });
     expect(within(vue).getByText(/84 % · erreur 0,9 °C \(IC 95 % 0,8 à 1\)/)).toBeInTheDocument();
-    expect(within(vue).getByText("Égalité entre 2 sources")).toBeInTheDocument();
+    // Égalité du vent : GEM RDPS en tête (P 51 %), affichée comme telle, jamais comme retenue.
+    expect(within(vue).getByText("Égalité · GEM RDPS en tête")).toBeInTheDocument();
+    expect(
+      within(vue).getByText("51 % de chances d'être la meilleure · écart non concluant"),
+    ).toBeInTheDocument();
     expect(within(vue).getAllByText("Pas encore évaluée").length).toBeGreaterThan(0);
     expect(within(vue).queryByText(/pression/i)).not.toBeInTheDocument();
   });
