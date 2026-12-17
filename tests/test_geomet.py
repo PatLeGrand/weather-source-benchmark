@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -8,6 +8,10 @@ import pytest
 from wsb.providers.base import PayloadError, RawPayload
 from wsb.providers.geomet import GeoMetAdapter
 from wsb.registry import load_registry
+
+# Délai de publication WMS du GDPS (registre) : run encore absent du WMS à run + 5 h 10
+# run depuis le 2026-12-01 ; marge de 8 h.
+DELAI_GDPS_H = 8
 
 
 def test_archive() -> None:
@@ -57,7 +61,10 @@ def test_fetch(model: str, count: int) -> None:
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         source = load_registry().source(f"environnement-canada/{model}")
         adapter = adapter_for(
-            source, client, now=lambda: datetime.fromisoformat("2026-11-11T05:00:00+00:00")
+            source,
+            client,
+            # Pile à l'heure de collecte du run 00Z (5 h par défaut, délai du registre GDPS).
+            now=lambda: datetime(2026, 11, 11, DELAI_GDPS_H if model == "gdps" else 5, tzinfo=UTC),
         )
         payloads = adapter.fetch(Location(id="montreal", lat=45.5, lon=-73.57))
         assert isinstance(adapter, GeoMetAdapter)
@@ -222,5 +229,108 @@ def test_title_type(title: object) -> None:
     with (
         httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client,
         pytest.raises(PayloadError),
+    ):
+        GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
+
+
+@pytest.mark.parametrize(
+    ("filename", "variable", "unit", "valid", "value"),
+    [
+        # Titre « [deg true] » : refusé avant le correctif, sur GDPS comme sur RDPS.
+        ("gdps_winddir.json", "wind_direction_10m", "deg", "2026-12-17T00:00:00+00:00", 294),
+        # 87 h : premier pas de 3 h après les 84 h horaires.
+        (
+            "gdps_airtemp_087h.json",
+            "temperature_2m",
+            "degC",
+            "2026-12-20T03:00:00+00:00",
+            -7.4332948,
+        ),
+    ],
+)
+def test_gdps_archive(filename: str, variable: str, unit: str, valid: str, value: float) -> None:
+    folder = Path("tests/fixtures/geomet")
+    meta = json.loads((folder / "provenance_gdps.json").read_text())[filename]
+    raw = RawPayload(
+        source_id="environnement-canada/gdps",
+        location_id="montreal",
+        fetched_at=datetime.fromisoformat(meta["fetched_at"]),
+        url=meta["url"],
+        http_status=200,
+        body=(folder / filename).read_bytes(),
+    )
+    with httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client:
+        [point] = GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
+    assert point.variable == variable
+    assert point.unite_source == unit
+    assert point.issued_at == datetime.fromisoformat("2026-12-16T12:00:00+00:00")
+    assert point.valid_time == datetime.fromisoformat(valid)
+    assert point.value == pytest.approx(value)
+
+
+def test_gdps_unpublished_run_archive() -> None:
+    """Réponse réelle à run + 5 h 10 depuis décembre 2026 : run pas encore servi par le WMS."""
+    folder = Path("tests/fixtures/geomet")
+    meta = json.loads((folder / "provenance_gdps.json").read_text())["gdps_exception_wms.xml"]
+    raw = RawPayload(
+        source_id="environnement-canada/gdps",
+        location_id="montreal",
+        fetched_at=datetime.fromisoformat(meta["fetched_at"]),
+        url=meta["url"],
+        http_status=200,
+        body=(folder / "gdps_exception_wms.xml").read_bytes(),
+    )
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client,
+        pytest.raises(PayloadError, match=r"exception WMS NoMatch \(time\)"),
+    ):
+        GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)
+
+
+@pytest.mark.parametrize(
+    ("now", "run"),
+    [
+        # Heure de collecte du run 00Z (phase = délai de publication) : run du jour.
+        (f"2026-12-17T{DELAI_GDPS_H:02d}:10:00+00:00", "2026-12-17T00:00:00Z"),
+        # Une heure plus tôt : le run 00Z n'est pas servi, on garde le 12Z de la veille.
+        (f"2026-12-17T{DELAI_GDPS_H - 1:02d}:10:00+00:00", "2026-12-16T12:00:00Z"),
+        (f"2026-12-17T{DELAI_GDPS_H + 12:02d}:10:00+00:00", "2026-12-17T12:00:00Z"),
+    ],
+)
+def test_gdps_run_selection(now: str, run: str) -> None:
+    from wsb.providers import Location, adapter_for
+
+    seen: set[str] = set()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.add(request.url.params["DIM_REFERENCE_TIME"])
+        return httpx.Response(503)
+
+    source = load_registry().source("environnement-canada/gdps")
+    assert source.modele.delai_publication_h == DELAI_GDPS_H
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        adapter_for(source, client, now=lambda: datetime.fromisoformat(now)).fetch(
+            Location(id="montreal", lat=45.5, lon=-73.57)
+        )
+    assert seen == {run}
+
+
+@pytest.mark.parametrize("suffix", ["[deg]", "[rad]", "[deg true] x", "[°C]"])
+def test_gdps_winddir_unit_still_strict(suffix: str) -> None:
+    folder = Path("tests/fixtures/geomet")
+    meta = json.loads((folder / "provenance_gdps.json").read_text())["gdps_winddir.json"]
+    data = json.loads((folder / "gdps_winddir.json").read_bytes())
+    data["features"][0]["properties"]["title_en"] = f"GDPS - Wind direction {suffix}"
+    raw = RawPayload(
+        source_id="environnement-canada/gdps",
+        location_id="montreal",
+        fetched_at=datetime.fromisoformat(meta["fetched_at"]),
+        url=meta["url"],
+        http_status=200,
+        body=json.dumps(data).encode(),
+    )
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("réseau"))) as client,
+        pytest.raises(PayloadError, match="unité WMS inattendue"),
     ):
         GeoMetAdapter(load_registry().source(raw.source_id), client).parse(raw)

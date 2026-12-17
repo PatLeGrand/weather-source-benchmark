@@ -1,0 +1,23 @@
+{
+  "gdps_winddir.json": {
+    "url": "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&INFO_FORMAT=application%2Fjson&CRS=EPSG%3A4326&STYLES=&WIDTH=101&HEIGHT=101&I=50&J=50&BBOX=45%2C-74.07%2C46%2C-73.07&LAYERS=GDPS_15km_WindDir_10m&QUERY_LAYERS=GDPS_15km_WindDir_10m&TIME=2026-12-17T00%3A00%3A00Z&DIM_REFERENCE_TIME=2026-12-16T12%3A00%3A00Z",
+    "fetched_at": "2026-12-17T02:50:39.028314+00:00",
+    "model": "gdps",
+    "licence": "ECCC Data Servers End-use Licence",
+    "note": "titre « [deg true] » (même libellé sur RDPS)"
+  },
+  "gdps_airtemp_087h.json": {
+    "url": "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&INFO_FORMAT=application%2Fjson&CRS=EPSG%3A4326&STYLES=&WIDTH=101&HEIGHT=101&I=50&J=50&BBOX=45%2C-74.07%2C46%2C-73.07&LAYERS=GDPS_15km_AirTemp_2m&QUERY_LAYERS=GDPS_15km_AirTemp_2m&TIME=2026-12-20T03%3A00%3A00Z&DIM_REFERENCE_TIME=2026-12-16T12%3A00%3A00Z",
+    "fetched_at": "2026-12-17T02:50:39.343277+00:00",
+    "model": "gdps",
+    "licence": "ECCC Data Servers End-use Licence",
+    "note": "échéance 87 h, premier pas de 3 h"
+  },
+  "gdps_exception_wms.xml": {
+    "url": "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&INFO_FORMAT=application%2Fjson&CRS=EPSG%3A4326&STYLES=&WIDTH=101&HEIGHT=101&I=50&J=50&BBOX=45%2C-74.07%2C46%2C-73.07&LAYERS=GDPS_15km_AirTemp_2m&QUERY_LAYERS=GDPS_15km_AirTemp_2m&TIME=2026-12-17T00%3A00%3A00Z&DIM_REFERENCE_TIME=2026-12-16T12%3A00%3A00Z",
+    "fetched_at": "2026-12-16T17:10:15.582133+00:00",
+    "model": "gdps",
+    "licence": "ECCC Data Servers End-use Licence",
+    "note": "corps réel archivé sur le VPS (payload 121592, run + 5 h 10) ; BBOX remplacée"
+  }
+}

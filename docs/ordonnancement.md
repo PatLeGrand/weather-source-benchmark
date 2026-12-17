@@ -16,7 +16,7 @@ Timers systemd du VPS (`deploy/vps/systemd/`), horaires en UTC. Chaque timer lan
 03:10, normalisé à 03:40). Recalculer trois jours absorbe les données tardives.
 
 **Source due** : toutes les `cadence_snapshot_h` heures à partir de *premier run + délai de
-publication* (registre). Sans délai déclaré (GeoMet) : 5 h. Sans run publié : 00 h. La cadence
+publication* (registre). Sans délai déclaré (RDPS, HRDPS) : 5 h ; GDPS : 8 h. Sans run publié : 00 h. La cadence
 doit diviser 24 ou en être un multiple (vérifié au chargement du registre). Exemple :
 GFS (runs 0/6/12/18, délai 8 h, cadence 6 h) est collecté à 02, 08, 14 et 20 h UTC.
 Une heure manquée (VPS arrêté) n'est pas rattrapée : la source attend sa prochaine heure due.

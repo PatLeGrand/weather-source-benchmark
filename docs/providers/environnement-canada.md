@@ -27,7 +27,7 @@ plusieurs couches dans `LAYERS` refusées ; une plage dans `TIME` refusée.
 ## Modèles (= 3 fournisseurs virtuels)
 | Fournisseur | Résolution | Runs (UTC) | Échéance, pas | Dispo. constatée, heures UTC (run 06Z / 00Z) | Src |
 |---|---|---|---|---|---|
-| GDPS | 15 km, 0,15° | 00, 12 | 240 h ; 1 h jusqu'à 84 h, puis 3 h | 00Z : 1re échéance ~03:50, dernière ~04:47 | [gdps], [gdps-dm] |
+| GDPS | 15 km, 0,15° | 00, 12 | 240 h ; 1 h jusqu'à 84 h, puis 3 h | 00Z : Datamart ~03:50 → ~04:47 ; WMS pas avant ~05:15 depuis le 2026-12-01 | [gdps], [gdps-dm] |
 | RDPS | 10 km, Amérique du Nord | 00, 06, 12, 18 | 84 h, 1 h | 06Z : 08:40 → 09:04 | [rdps], [rdps-dm] |
 | HRDPS continental | 2,5 km, « most of Canada » | 00, 06, 12, 18 | 48 h, 1 h | 06Z : 09:00 → 09:16 | [hrdps], [hrdps-dm] |
 
@@ -110,7 +110,10 @@ Le Datamart garde 30 jours ([dm]).
 
 ## Adaptateur #53
 WMS ponctuel retenu pour le MVP ; chaque réponse HTTP est archivée sans enveloppe.
-Sélection prudente du cycle : délai de 5 h GDPS, 4 h RDPS/HRDPS après le run UTC.
+Sélection prudente du cycle : `delai_publication_h` du registre (GDPS : 8 h), 4 h sinon.
+Depuis le 2026-12-01, le WMS ne sert plus le run GDPS à run + 5 h 10 :
+`NoMatch (time)` sur toutes les couches sauf la pluie (7 variables perdues à chaque run).
+Direction GDPS/RDPS titrée « [deg true] » : acceptée comme `deg` (refusée avant 2026-12-17).
 Chaque couche et échéance native fait un appel ; pluie GDPS limitée à 84 h.
 Le run est relu depuis `dim_reference_time`, vérifié contre la requête archivée.
 La politique recommande Datamart pour les archives : cette tension reste une limite du MVP.

@@ -13,6 +13,20 @@ from wsb.providers.base import (
     register,
 )
 
+# Marge par défaut après le run quand le registre ne fixe pas de délai (RDPS, HRDPS).
+DELAI_DEFAUT_H = 4
+
+# Suffixes d'unité acceptés dans `title_en` ; la direction GDPS/RDPS est titrée « [deg true] »
+# (constaté le 2026-12-17), celle du HRDPS « [°] ».
+UNITES_TITRE = {
+    "degC": ("°C",),
+    "percent": ("%",),
+    "Pa": ("Pa",),
+    "m/s": ("m/s",),
+    "deg": ("°", "deg true"),
+    "mm": ("mm",),
+}
+
 
 @register
 class GeoMetAdapter(ProviderAdapter):
@@ -28,8 +42,9 @@ class GeoMetAdapter(ProviderAdapter):
         return hours
 
     def fetch(self, location: Location) -> list[RawPayload]:
-        # Marge prudente après la fin de publication observée : 5 h GDPS, 4 h sinon.
-        limit = self._now() - timedelta(hours=5 if self.source.modele_id == "gdps" else 4)
+        # Délai de publication WMS du registre (qui cale aussi l'heure de collecte), sinon 4 h.
+        delay = self.source.modele.delai_publication_h or DELAI_DEFAUT_H
+        limit = self._now() - timedelta(hours=delay)
         if not self.source.modele.runs_utc:
             raise PayloadError("cycles GEM absents")
         run = limit.replace(minute=0, second=0, microsecond=0)
@@ -138,8 +153,9 @@ class GeoMetAdapter(ProviderAdapter):
             or (hour == 0 and variable.semantique == "somme_heure_precedente")
         ):
             raise PayloadError("échéance GEM invalide")
-        units = {"degC": "°C", "percent": "%", "Pa": "Pa", "m/s": "m/s", "deg": "°", "mm": "mm"}
         title = props.get("title_en")
-        if not isinstance(title, str) or not title.endswith(f"[{units[variable.unite_source]}]"):
+        if not isinstance(title, str) or not title.endswith(
+            tuple(f"[{u}]" for u in UNITES_TITRE[variable.unite_source])
+        ):
             raise PayloadError("unité WMS inattendue")
         return [self.point(payload, code, run, valid, props["value"])]
