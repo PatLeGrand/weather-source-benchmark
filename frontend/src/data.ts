@@ -11,14 +11,14 @@ const colors: Record<string, string> = {
   "open-meteo/gem_hrdps_continental": "#6aa7d8",
   "open-meteo/ecmwf_ifs025": "#155e9c",
   "open-meteo/ecmwf_ifs": "#5b8fd0",
-  "environnement-canada": "#b06916",
-  "environnement-canada/gdps": "#b06916",
-  "environnement-canada/rdps": "#d08a2c",
-  "environnement-canada/hrdps": "#8a4f0e",
+  "environnement-canada": "#b84a6c",
+  "environnement-canada/gdps": "#b84a6c",
+  "environnement-canada/rdps": "#d06a8a",
+  "environnement-canada/hrdps": "#8c2f4b",
   openweathermap: "#9370db",
   weatherapi: "#13857e",
 };
-const fallback = ["#c25372", "#5f8f2f", "#7a6a58", "#2f8fa0"];
+const fallback = ["#6b8e23", "#5f8f2f", "#7a6a58", "#2f8fa0"];
 export function sourceColor(id: string): string {
   return (
     colors[id] ??

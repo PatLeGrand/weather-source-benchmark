@@ -288,7 +288,7 @@ describe("écrans", () => {
                   statut: "tied",
                   source: null,
                   p_meilleur: null,
-                  candidats: [etsCand(0.8, ic), { ...etsCand(0.2, ic), source: "b/y" }],
+                  candidats: [etsCand(0.8, ic), { ...etsCand(0.2, ic), source: "b/y", d_ets: 0 }],
                 }),
               },
               a_part: [],

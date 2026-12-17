@@ -269,21 +269,21 @@ function demoMeteo(
     source: string,
     n: number,
     ets: number,
-    d_ets: number,
+    /** `null` pour le premier : écarts mesurés au premier, comme le journalise le serveur. */
+    d_ets: number | null,
     p: number | null,
-    avecIc = true,
   ): CandidatSelection => ({
     source,
     n,
     mae: null,
     mae_ic_bas: null,
     mae_ic_haut: null,
-    p_meilleur: avecIc ? p : null,
+    p_meilleur: p,
     ets,
     d_ets,
-    d_ets_ic_bas: avecIc ? Math.round((d_ets - 0.04) * 100) / 100 : null,
-    d_ets_ic_haut: avecIc ? Math.round((d_ets + 0.04) * 100) / 100 : null,
-    p_bh: avecIc ? 0.01 : null,
+    d_ets_ic_bas: d_ets == null ? null : Math.round((d_ets - 0.04) * 100) / 100,
+    d_ets_ic_haut: d_ets == null ? null : Math.round((d_ets + 0.04) * 100) / 100,
+    p_bh: d_ets == null ? null : 0.01,
   });
 
   const meteoValue = (code: string, h: number, t: string, bias = 0): number => {
@@ -434,9 +434,9 @@ function demoMeteo(
     source: GEM,
     p_meilleur: 0.78,
     candidats: [
-      candEts(GEM, 1520, 0.41, 0, 0.78),
+      candEts(GEM, 1520, 0.41, null, 0.78),
       candEts(ECMWF, 1515, 0.29, 0.12, 0.17),
-      candEts(RDPS, 1500, 0.24, 0.17, null, false),
+      candEts(RDPS, 1500, 0.24, 0.17, 0.05),
     ],
     motif: "ETS significativement supérieur au seuil 0,2 mm",
   });
@@ -733,7 +733,17 @@ export function mock<K extends keyof Endpoints>(
           };
     })(),
     selections: (() => {
-      const decisions = filtrerDemo(demoSelections().decisions, params);
+      // Décisions de démonstration + celles de l'appli météo (toutes variables, 0-6 à 24-48 h).
+      const parMeteo = demoMeteo("sta-01", 48, now, iso).variables.flatMap((v) =>
+        Object.values(v.decisions),
+      );
+      const cle = (d: Decision) => `${d.variable}|${d.lead_bin}|${d.fenetre}`;
+      const propres = demoSelections().decisions;
+      const toutes = [
+        ...propres,
+        ...parMeteo.filter((d) => !propres.some((x) => cle(x) === cle(d))),
+      ].filter((d) => !params.get("fenetre") || d.fenetre === params.get("fenetre"));
+      const decisions = filtrerDemo(toutes, params);
       return decisions.length
         ? { disponible: true, raison: null, decisions }
         : {
