@@ -1,6 +1,7 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { mockStore } from "../api";
 import { useResource } from "../hooks/useResource";
+import { useTheme } from "../hooks/useTheme";
 import type { Decision, PointMeteo, VariableMeteo } from "../types";
 import {
   BANDEAU_VENT,
@@ -210,18 +211,18 @@ function DotChart({
         aria-hidden="true"
       >
         {jours.map(({ i }) => (
-          <rect key={i} x={i * STEP - 0.5} y={0} width={1} height={H} fill="#1E242B" />
+          <rect key={i} x={i * STEP - 0.5} y={0} width={1} height={H} fill="var(--dot-eteint)" />
         ))}
         {pts.map((p, i) =>
           p.t === selectedT ? (
-            <rect key={p.t} x={i * STEP} y={0} width={STEP} height={H} rx={STEP / 2} fill="#2A3038" />
+            <rect key={p.t} x={i * STEP} y={0} width={STEP} height={H} rx={STEP / 2} fill="var(--dot-surligne)" />
           ) : null,
         )}
-        <path d={faint} fill="#1E242B" />
-        <path d={col} fill="#2A3038" />
-        <path d={mid} fill="#8A929C" />
-        <path d={lit} fill="#EEF1F4" />
-        <path d={sel} fill="#EEF1F4" />
+        <path d={faint} fill="var(--dot-eteint)" />
+        <path d={col} fill="var(--dot-colonne)" />
+        <path d={mid} fill="var(--dot-median)" />
+        <path d={lit} fill="var(--dot-allume)" />
+        <path d={sel} fill="var(--dot-allume)" />
         {pts.map((p, i) => (
           <rect
             key={p.t}
@@ -326,7 +327,7 @@ function Maintenant({ variables }: { variables: VariableMeteo[] }) {
           const v = variables.find((x) => x.variable === code);
           const p = v?.points[0];
           return (
-            <a key={code} href={`#var-${code}`} className="meteo-tuile">
+            <a key={code} href={`#previsions:${code}`} className="meteo-tuile">
               <span className="meteo-tuile-tete">
                 {label}
                 {p && (
@@ -513,7 +514,44 @@ function AutresSourcesSection({
   );
 }
 
+type Vue = "maintenant" | "previsions" | "sources";
+const VUES: { id: Vue; label: string }[] = [
+  { id: "maintenant", label: "Maintenant" },
+  { id: "previsions", label: "Prévisions" },
+  { id: "sources", label: "Sources" },
+];
+
+/** Lit `#vue` ou `#previsions:variable` ; un autre ancrage ne change pas la vue. */
+function lireHash(): { vue: Vue; variable: string | null } | null {
+  const [vue, variable] = window.location.hash.replace(/^#/, "").split(":");
+  if (vue === "" || vue === undefined) return { vue: "maintenant", variable: null };
+  if (!VUES.some((v) => v.id === vue)) return null;
+  return { vue: vue as Vue, variable: variable ?? null };
+}
+
+function useVue() {
+  const [etat, setEtat] = useState(
+    () => lireHash() ?? { vue: "maintenant" as Vue, variable: null },
+  );
+  useEffect(() => {
+    const f = () => {
+      const h = lireHash();
+      if (h) {
+        setEtat(h);
+        window.scrollTo?.(0, 0);
+      }
+    };
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, []);
+  return etat;
+}
+
+const LIBELLES_THEME = { auto: "Auto", light: "Clair", dark: "Sombre" } as const;
+
 export default function MeteoApp() {
+  const { theme, cycle } = useTheme();
+  const { vue, variable } = useVue();
   const usingMock = useSyncExternalStore(
     mockStore.subscribe,
     mockStore.getSnapshot,
@@ -526,6 +564,92 @@ export default function MeteoApp() {
   const hasAnyData = visibleVariables.some(
     (v) => v.points.length > 0 || v.a_part.length > 0,
   );
+  const avecPoints = visibleVariables.filter((v) => v.points.length > 0);
+  const choisie =
+    avecPoints.find((v) => v.variable === variable) ?? avecPoints[0];
+
+  let contenu;
+  if (meteo.error)
+    contenu = (
+      <div className="meteo-state" role="alert">
+        <p>{meteo.error}</p>
+        <button type="button" className="meteo-btn" onClick={meteo.retry}>
+          Réessayer
+        </button>
+      </div>
+    );
+  else if (!meteo.data)
+    contenu = (
+      <div className="meteo-state" role="status">
+        <p>Chargement des prévisions météo…</p>
+      </div>
+    );
+  else if (!hasAnyData)
+    contenu = (
+      <div className="meteo-state" role="status">
+        <p>Aucune donnée météo disponible pour le moment.</p>
+      </div>
+    );
+  else if (vue === "previsions")
+    contenu = (
+      <>
+        <nav className="meteo-nav" aria-label="Choisir une variable">
+          {avecPoints.map((v) => (
+            <a
+              key={v.variable}
+              href={`#previsions:${v.variable}`}
+              aria-current={v === choisie ? "true" : undefined}
+            >
+              {variableLabel(v.variable)}
+            </a>
+          ))}
+        </nav>
+        {choisie ? (
+          <VariableCard key={choisie.variable} variable={choisie} />
+        ) : (
+          <div className="meteo-state" role="status">
+            <p>Aucune prévision disponible.</p>
+          </div>
+        )}
+        <p className="meteo-notice" role="note">
+          {MENTION_MEDIANE} Appuyez sur une heure pour consulter les scores et
+          intervalles de confiance à 95 % qui justifient la source affichée.
+        </p>
+      </>
+    );
+  else if (vue === "sources")
+    contenu = (
+      <>
+        <h2 className="meteo-vue-titre">Sources</h2>
+        <p className="meteo-notice" role="note">
+          {MENTION_MEDIANE} Les sources classées sont comparées à la station
+          sur 90 jours ; les autres sont montrées à part.
+        </p>
+        <AutresSourcesSection variables={visibleVariables} />
+        {visibleVariables.some((v) => v.exclues.length > 0) && (
+          <section className="meteo-card" aria-label="Sources exclues">
+            <h2 className="meteo-card-titre">Sources exclues</h2>
+            {visibleVariables
+              .filter((v) => v.exclues.length > 0)
+              .map((v) => (
+                <p key={v.variable} className="muted">
+                  {variableLabel(v.variable)} :{" "}
+                  {v.exclues.map((e) => `${e.source} (${e.raison})`).join(", ")}
+                </p>
+              ))}
+          </section>
+        )}
+      </>
+    );
+  else
+    contenu = (
+      <>
+        <Maintenant variables={visibleVariables} />
+        <a className="meteo-lien-vue" href="#previsions">
+          Voir les prochaines 48 heures →
+        </a>
+      </>
+    );
 
   return (
     <div className="meteo-page">
@@ -555,53 +679,20 @@ export default function MeteoApp() {
             >
               Actualiser
             </button>
+            <button
+              type="button"
+              className="meteo-btn"
+              onClick={cycle}
+              aria-label={`Thème : ${LIBELLES_THEME[theme]}. Changer le thème.`}
+            >
+              {LIBELLES_THEME[theme]}
+            </button>
           </div>
         </div>
       </header>
 
       <main id="contenu-meteo" className="meteo-main">
-        {meteo.data && <Maintenant variables={visibleVariables} />}
-
-        <p className="meteo-notice" role="note">
-          {MENTION_MEDIANE} Appuyez sur une heure pour consulter les scores et
-          intervalles de confiance à 95 % qui justifient la source affichée.
-        </p>
-
-        {meteo.error ? (
-          <div className="meteo-state" role="alert">
-            <p>{meteo.error}</p>
-            <button type="button" className="meteo-btn" onClick={meteo.retry}>
-              Réessayer
-            </button>
-          </div>
-        ) : !meteo.data ? (
-          <div className="meteo-state" role="status">
-            <p>Chargement des prévisions météo…</p>
-          </div>
-        ) : !hasAnyData ? (
-          <div className="meteo-state" role="status">
-            <p>Aucune donnée météo disponible pour le moment.</p>
-          </div>
-        ) : (
-          <>
-            <nav className="meteo-nav" aria-label="Accès rapide aux variables">
-              {visibleVariables.map((v) => (
-                <a key={v.variable} href={`#var-${v.variable}`}>
-                  {variableLabel(v.variable)}
-                </a>
-              ))}
-              {visibleVariables.some((v) => v.a_part.length > 0) && (
-                <a href="#autres-sources">Autres sources</a>
-              )}
-            </nav>
-
-            {visibleVariables.map((v) => (
-              <VariableCard key={v.variable} variable={v} />
-            ))}
-
-            <AutresSourcesSection variables={visibleVariables} />
-          </>
-        )}
+        {contenu}
       </main>
 
       <footer className="meteo-footer">
@@ -644,6 +735,18 @@ export default function MeteoApp() {
           </ul>
         </div>
       </footer>
+
+      <nav className="meteo-vues" aria-label="Vues">
+        {VUES.map((v) => (
+          <a
+            key={v.id}
+            href={`#${v.id}`}
+            aria-current={vue === v.id ? "page" : undefined}
+          >
+            {v.label}
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }

@@ -5,12 +5,14 @@ import { BANDEAU_VENT, MENTION_MEDIANE } from "./labels";
 async function renderMeteo(
   mode: "production" | "development",
   viteMock = "",
+  hash = "",
 ) {
   vi.resetModules();
   vi.stubEnv("MODE", mode);
   vi.stubEnv("DEV", mode === "development");
   vi.stubEnv("PROD", mode === "production");
   vi.stubEnv("VITE_MOCK", viteMock);
+  window.location.hash = hash;
   const { default: MeteoApp } = await import("./MeteoApp");
   return render(<MeteoApp />);
 }
@@ -20,6 +22,11 @@ beforeEach(() => {
     getItem: () => null,
     setItem: () => {},
   });
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
 });
 
 afterEach(() => {
@@ -27,11 +34,10 @@ afterEach(() => {
 });
 
 describe("MeteoApp", () => {
-  it("affiche les prévisions mock, le bandeau vent, a_part séparé et aucune pression", async () => {
+  it("vue Maintenant : titre, navigation des vues, thème, attributions, aucune pression", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-
-    await renderMeteo("production", "1");
+    await renderMeteo("production", "1", "#maintenant");
 
     expect(
       await screen.findByRole("heading", {
@@ -40,16 +46,54 @@ describe("MeteoApp", () => {
       }),
     ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByRole("region", { name: "Maintenant" })).toBeInTheDocument();
 
-    // Mention permanente sur la médiane
+    const vues = screen.getByRole("navigation", { name: "Vues" });
+    expect(within(vues).getByRole("link", { name: "Maintenant" })).toHaveAttribute("aria-current", "page");
+    expect(within(vues).getByRole("link", { name: "Prévisions" })).toHaveAttribute("href", "#previsions");
+
+    // Bascule de thème : auto → clair
+    fireEvent.click(screen.getByRole("button", { name: /Thème : Auto/ }));
+    expect(screen.getByRole("button", { name: /Thème : Clair/ })).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    expect(screen.queryByText(/pression/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/direction du vent/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Weather data by Open-Meteo.com" }),
+    ).toHaveAttribute("href", "https://open-meteo.com/");
+    expect(
+      screen.getByRole("link", { name: "Powered by WeatherAPI.com" }),
+    ).toHaveAttribute("href", "https://www.weatherapi.com/");
+    expect(
+      screen.getByRole("link", { name: "OpenWeatherMap" }),
+    ).toHaveAttribute("href", "https://openweathermap.org/");
+  });
+
+  it("vue Prévisions : mention médiane et panneau « pourquoi » avec IC", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderMeteo("production", "1", "#previsions:temperature_2m");
+
+    const tempSection = await screen.findByRole("region", { name: "Température" });
     expect(screen.getByText(new RegExp(MENTION_MEDIANE))).toBeInTheDocument();
+    fireEvent.click(within(tempSection).getAllByRole("listitem")[0]);
+    const whyPanel = within(tempSection).getByRole("region", {
+      name: /Détail de fiabilité/,
+    });
+    expect(within(whyPanel).getByText(/P\(meilleur\) 84 %/)).toBeInTheDocument();
+    expect(within(whyPanel).getByText("IC indisponible")).toBeInTheDocument();
+  });
 
-    // Bandeau vent présent (vitesse du vent et rafales)
-    const bandeauxVent = screen.getAllByText(BANDEAU_VENT);
-    expect(bandeauxVent.length).toBeGreaterThanOrEqual(2);
+  it("vue Prévisions du vent : bandeau d'avertissement", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderMeteo("production", "1", "#previsions:wind_speed_10m");
+    expect(await screen.findByText(BANDEAU_VENT)).toBeInTheDocument();
+  });
 
-    // Section séparée « Autres sources (non classées) » pour a_part
-    const sectionApart = screen.getByRole("region", {
+  it("vue Sources : a_part dans une section séparée", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await renderMeteo("production", "1", "#sources");
+    const sectionApart = await screen.findByRole("region", {
       name: /Autres sources \(non classées\)/,
     });
     expect(
@@ -63,33 +107,6 @@ describe("MeteoApp", () => {
     expect(
       within(sectionApart).getAllByText("openweathermap/forecast5").length,
     ).toBeGreaterThan(0);
-
-    // Pas de pression ni de direction du vent
-    expect(screen.queryByText(/pression/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/pressure_msl/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/direction du vent/i)).not.toBeInTheDocument();
-
-    // Attributions obligatoires en pied de page
-    expect(
-      screen.getByRole("link", { name: "Weather data by Open-Meteo.com" }),
-    ).toHaveAttribute("href", "https://open-meteo.com/");
-    expect(
-      screen.getByRole("link", { name: "Powered by WeatherAPI.com" }),
-    ).toHaveAttribute("href", "https://www.weatherapi.com/");
-    expect(
-      screen.getByRole("link", { name: "OpenWeatherMap" }),
-    ).toHaveAttribute("href", "https://openweathermap.org/");
-
-    // Clic sur un point de température -> panneau « pourquoi » avec candidats et IC indisponible
-    const tempSection = screen.getByRole("region", { name: "Température" });
-    const hourButtons = within(tempSection).getAllByRole("listitem");
-    fireEvent.click(hourButtons[0]);
-
-    const whyPanel = within(tempSection).getByRole("region", {
-      name: /Détail de fiabilité/,
-    });
-    expect(within(whyPanel).getByText(/P\(meilleur\) 84 %/)).toBeInTheDocument();
-    expect(within(whyPanel).getByText("IC indisponible")).toBeInTheDocument();
   });
 
   it("affiche un état d'erreur réseau en production si fetch échoue", async () => {

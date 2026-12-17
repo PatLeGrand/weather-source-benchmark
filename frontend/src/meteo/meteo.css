@@ -1,15 +1,8 @@
-/* Thème « Points » (app Android) imposé à la page météo : sombre, monochrome,
-   orange réservé à la station, Doto pour les grands chiffres, Inter ailleurs. */
-:root {
-  color-scheme: dark;
-}
-html,
-body {
-  background: #0a0c0f;
-  color: #eef1f4;
-}
-
-.meteo-page {
+/* Thème « Points » (app Android) : monochrome, orange réservé à la station,
+   Doto pour les grands chiffres, Inter ailleurs. Sombre par défaut, clair via
+   `data-theme="light"` (posé par useTheme, « Auto » suit le système). */
+:root,
+:root[data-theme="dark"] {
   --bg: #0a0c0f;
   --surface: #13171c;
   --text: #eef1f4;
@@ -23,7 +16,44 @@ body {
   --amber: #ff8a3d;
   --amber-soft: #2a1d12;
   --shadow: none;
+  --dot-eteint: #1e242b;
+  --dot-colonne: #2a3038;
+  --dot-median: #8a929c;
+  --dot-allume: #eef1f4;
+  --dot-surligne: #2a3038;
+  --halo-opacite: 0.3;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --text: #0a0c0f;
+  --muted: #4a525c;
+  --faint: #6b737d;
+  --border: #e2e5e9;
+  --accent: #0a0c0f;
+  --accent-soft: #e9ecef;
+  --grid: #e2e5e9;
+  --band: #6b737d;
+  --amber: #c2570f;
+  --amber-soft: #fde9da;
+  --dot-eteint: #dde1e6;
+  --dot-colonne: #c6ccd3;
+  --dot-median: #8a929c;
+  --dot-allume: #0a0c0f;
+  --dot-surligne: #e2e5e9;
+  --halo-opacite: 0.22;
+  color-scheme: light;
+}
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.meteo-page {
   min-height: 100vh;
+  padding-bottom: 96px;
   overflow-x: clip;
   display: flex;
   flex-direction: column;
@@ -158,6 +188,7 @@ body {
   color: var(--muted);
 }
 
+.meteo-nav a[aria-current="true"],
 .meteo-nav a:hover {
   background: var(--text);
   color: var(--bg);
@@ -230,7 +261,7 @@ body {
   width: 440px;
   height: 340px;
   border-radius: 50%;
-  opacity: 0.3;
+  opacity: var(--halo-opacite);
   pointer-events: none;
 }
 .meteo-maintenant-tete {
@@ -600,4 +631,60 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
+}
+
+/* Barre des vues, en pilule en bas de l'écran */
+.meteo-vues {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 30;
+  width: min(420px, calc(100% - 32px));
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 5px;
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow: 0 0 0 8px var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+}
+.meteo-vues a {
+  height: 46px;
+  border-radius: 23px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  text-decoration: none;
+}
+.meteo-vues a[aria-current="page"] {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.meteo-vue-titre {
+  margin: 8px 4px 0;
+  font-family: Doto, monospace;
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 1;
+  letter-spacing: -2px;
+}
+.meteo-card-titre {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.meteo-lien-vue {
+  align-self: flex-start;
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
 }
