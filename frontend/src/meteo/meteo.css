@@ -842,6 +842,11 @@ body {
   font-size: 26px;
 }
 
+/* Ex æquo : source en tête, non retenue — atténuée pour ne pas passer pour une sélection. */
+.meteo-ligne-pct-tete {
+  color: var(--muted);
+}
+
 .meteo-lien-vue {
   align-self: flex-start;
   padding: 12px 18px;

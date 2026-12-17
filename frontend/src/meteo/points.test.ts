@@ -13,6 +13,7 @@ import {
   ligneSource,
   matrice,
   nomLisible,
+  plancherDuMotif,
   semaine,
   texteFraicheur,
 } from "./points";
@@ -215,6 +216,90 @@ describe("écrans", () => {
     });
     expect(ligneSource("precipitation_1h", "Pluie", ets(-0.04, 0.04), undefined)).toMatchObject({ statut: "selected", p: 0.78 });
     expect(ligneSource("precipitation_1h", "Pluie", ets(null, null), undefined).statut).toBe("insufficient_data");
+  });
+  it("Qui croire ? : égalité avec source en tête, P et plancher, jamais « retenue »", () => {
+    const cand = (source: string, p: number | null, ic = true) => ({
+      source,
+      n: 900,
+      mae: 1.0,
+      mae_ic_bas: ic ? 0.8 : null,
+      mae_ic_haut: ic ? 1.2 : null,
+      p_meilleur: p,
+    });
+    const egalite = (candidats: ReturnType<typeof cand>[], motif = "… · plancher station 1.6"): Meteo => ({
+      ...meteo,
+      variables: [
+        {
+          variable: "temperature_2m",
+          unite: "degC",
+          points: [],
+          decisions: {
+            "0-6": decision({ statut: "tied", source: null, p_meilleur: null, candidats, motif }),
+          },
+          a_part: [],
+          exclues: [],
+        },
+      ],
+    });
+    const l = ligneSource("temperature_2m", "Température", egalite([cand("a/x", 0.99), cand("b/y", 0.01)]), undefined);
+    expect(l).toMatchObject({ statut: "tied", tete: { source: "a/x", p: 0.99 }, plancher: 1.6 });
+    expect(l.source).toBeUndefined(); // pas de source « retenue »
+    const m = matrice(l);
+    expect(m.filter((n) => n === 2)).toHaveLength(99);
+    expect(m.some((n) => n === 3)).toBe(false); // jamais allumé comme une sélection
+    // Pas de tête : P < 50 %, ex æquo de P, IC absent ou P absente.
+    const sans = (c: ReturnType<typeof cand>[]) =>
+      ligneSource("temperature_2m", "Température", egalite(c), undefined).tete;
+    expect(sans([cand("a/x", 0.49), cand("b/y", 0.3), cand("c/z", 0.21)])).toBeUndefined();
+    expect(sans([cand("a/x", 0.5), cand("b/y", 0.5)])).toBeUndefined();
+    expect(sans([cand("a/x", 0.9, false), cand("b/y", 0.1)])).toBeUndefined();
+    expect(sans([cand("a/x", null), cand("b/y", null)])).toBeUndefined();
+    expect(sans([cand("a/x", 0.5), cand("b/y", 0.3)])).toEqual({ source: "a/x", p: 0.5 });
+    expect(plancherDuMotif("x · plancher station 22 · sources arrêtées exclues : y")).toBe(22);
+    expect(plancherDuMotif("x · plancher station absent")).toBeUndefined();
+    expect(plancherDuMotif("x · plancher station 1.2e+02")).toBe(120);
+    // Pluie (ETS) : tête seulement avec l'IC de ΔETS, comme une sélection.
+    const etsCand = (p: number, ic: boolean) => ({
+      source: "a/x",
+      n: 900,
+      mae: null,
+      mae_ic_bas: null,
+      mae_ic_haut: null,
+      p_meilleur: p,
+      ets: 0.4,
+      d_ets_ic_bas: ic ? -0.05 : null,
+      d_ets_ic_haut: ic ? 0.05 : null,
+    });
+    const pluie = (ic: boolean) =>
+      ligneSource(
+        "precipitation_1h",
+        "Pluie",
+        {
+          ...meteo,
+          variables: [
+            {
+              variable: "precipitation_1h",
+              unite: "mm",
+              points: [],
+              decisions: {
+                "0-6": decision({
+                  variable: "precipitation_1h",
+                  score: "ets",
+                  statut: "tied",
+                  source: null,
+                  p_meilleur: null,
+                  candidats: [etsCand(0.8, ic), { ...etsCand(0.2, ic), source: "b/y" }],
+                }),
+              },
+              a_part: [],
+              exclues: [],
+            },
+          ],
+        },
+        undefined,
+      ).tete;
+    expect(pluie(true)).toEqual({ source: "a/x", p: 0.8 });
+    expect(pluie(false)).toBeUndefined();
   });
   it("semaine vide sans série de température", () => {
     expect(semaine({ ...meteo, variables: [] }, now)).toEqual([]);

@@ -1,7 +1,9 @@
 /**
  * Logique pure de l'appli météo « Points » (portage des `*Mapping.kt` de l'app Android).
  * Données en UTC, affichage en `America/Toronto`. Aucune valeur inventée : absente → « – ».
- * Rien de « meilleur » ni de pourcentage sans `statut == "selected"` et son IC 95 %.
+ * Rien de « meilleur » ni de source retenue sans `statut == "selected"` et son IC 95 %.
+ * Ex æquo (`tied`) : la source **en tête** et sa P(meilleur) sont montrées si elle a son IC 95 %
+ * et P ≥ 50 %, avec le plancher de la station : en tête, jamais « retenue ».
  */
 import type {
   CandidatSelection,
@@ -354,6 +356,41 @@ export interface LigneSource {
   score: "mae" | "ets";
   seuil?: number | null;
   egalite: string[];
+  /** `tied` : source en tête (P(meilleur) ≥ `P_TETE_MIN`, IC 95 % présent), sinon absente. */
+  tete?: { source: string; p: number };
+  /** Plancher d'incertitude de la station, lu dans le motif de la décision. */
+  plancher?: number;
+}
+
+/** P(meilleur) minimale pour nommer la source en tête d'un ex æquo (plus probable que non). */
+export const P_TETE_MIN = 0.5;
+
+/** Plancher de la station tel que journalisé dans le motif (« plancher station 1.6 »). */
+export function plancherDuMotif(motif: string | null | undefined): number | undefined {
+  // Écrit en `{:.2g}` côté serveur : « 1.6 », « 22 », mais aussi « 1.2e+02 ».
+  const m = /plancher station (\d+(?:\.\d+)?(?:e[+-]?\d+)?)/.exec(motif ?? "");
+  return m ? Number.parseFloat(m[1]) : undefined;
+}
+
+function avecIc(c: CandidatSelection, score: "mae" | "ets"): boolean {
+  return score === "ets"
+    ? c.ets != null && c.d_ets_ic_bas != null && c.d_ets_ic_haut != null // comme `selected`
+    : avecIcMae(c);
+}
+
+/** Source en tête d'un ex æquo : plus grande P(meilleur), unique, ≥ `P_TETE_MIN`, avec IC. */
+export function teteEgalite(
+  d: Decision,
+  score: "mae" | "ets",
+): { source: string; p: number } | undefined {
+  const notees = d.candidats.filter(
+    (c) => c.p_meilleur != null && Number.isFinite(c.p_meilleur),
+  ) as (CandidatSelection & { p_meilleur: number })[];
+  if (!notees.length) return undefined;
+  const pMax = Math.max(...notees.map((c) => c.p_meilleur));
+  const tetes = notees.filter((c) => c.p_meilleur === pMax);
+  if (tetes.length !== 1 || pMax < P_TETE_MIN || !avecIc(tetes[0], score)) return undefined;
+  return { source: tetes[0].source, p: pMax };
 }
 
 /** Décision `0-6` : celle de /api/selections, à défaut celle portée par /api/meteo. */
@@ -399,7 +436,13 @@ export function ligneSource(
           .filter((x) => x.trim() !== ""),
       ),
     ];
-    return { ...base, statut: "tied", egalite: indisc.length >= 2 ? indisc : [] };
+    return {
+      ...base,
+      statut: "tied",
+      egalite: indisc.length >= 2 ? indisc : [],
+      tete: teteEgalite(d, score),
+      plancher: plancherDuMotif(d.motif),
+    };
   }
   return { ...base, statut: "insufficient_data", egalite: [] };
 }
@@ -409,6 +452,11 @@ export function matrice(l: LigneSource): number[] {
   if (l.statut === "selected" && l.p != null) {
     const n = Math.round(l.p * 100);
     return Array.from({ length: 100 }, (_, i) => (i < n ? 3 : 0));
+  }
+  if (l.statut === "tied" && l.tete) {
+    // En tête sans être retenue : points « moyens », jamais « allumés » comme une sélection.
+    const n = Math.round(l.tete.p * 100);
+    return Array.from({ length: 100 }, (_, i) => (i < n ? 2 : 1));
   }
   if (l.statut === "tied") {
     const g = l.egalite.length >= 2 ? Math.min(3, l.egalite.length) : null;

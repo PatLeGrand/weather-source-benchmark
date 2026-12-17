@@ -680,7 +680,8 @@ export default function MeteoApp() {
         <VueQuiCroire meteo={meteo.data} selections={selections.data} />
         <p className="meteo-notice" role="note">
           {MENTION_MEDIANE} Un pourcentage n'est affiché que pour une source
-          retenue avec son intervalle de confiance à 95 %.
+          avec son intervalle de confiance à 95 % : retenue, ou seulement en tête
+          d'une égalité (au moins 50 % de chances, écart non concluant).
         </p>
         <AutresSourcesSection variables={variables48} />
         {visibleVariables.some((v) => v.exclues.length > 0) && (

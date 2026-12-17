@@ -137,7 +137,9 @@ function Matrice({ l }: { l: LigneSource }) {
   const aria =
     l.statut === "selected" && l.p != null
       ? `${fmtPourcent(l.p)} % de chances d'être la meilleure`
-      : l.statut === "tied"
+      : l.statut === "tied" && l.tete
+        ? `Égalité ; ${nomLisible(l.tete.source)} en tête, ${fmtPourcent(l.tete.p)} % de chances d'être la meilleure`
+        : l.statut === "tied"
         ? "Sources à égalité"
         : "Pas encore évaluée";
   return (
@@ -155,6 +157,14 @@ function detailLigne(l: LigneSource): string | null {
     if (l.score === "ets")
       return `${fmtPourcent(l.p)} % · ETS ${fmtNombre(r.ets!, 2)}${l.seuil != null ? ` (seuil ${fmtNombre(l.seuil, 2)} mm)` : ""}`;
     return `${fmtPourcent(l.p)} % · erreur ${fmtNombre(r.mae!)} ${formatUnit(l.unite)} (IC 95 % ${fmtNombre(r.mae_ic_bas!)} à ${fmtNombre(r.mae_ic_haut!)})`;
+  }
+  if (l.statut === "tied" && l.tete) {
+    // Le plancher est un fait, pas la cause : l'égalité peut aussi venir des IC ou du test DM.
+    const plancher =
+      l.plancher != null
+        ? ` · précision de la station ${fmtNombre(l.plancher)} ${formatUnit(l.unite)}`
+        : "";
+    return `${fmtPourcent(l.tete.p)} % de chances d'être la meilleure · écart non concluant${plancher}`;
   }
   if (l.statut === "tied" && l.egalite.length) return l.egalite.map(nomLisible).join(", ");
   return null;
@@ -185,7 +195,9 @@ export function VueQuiCroire({
           const titre =
             l.statut === "selected"
               ? nomLisible(l.source!)
-              : l.statut === "tied"
+              : l.statut === "tied" && l.tete
+                ? `Égalité · ${nomLisible(l.tete.source)} en tête`
+                : l.statut === "tied"
                 ? l.egalite.length >= 2
                   ? `Égalité entre ${l.egalite.length} sources`
                   : "Égalité"
@@ -209,6 +221,11 @@ export function VueQuiCroire({
               </span>
               {l.statut === "selected" && l.p != null && (
                 <span className="meteo-ligne-pct">{fmtPourcent(l.p)}%</span>
+              )}
+              {l.statut === "tied" && l.tete && (
+                <span className="meteo-ligne-pct meteo-ligne-pct-tete">
+                  {fmtPourcent(l.tete.p)}%
+                </span>
               )}
             </a>
           );
