@@ -1,6 +1,6 @@
 {
-  "name": "Météo Sorel-Tracy",
-  "short_name": "Météo sta-01",
+  "name": "Truthcast · Sorel-Tracy",
+  "short_name": "Truthcast",
   "description": "Prévisions météo 48 h à la station du Cégep de Sorel-Tracy selon les meilleures sources évaluées.",
   "start_url": "/meteo.html",
   "scope": "/",
