@@ -58,7 +58,7 @@ def _ets(pm: int, ets: float, d_ets: float | None = None, p: float = 0.5) -> Can
 def test_conversion_selected() -> None:
     d = _selected()
     assert (d.status, d.provider_model_id, d.p_meilleur) == ("selected", 1, 1.0)
-    assert (d.score, d.seuil, d.algorithm_version) == ("ets", 0.2, "selection-pluie-ets-1")
+    assert (d.score, d.seuil, d.algorithm_version) == ("ets", 0.2, "selection-pluie-ets-2")
     assert (d.variable_id, d.lead_bin, d.fenetre) == (7, "0-6", "90j")
     assert (d.period_start, d.period_end, d.decide_le) == (DEBUT, FIN, LUNDI)
     assert d.valide_jusqu_au == LUNDI + VALIDITE

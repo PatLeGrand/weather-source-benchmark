@@ -41,7 +41,8 @@ from wsb.pipeline import precipitations as pr
 from wsb.pipeline.rapport import BANDEAU
 from wsb.schema import LEAD_BINS
 
-ALGORITHME = "selection-pluie-ets-1"
+# -1 : N_MIN 200, sources arrêtées comprises ; -2 : N_MIN 50, sources arrêtées exclues.
+ALGORITHME = "selection-pluie-ets-2"
 SEUIL_DECISION = 0.2  # mm/h, inclusif : « il pleut »
 N_MIN = bs.N_MIN
 ALPHA = dm.SEUIL

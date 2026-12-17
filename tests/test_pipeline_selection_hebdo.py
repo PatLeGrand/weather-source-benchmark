@@ -51,7 +51,7 @@ def test_conversion_selected() -> None:
     ]
     assert (d.period_start, d.period_end, d.decide_le) == (D0, FIN, LUNDI)
     assert d.valide_jusqu_au == LUNDI + timedelta(days=8)
-    assert d.algorithm_version == ALGORITHME == "selection-2+hysteresis-1"
+    assert d.algorithm_version == ALGORITHME == "selection-3+hysteresis-1"
 
 
 def test_sans_p_meilleur_pas_de_classement() -> None:

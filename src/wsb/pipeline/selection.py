@@ -34,7 +34,9 @@ from typing import Literal
 from wsb.pipeline import bootstrap as bs
 from wsb.pipeline.rapport import Incertitude, LigneRapport
 
-ALGORITHME = "selection-2"  # selection-1 : sans la règle des jumelles (#210)
+# selection-1 : sans la règle des jumelles (#210) ; selection-2 : N_MIN 200, sources arrêtées
+# comprises dans l'intersection ; selection-3 : N_MIN 50 et sources arrêtées exclues (#278, #279).
+ALGORITHME = "selection-3"
 N_MIN = bs.N_MIN
 
 Statut = Literal["selected", "tied", "insufficient_data"]
