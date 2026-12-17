@@ -328,11 +328,22 @@ function demoMeteo(
     Array.from({ length: heures + 1 }, (_, h) => {
       const t = iso(h);
       const bin = leadBin(h);
+      // Accord des sources (champ `valeurs`), seulement pour la température.
+      const valeurs =
+        code === "temperature_2m"
+          ? [ECMWF, GEM, RDPS, "open-meteo/gfs_global", "open-meteo/icon_global"].map(
+              (source, i) => ({
+                source,
+                v: meteoValue(code, h, t, (i - 2) * (0.3 + h / 60)),
+              }),
+            )
+          : undefined;
       return {
         t,
         v: meteoValue(code, h, t),
         lead_bin: bin,
         ...metaForBin(bin),
+        ...(valeurs ? { valeurs } : {}),
       };
     });
 

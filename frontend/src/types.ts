@@ -163,6 +163,8 @@ export interface PointMeteo {
   mode: ModeMeteo;
   sources: string[];
   repli: string | null;
+  /** Valeur de chaque source à cet instant (accord des sources) ; absent tant que non déployé. */
+  valeurs?: { source: string; v: number }[];
 }
 export interface SerieAPartMeteo {
   source: string;
