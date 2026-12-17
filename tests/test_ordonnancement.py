@@ -34,8 +34,8 @@ def heures_dues(source_id: str) -> list[int]:
         ("open-meteo/gfs_global", [2, 8, 14, 20]),
         # Runs 0/12 + délai 8 h, cadence 12 h.
         ("open-meteo/gem_global", [8, 20]),
-        # Runs 0/12 + délai WMS 7 h, cadence 12 h.
-        ("environnement-canada/gdps", [7, 19]),
+        # Runs 0/12 + délai WMS 8 h, cadence 12 h.
+        ("environnement-canada/gdps", [8, 20]),
         # Runs 0/6/12/18 sans délai déclaré : délai par défaut de 5 h.
         ("environnement-canada/rdps", [5, 11, 17, 23]),
         # Pas de run publié, cadence 3 h : phase 0.
